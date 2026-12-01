@@ -69,12 +69,12 @@ async function breakWrites(tab: Tab) {
   })
 }
 
-// 最初のテストが、モジュールの初回の変換・読み込みの時間を負う（高負荷では 5 秒の上限に近づく）
+// 最初のテストが、モジュールの初回の変換・読み込みの時間を負う（高負荷では 5 秒の上限を超える）
 // ため、計測の対象にならない beforeAll で先に済ませる (#335)
-const WARM_UP_TIMEOUT = 60_000
+const WARM_UP_TIMEOUT_MS = 60_000
 beforeAll(async () => {
   await openTab()
-}, WARM_UP_TIMEOUT)
+}, WARM_UP_TIMEOUT_MS)
 
 beforeEach(() => {
   ;(globalThis as any).indexedDB = new IDBFactory()

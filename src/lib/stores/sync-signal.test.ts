@@ -99,10 +99,12 @@ describe('sync-signal.ts 単体（#314 S2a）', () => {
 })
 
 describe('sync-signal.ts の本物の setter 結線（#314 S2b: vi.mock なしで実配線を確認）', () => {
-  // app-state.svelte の初回の変換・読み込みは重く、高負荷では 1 つのテストの上限 5 秒を使い切る (#335)
+  // app-state.svelte の初回の変換・読み込みは重く、高負荷では 1 つのテストの上限 5 秒を超える (#335)。
+  // 先に済ませる beforeAll 自体の上限は、初回の読み込みに足りる 60 秒にする
+  const WARM_UP_TIMEOUT_MS = 60_000
   beforeAll(async () => {
     await import('../app-state.svelte')
-  }, 60_000)
+  }, WARM_UP_TIMEOUT_MS)
 
   it('isPulling.value への代入で waitForSyncActivityChange() が解決する', async () => {
     const { isPulling } = await import('./core-state.svelte')
