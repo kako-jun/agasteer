@@ -92,6 +92,7 @@ import {
   pushToGitHub as pushToGitHubAction,
   pullFromGitHub as pullFromGitHubAction,
   handleTestConnection as handleTestConnectionAction,
+  type PushToGitHubOptions,
 } from './actions/git'
 import {
   saveEditBreadcrumb as saveEditBreadcrumbAction,
@@ -276,8 +277,8 @@ export async function saveEditBreadcrumb(id: string, newName: string, type: Brea
 // GitHub sync wrappers
 // ========================================
 
-export async function pushToGitHub() {
-  return pushToGitHubAction()
+export async function pushToGitHub(options?: PushToGitHubOptions) {
+  return pushToGitHubAction(options)
 }
 
 export async function pullFromGitHub(
