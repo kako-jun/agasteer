@@ -158,6 +158,8 @@ vi.mock('../ui', () => ({
 }))
 
 vi.mock('../data', () => ({
+  getPersistedCacheComplete: vi.fn(() => true),
+  setPersistedCacheComplete: vi.fn(),
   clearAllData: mocks.clearAllData,
   createBackup: mocks.createBackup,
   restoreFromBackup: mocks.restoreFromBackup,

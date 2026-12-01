@@ -39,6 +39,10 @@ const mocks = vi.hoisted(() => ({
   saveLeaves: vi.fn(async (_items?: unknown) => {}),
   saveArchiveNotes: vi.fn(async () => {}),
   saveArchiveLeaves: vi.fn(async () => {}),
+  getPersistedCacheComplete: vi.fn((_repo: string): boolean | undefined => true),
+  setPersistedCacheComplete: vi.fn(),
+  loadArchiveNotes: vi.fn(async (): Promise<Note[]> => []),
+  loadArchiveLeaves: vi.fn(async (): Promise<Leaf[]> => []),
 }))
 
 const appState = vi.hoisted(() => ({
@@ -65,6 +69,10 @@ vi.mock('../data', () => ({
   saveLeaves: mocks.saveLeaves,
   saveArchiveNotes: mocks.saveArchiveNotes,
   saveArchiveLeaves: mocks.saveArchiveLeaves,
+  getPersistedCacheComplete: mocks.getPersistedCacheComplete,
+  setPersistedCacheComplete: mocks.setPersistedCacheComplete,
+  loadArchiveNotes: mocks.loadArchiveNotes,
+  loadArchiveLeaves: mocks.loadArchiveLeaves,
 }))
 vi.mock('../api', () => ({
   fetchCommitSnapshot: mocks.fetchCommitSnapshot,
@@ -127,6 +135,9 @@ beforeEach(() => {
   stores.archiveLeaves.value = []
   mocks.getArchiveBaseline.mockReturnValue({ notes: [], leaves: [] })
   mocks.getComposingLeafIds.mockReturnValue([])
+  mocks.getPersistedCacheComplete.mockReturnValue(true)
+  mocks.loadArchiveNotes.mockResolvedValue([])
+  mocks.loadArchiveLeaves.mockResolvedValue([])
   stores.lastKnownCommitSha.value = 'base-sha'
   stores.isStale.value = true
   stores.leftNote.value = null
@@ -680,5 +691,109 @@ describe('聞かずに反映するための保護 (#321)', () => {
     const p = await plan()
     mocks.getComposingLeafIds.mockReturnValue(['b', '__offline__'])
     expect(await applyConflictMerge(p, settings)).toEqual({ status: 'applied' })
+  })
+})
+
+// 手元のキャッシュに欠けがあると、欠けた分は「ローカルで削除」に見える。そのまま自動マージして
+// Push すると、確認なしでリモートから消える (#321)
+describe('手元の完全性と削除 (#321)', () => {
+  /** ローカルは Memo(b) が無く、Todo を編集。リモートは別の行を編集 */
+  function setupLocalMissingLeaf() {
+    const { local } = setupMergeable()
+    setLocal({ ...local, leaves: local.leaves.filter((l) => l.id !== 'b') })
+  }
+
+  it('Pull が完了していないキャッシュ（再起動後も記録が残る）は自動マージしない', async () => {
+    setupLocalMissingLeaf()
+    mocks.getPersistedCacheComplete.mockReturnValue(false)
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'localIncomplete',
+    })
+    expect(mocks.getPersistedCacheComplete).toHaveBeenCalledWith('o/r')
+  })
+
+  it('Pull が完了していないキャッシュは、欠けが見えなくても自動マージしない（中身が別の時点でありうる）', async () => {
+    setupMergeable()
+    mocks.getPersistedCacheComplete.mockReturnValue(false)
+    expect((await analyzeConflictMerge(stale, settings)).status).toBe('unavailable')
+  })
+
+  it('完全かどうかの記録が無いときは、削除を含むマージを自動にしない', async () => {
+    setupLocalMissingLeaf()
+    mocks.getPersistedCacheComplete.mockReturnValue(undefined)
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'deletionUnverified',
+    })
+  })
+
+  it('記録が無くても、手元で何も消えていなければ自動マージできる（リモート側の削除は取り込む）', async () => {
+    const { remote } = setupMergeable()
+    remote.leaves = remote.leaves.filter((l) => l.id !== 'b')
+    mocks.getPersistedCacheComplete.mockReturnValue(undefined)
+    expect((await analyzeConflictMerge(stale, settings)).status).toBe('mergeable')
+  })
+
+  it('記録が無いときは、Priority バッジが消えているのも削除として扱う', async () => {
+    setupMergeable()
+    const withBadge = {
+      ...baseWorld(),
+      metadata: {
+        ...meta(3),
+        leaves: { __priority__: { badgeIcon: 'star', badgeColor: 'red' } as never },
+      },
+    }
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      snapshot(sha, withBadge)
+    )
+    mocks.getPersistedCacheComplete.mockReturnValue(undefined)
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'deletionUnverified',
+    })
+  })
+
+  it('完全だと記録されたキャッシュの削除は自動マージする', async () => {
+    setupLocalMissingLeaf()
+    const analysis = await analyzeConflictMerge(stale, settings)
+    expect(analysis.status).toBe('mergeable')
+    if (analysis.status !== 'mergeable') return
+    expect(analysis.plan.home.merged.leaves.map((l) => l.id).sort()).toEqual(['a', 'c'])
+  })
+
+  it('未 Push のアーカイブ移動（アーカイブ未ロードで、消えたリーフがアーカイブのキャッシュにある）は自動マージしない', async () => {
+    setupLocalMissingLeaf()
+    mocks.loadArchiveLeaves.mockResolvedValue([leaf('b', 'n1', 'Memo', 'memo')])
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'archiveNotLoaded',
+    })
+  })
+
+  it('ロード済みのアーカイブが一部欠けていれば、base と一致しないので比較しない', async () => {
+    setupMergeable()
+    const archived = world([note('z', 'Old')], [leaf('y', 'z', 'Y', 'y'), leaf('x', 'z', 'X', 'x')])
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      snapshot(sha, baseWorld(), { archive: archived })
+    )
+    stores.isArchiveLoaded.value = true
+    const partial = { notes: archived.notes, leaves: [archived.leaves[0]] }
+    stores.archiveNotes.value = partial.notes
+    stores.archiveLeaves.value = partial.leaves
+    mocks.getArchiveBaseline.mockReturnValue(partial)
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'archiveOutOfDate',
+    })
+  })
+
+  it('反映して保存できたら、手元は完全だと記録する', async () => {
+    setupMergeable()
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error(analysis.status)
+    await applyConflictMerge(analysis.plan, settings)
+    expect(mocks.setPersistedCacheComplete).toHaveBeenCalledExactlyOnceWith('o/r', true)
   })
 })

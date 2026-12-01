@@ -33,7 +33,15 @@ import {
   waitForRehydrate,
   flushAllEditors,
 } from '../stores'
-import { clearAllData, createBackup, restoreFromBackup, saveNotes, saveLeaves } from '../data'
+import {
+  clearAllData,
+  createBackup,
+  restoreFromBackup,
+  saveNotes,
+  saveLeaves,
+  getPersistedCacheComplete,
+  setPersistedCacheComplete,
+} from '../data'
 import { executePull, translateGitHubMessage, canSync } from '../api'
 // #254: 添付フローの挿入フェーズ待ち（詳細は insert-phase.ts のモジュールコメント）
 import { waitForPendingMediaInserts } from '../api/media/insert-phase'
@@ -264,6 +272,12 @@ export async function pullFromGitHub(
     // dirtyな状態ではキャッシュを使わない（編集後contentがリモート由来として扱われるのを防止）
     const cachedLeafMap = isDirty.value ? new Map<string, Leaf>() : buildBlobShaCache(backup.leaves)
 
+    // #321: ここから全件の保存が終わるまで、キャッシュは欠けうる。アプリが終了しても次の起動で
+    // 区別できるよう、消す前に記録する（欠けた分を「ローカルで削除」として自動マージしないため）
+    const pullRepoName = settings.value.repoName
+    const cacheCompleteBefore = getPersistedCacheComplete(pullRepoName)
+    setPersistedCacheComplete(pullRepoName, false)
+
     // 重要: GitHubが唯一の真実の情報源（Single Source of Truth）
     await clearAllData()
     notes.value = []
@@ -397,6 +411,9 @@ export async function pullFromGitHub(
       if (leavesResult.status === 'rejected') {
         console.error('Failed to persist leaves:', leavesResult.reason)
       }
+      if (notesResult.status === 'fulfilled' && leavesResult.status === 'fulfilled') {
+        setPersistedCacheComplete(pullRepoName, true)
+      }
 
       await tick()
       refreshDirtyState()
@@ -441,6 +458,7 @@ export async function pullFromGitHub(
         console.log('Pull failed, restoring from backup...')
         try {
           await restoreFromBackup(backup)
+          setPersistedCacheComplete(pullRepoName, cacheCompleteBefore)
           notes.value = backup.notes
           leaves.value = backup.leaves
           appActions.rebuildLeafStats(backup.leaves, backup.notes)
@@ -460,6 +478,7 @@ export async function pullFromGitHub(
         )
         try {
           await restoreFromBackup(backup)
+          setPersistedCacheComplete(pullRepoName, cacheCompleteBefore)
         } catch (err) {
           console.error('Failed to restore IndexedDB for cache:', err)
         }

@@ -84,6 +84,7 @@ import {
   setCurrentRepo,
   syncRepoNameCache,
   getPushInFlightAt,
+  getPersistedCacheComplete,
 } from './data'
 import { shouldUseStartupCache, type PersistedStartupCache } from './startup-cache'
 import {
@@ -845,6 +846,7 @@ export function initApp(deps: InitAppDeps): () => void {
         await flushPendingSaves()
         return {
           wasDirty: getPersistedDirtyFlag(),
+          incomplete: getPersistedCacheComplete(settings.value.repoName) === false,
           notes: await loadNotes(),
           leaves: await loadLeaves(),
           metadata: await getPersistedMetadata(),

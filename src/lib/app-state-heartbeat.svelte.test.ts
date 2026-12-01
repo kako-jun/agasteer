@@ -58,6 +58,8 @@ vi.mock('./ui', () => ({
 
 // data 層: 起動 IIFE の pre-await 部が IndexedDB/localStorage に触れないようにする。
 vi.mock('./data', () => ({
+  getPersistedCacheComplete: vi.fn(() => true),
+  setPersistedCacheComplete: vi.fn(),
   loadSettings: vi.fn(async () => ({
     locale: 'en',
     theme: 'dark',

@@ -98,3 +98,23 @@ describe('shouldUseStartupCache', () => {
     ).toBe(false)
   })
 })
+
+describe('Pull が完了していないキャッシュ (#321)', () => {
+  const input = (incomplete: boolean) => ({
+    lastKnownCommitSha: 'same-sha',
+    staleResult: makeStaleResult('up_to_date'),
+    cache: {
+      wasDirty: false,
+      incomplete,
+      notes: [],
+      leaves: [],
+      metadata,
+      lastPulledPushCount: 42,
+    },
+  })
+
+  it('同期済みとして full pull を省かない', () => {
+    expect(shouldUseStartupCache(input(true))).toBe(false)
+    expect(shouldUseStartupCache(input(false))).toBe(true)
+  })
+})

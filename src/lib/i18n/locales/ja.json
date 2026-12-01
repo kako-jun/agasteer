@@ -339,7 +339,9 @@
     "mergeUnavailable": "自動マージは使えません: {reason}",
     "mergeReason": {
       "remoteStateUnknown": "リモートの状態を確認できませんでした。",
-      "localIncomplete": "ローカルの読み込みが終わっていません。",
+      "localIncomplete": "ローカルの読み込み（Pull）が完了していないため、手元の内容が欠けている可能性があります。Pushで上書きすると、欠けた分はリモートからも消えます。",
+      "deletionUnverified": "手元で削除されたものがありますが、手元の内容がそろっていると確認できません。Pushで上書きするとリモートからも消えます。",
+      "archiveNotLoaded": "未保存のアーカイブ移動があります（アーカイブが読み込まれていません）。",
       "baseUnavailable": "共通の基準（最後に同期したコミット）を取得できませんでした。",
       "remoteUnavailable": "リモートの最新の内容を取得できませんでした。",
       "untracked": "共通の基準に、IDの記録がないファイルがあります（アプリの外で追加したファイルなど）。",

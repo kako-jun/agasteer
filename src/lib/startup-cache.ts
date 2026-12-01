@@ -6,6 +6,8 @@ export interface PersistedStartupCache {
   metadata: Metadata | null
   lastPulledPushCount: number | null
   wasDirty: boolean
+  /** Pull が完了していない（欠けがありうる）キャッシュ（#321） */
+  incomplete?: boolean
 }
 
 export interface StartupCacheDecisionInput {
@@ -21,6 +23,7 @@ export interface StartupCacheDecisionInput {
  * - 過去に同期済み（lastKnownCommitSha !== null）
  * - 直前の stale check で remote HEAD が一致
  * - ローカルに未Push変更が残っていない
+ * - Pull が途中で終わったキャッシュではない（欠けた内容を同期済みとして扱わない。#321）
  * - Priority badge / pushCount を復元するための metadata がある
  */
 export function shouldUseStartupCache(input: StartupCacheDecisionInput): boolean {
@@ -28,6 +31,7 @@ export function shouldUseStartupCache(input: StartupCacheDecisionInput): boolean
     input.lastKnownCommitSha !== null &&
     input.staleResult?.status === 'up_to_date' &&
     !input.cache.wasDirty &&
+    !input.cache.incomplete &&
     input.cache.metadata !== null &&
     input.cache.lastPulledPushCount !== null
   )

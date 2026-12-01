@@ -35,7 +35,7 @@ import {
   tryRescueStalePush,
   waitForRehydrate,
 } from '../stores'
-import { setPushInFlightAt } from '../data'
+import { setPushInFlightAt, getPersistedCacheComplete } from '../data'
 // fetchRemotePushCount は Push 成功後の lastPulledPushCount 更新（統計表示用）で
 // 直接使うため残す。衝突ダイアログ内での pushCount/SHA 表示は showConflictDialog に集約済み。
 import { executePush, translateGitHubMessage, canSync, fetchRemotePushCount } from '../api'
@@ -128,6 +128,14 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
   if (
     !canSync(isPulling.value, isPushing.value, isPushingBackground.value).canPush ||
     appState.isArchiveLoading
+  )
+    return
+
+  // #321: Pull が完了していないキャッシュ（再起動後に部分的な内容を開いた状態）は、Push すると
+  // 欠けたファイルがリモートから消える。無人の自動 Push はしない
+  if (
+    options?.abortIfStaleCheckFailed &&
+    getPersistedCacheComplete(settings.value.repoName) === false
   )
     return
 

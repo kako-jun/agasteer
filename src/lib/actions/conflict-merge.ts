@@ -34,7 +34,16 @@ import {
   syncLeafEditors,
   getComposingLeafIds,
 } from '../stores'
-import { saveNotes, saveLeaves, saveArchiveNotes, saveArchiveLeaves } from '../data'
+import {
+  saveNotes,
+  saveLeaves,
+  saveArchiveNotes,
+  saveArchiveLeaves,
+  loadArchiveNotes,
+  loadArchiveLeaves,
+  getPersistedCacheComplete,
+  setPersistedCacheComplete,
+} from '../data'
 import { fetchRemoteHeadSha, fetchCommitSnapshot, type WorldData } from '../api'
 import { calculateGitBlobSha } from '../api/github/sha'
 import { isLeafSaveable, isNoteSaveable, PRIORITY_LEAF_ID, PRIORITY_LEAF_NAME } from '../utils'
@@ -51,8 +60,15 @@ import { appState, appActions } from '../app-state.svelte'
 export type MergeUnavailableReason =
   /** リモートの状態を確認できなかった（stale 判定が check_failed 等） */
   | 'remoteStateUnknown'
-  /** ローカルの読み込み（Pull）が終わっていない（欠けた分を削除と誤認しないため） */
+  /**
+   * ローカルの読み込み（Pull）が終わっていない（欠けた分を削除と誤認しないため）。読み込み中と、
+   * Pull が完了しないままアプリが終了してキャッシュに欠けがありうる場合の両方
+   */
   | 'localIncomplete'
+  /** 手元のキャッシュが完全だという記録が無いのに、手元で消えたものがある */
+  | 'deletionUnverified'
+  /** 手元で消えた項目が未ロードのアーカイブのキャッシュにある（未 Push のアーカイブ移動） */
+  | 'archiveNotLoaded'
   /** 共通の基準（最後に同期したコミット）が無い・取得できない */
   | 'baseUnavailable'
   /** リモート HEAD の内容を取得できない */
@@ -160,6 +176,8 @@ function snapshotReason(reason: string, side: 'base' | 'remote'): MergeUnavailab
   }
 }
 
+const NO_BADGE = '|'
+
 function priorityBadgeKey(meta: Metadata | undefined): string {
   const p = meta?.leaves?.[PRIORITY_LEAF_ID]
   return `${p?.badgeIcon ?? ''}|${p?.badgeColor ?? ''}`
@@ -233,7 +251,12 @@ async function analyze(
   const remoteSha = staleResult.status === 'stale' ? staleResult.remoteCommitSha : baseSha
 
   try {
-    if (!appState.isFirstPriorityFetched || appState.loadingLeafIds.size > 0) {
+    const cacheComplete = getPersistedCacheComplete(settings.repoName)
+    if (
+      !appState.isFirstPriorityFetched ||
+      appState.loadingLeafIds.size > 0 ||
+      cacheComplete === false
+    ) {
       return { status: 'unavailable', reason: 'localIncomplete' }
     }
     const local = readLocal()
@@ -260,6 +283,26 @@ async function analyze(
       (local.home.leaves.length === 0 && base.home.leaves.length > 0)
     ) {
       return { status: 'unavailable', reason: 'localEmpty' }
+    }
+    // キャッシュの欠けは「手元で削除」として現れる。確認なしで削除を Push しないための2つの条件
+    const localIds = new Set([...local.home.notes, ...local.home.leaves].map((x) => x.id))
+    const deletedIds = new Set(
+      [...base.home.notes, ...base.home.leaves].map((x) => x.id).filter((id) => !localIds.has(id))
+    )
+    const badgeRemoved =
+      priorityBadgeKey(base.home.metadata) !== NO_BADGE &&
+      priorityBadgeKey(metadata.value) === NO_BADGE
+    // (1) 削除を自動で反映するのは、キャッシュが完全だと記録されている場合だけ
+    if (cacheComplete !== true && (deletedIds.size > 0 || badgeRemoved)) {
+      return { status: 'unavailable', reason: 'deletionUnverified' }
+    }
+    // (2) 未 Push のアーカイブ移動の後に再起動すると、アーカイブは未ロードに戻る。そのまま反映して
+    // Push すると、home からは消え、リモートのアーカイブには入らない
+    if (!includeArchive && deletedIds.size > 0) {
+      const cached = (await Promise.all([loadArchiveNotes(), loadArchiveLeaves()])).flat()
+      if (cached.some((x) => deletedIds.has(x.id))) {
+        return { status: 'unavailable', reason: 'archiveNotLoaded' }
+      }
     }
     // ロード済みアーカイブの出どころが base コミットかを確かめる。アーカイブはブランチの
     // 最新を読み込むため、ロード時のベースラインが base のアーカイブと違うなら、
@@ -410,6 +453,7 @@ export async function applyConflictMerge(
   const headSha = await fetchHeadWithTimeout(settings)
   if (headSha === null) return { status: 'failed', reason: 'remote' }
   if (headSha !== plan.remoteSha) return { status: 'changed', side: 'remote' }
+  const repoName = settings.repoName
   const home = withUnsaveable(plan.home.merged)
   const localChanged = () =>
     readLocal().fingerprint !== plan.localFingerprint || isComposingOnMergedLeaf(plan, home.leaves)
@@ -458,6 +502,8 @@ export async function applyConflictMerge(
     plan.archive?.remote.leaves
   )
   lastKnownCommitSha.value = plan.remoteSha
+  // 比較を通った（欠けが無い）内容にリモートの全件を合わせて保存できた
+  setPersistedCacheComplete(repoName, true)
   lastPulledPushCount.value = plan.home.remote.metadata.pushCount
   isStale.value = false
   refreshDirtyState()
