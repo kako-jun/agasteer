@@ -76,6 +76,69 @@ async function legacy(name: string) {
 
 const moved = async (tab: Tab) => await tab.offline.readOfflineLeaf()
 
+/**
+ * このテストで使う範囲の Web Locks（排他・共有・ifAvailable・待ち行列）。
+ * navigator.locks の有無は Node の版で違うので、実行環境のものは使わない。
+ */
+function createLockManager() {
+  type Mode = 'shared' | 'exclusive'
+  let held: { mode: Mode; count: number } | null = null
+  const waiting: { mode: Mode; grant: () => void }[] = []
+  const compatible = (mode: Mode) => !held || (mode === 'shared' && held.mode === 'shared')
+
+  function drain(): void {
+    while (waiting.length > 0 && compatible(waiting[0].mode)) waiting.shift()!.grant()
+  }
+
+  /** このテストのロック名は 1 つだけなので、名前は区別しない */
+  function request(
+    options: { mode?: Mode; ifAvailable?: boolean },
+    callback: (lock: unknown) => unknown
+  ): Promise<unknown> {
+    const mode = options.mode ?? 'exclusive'
+    return new Promise((resolve, reject) => {
+      const grant = () => {
+        held = { mode, count: (held?.count ?? 0) + 1 }
+        Promise.resolve()
+          .then(() => callback({ mode }))
+          .finally(() => {
+            if (--held!.count === 0) held = null
+            drain()
+          })
+          .then(resolve, reject)
+      }
+      if (waiting.length === 0 && compatible(mode)) grant()
+      else if (options.ifAvailable) {
+        Promise.resolve()
+          .then(() => callback(null))
+          .then(resolve, reject)
+      } else waiting.push({ mode, grant })
+    })
+  }
+
+  /** タブ 1 つ分。close() で、そのタブが持つロックを手放す */
+  async function openTab() {
+    const tab = await load()
+    let close!: () => void
+    const closed = new Promise<void>((resolve) => (close = resolve))
+    const locks = {
+      request: (_name: string, options: object, callback: (lock: unknown) => unknown) =>
+        request(options, (lock) => Promise.race([callback(lock), closed])),
+    }
+    return {
+      ...tab,
+      close,
+      migrate: () => {
+        // 移行は呼び出しの先頭で navigator.locks を読むので、直前に差し替える
+        vi.stubGlobal('navigator', { locks })
+        return tab.migration.migrateLegacyOfflineLeaves()
+      },
+    }
+  }
+
+  return { openTab }
+}
+
 beforeEach(() => {
   backing.clear()
   ;(globalThis as any).indexedDB = new IDBFactory()
@@ -327,32 +390,40 @@ describe('旧保存先からの移行', () => {
   })
 
   it('Web Locks: 他に新版のタブがある間は移行せず、閉じた後の起動で移す', async () => {
-    // 実際の Web Locks（Node の実装）を、タブごとに別の名前空間にせず共有して使う
-    const locks = ((await import('node:worker_threads')) as any).locks
-    const releases: (() => void)[] = []
-    vi.stubGlobal('navigator', {
-      locks: {
-        request: (name: string, options: any, callback: (lock: unknown) => unknown) =>
-          locks.request(name, options, (lock: unknown) => {
-            const result = callback(lock)
-            if (options.mode !== 'shared') return result
-            // タブを閉じる操作を模すため、共有ロックは外から解放できるようにする
-            return new Promise<void>((release) => releases.push(release))
-          }),
-      },
-    })
-    const first = await load()
-    await first.migration.migrateLegacyOfflineLeaves()
+    const locks = createLockManager()
+    const first = await locks.openTab()
+    await first.migrate()
     await seedLegacy(A, leaf('written by an old tab'))
-    const second = await load()
-    await second.migration.migrateLegacyOfflineLeaves()
+    const second = await locks.openTab()
+    await second.migrate()
     expect(await moved(second)).toBeNull()
     expect((await legacy(A)).offline).toBe('written by an old tab')
-    releases.splice(0).forEach((release) => release())
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    const third = await load()
-    await third.migration.migrateLegacyOfflineLeaves()
+    first.close()
+    second.close()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const third = await locks.openTab()
+    await third.migrate()
     expect((await moved(third))?.content).toBe('written by an old tab')
-    releases.splice(0).forEach((release) => release())
+  })
+
+  it('Web Locks: 別のタブが移行中なら、終わるまで待ってから戻る', async () => {
+    await seedLegacy(A, leaf('being migrated'))
+    const locks = createLockManager()
+    const first = await locks.openTab()
+    const second = await locks.openTab()
+    const migrating = first.migrate()
+    await second.migrate()
+    // 戻った時点で移行は終わっていて、空の内容を読み込まない
+    expect((await moved(second))?.content).toBe('being migrated')
+    await migrating
+  })
+
+  it('navigator.locks がない環境でも移行する', async () => {
+    vi.stubGlobal('navigator', undefined)
+    await seedLegacy(A, leaf('memo'))
+    const tab = await load()
+    await tab.migration.migrateLegacyOfflineLeaves()
+    expect((await moved(tab))?.content).toBe('memo')
+    expect((await legacy(A)).offline).toBeNull()
   })
 })
