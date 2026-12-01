@@ -47,6 +47,8 @@ import {
   setPersistedCacheIncomplete,
   saveNotes,
   saveLeaves,
+  saveArchiveNotes,
+  saveArchiveLeaves,
 } from '../data'
 // fetchRemotePushCount は Push 成功後の lastPulledPushCount 更新（統計表示用）で
 // 直接使うため残す。衝突ダイアログ内での pushCount/SHA 表示は showConflictDialog に集約済み。
@@ -89,15 +91,23 @@ class PushTimeoutError extends Error {
 let pushProgressGeneration = 0
 
 /**
- * #321: Push 成功後、キャッシュが欠けうるという記録が残っていれば、保存し直して解く。
- * repoName は Push を始めたリポ（ストアと現在の DB は、保留中のリポ切替の rehydrate まで同じリポ）
+ * #321: Push 成功後、キャッシュが欠けうるという記録が残っていれば、全件（読み込み済みならアーカイブも）を
+ * 保存し直して解く。repoName は Push を始めたリポ（ストアと現在の DB は、保留中のリポ切替の
+ * rehydrate まで同じリポ）
  */
 async function recoverPersistedCache(repoName: string): Promise<void> {
   // 記録の無いキャッシュには、Push の成功では記録を作らない（Pull が成功するまで分からないまま）
-  if (getPersistedCacheIncomplete(repoName) !== true) return
+  const record = getPersistedCacheIncomplete(repoName)
+  if (record !== true && record !== 'noRecord') return
   try {
-    await Promise.all([saveNotes(notes.value), saveLeaves(leaves.value)])
-    setPersistedCacheIncomplete(repoName, false)
+    await Promise.all([
+      saveNotes(notes.value),
+      saveLeaves(leaves.value),
+      ...(isArchiveLoaded.value
+        ? [saveArchiveNotes(archiveNotes.value), saveArchiveLeaves(archiveLeaves.value)]
+        : []),
+    ])
+    setPersistedCacheIncomplete(repoName, record === 'noRecord' ? undefined : false)
   } catch (e) {
     console.error('Failed to persist cache after push:', e)
   }

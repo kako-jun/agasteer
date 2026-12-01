@@ -22,6 +22,7 @@ import {
   lastPulledPushCount,
   archiveNotes,
   archiveLeaves,
+  isArchiveLoaded,
   leftNote,
   leftLeaf,
   rightNote,
@@ -44,6 +45,8 @@ import {
   restoreFromBackup,
   saveNotes,
   saveLeaves,
+  saveArchiveNotes,
+  saveArchiveLeaves,
   getPersistedCacheIncomplete,
   setPersistedCacheIncomplete,
 } from '../data'
@@ -410,9 +413,13 @@ export async function pullFromGitHub(
       // 閉じる / リロードされる経路で次回 createBackup() が空 IndexedDB を読み、
       // blobSha キャッシュが効かなくなる（pullIncomplete 経路と同じクラスの事故）。
       // 一方が失敗しても他方は続行できるように Promise.allSettled で握る。
-      const [notesResult, leavesResult] = await Promise.allSettled([
+      const [notesResult, leavesResult, ...archiveResults] = await Promise.allSettled([
         saveNotes(result.notes),
         saveLeaves(sortedLeaves),
+        // #321: 読み込み済みのアーカイブも保存し直す（以前の保存の失敗が残ったまま記録を解かない）
+        ...(isArchiveLoaded.value
+          ? [saveArchiveNotes(archiveNotes.value), saveArchiveLeaves(archiveLeaves.value)]
+          : []),
       ])
       if (notesResult.status === 'rejected') {
         console.error('Failed to persist notes:', notesResult.reason)
@@ -420,7 +427,11 @@ export async function pullFromGitHub(
       if (leavesResult.status === 'rejected') {
         console.error('Failed to persist leaves:', leavesResult.reason)
       }
-      if (notesResult.status === 'fulfilled' && leavesResult.status === 'fulfilled') {
+      if (
+        notesResult.status === 'fulfilled' &&
+        leavesResult.status === 'fulfilled' &&
+        archiveResults.every((r) => r.status === 'fulfilled')
+      ) {
         setPersistedCacheIncomplete(pullRepoName, false)
       }
 

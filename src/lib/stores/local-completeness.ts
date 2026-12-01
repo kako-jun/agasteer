@@ -8,6 +8,8 @@
  * 画面の表示には使わないので、リアクティブにしない。
  */
 
+import type { CacheRecord } from '../data/storage'
+
 export type LocalCompleteness =
   /** Pull で全件を読み込んだ記録がある。聞かずに自動マージしてよい */
   | 'complete'
@@ -24,10 +26,12 @@ export type LocalCompleteness =
 
 // 何も読み込んでいない間は、そろっていると扱わない
 let state: LocalCompleteness = 'unknown'
+// 欠けうる内容のうち、元が「記録なし」のもの（保存に失敗しただけで、Pull の記録は無い）
+let withoutRecord = false
 let pauseNotified = false
 
-/** 永続の記録（true=欠けうる / false=そろっている / 無し=分からない）を状態にする */
-function fromRecord(record: boolean | undefined): LocalCompleteness {
+/** 永続の記録（CacheRecord。無し=分からない）を状態にする */
+function fromRecord(record: CacheRecord | undefined): LocalCompleteness {
   if (record === undefined) return 'unknown'
   return record ? 'incomplete' : 'complete'
 }
@@ -46,8 +50,9 @@ export function markLocalIncomplete(): void {
 }
 
 /** キャッシュをメモリに読み込んだ（起動・リポ切替・バックアップの書き戻し） */
-export function resetLocalCompleteness(record: boolean | undefined): void {
+export function resetLocalCompleteness(record: CacheRecord | undefined): void {
   state = fromRecord(record)
+  withoutRecord = record === 'noRecord'
   pauseNotified = false
 }
 
@@ -61,7 +66,7 @@ export function markLocalPulled(): void {
  * 記録の無い内容は、Pull が成功するまで「分からない」のまま
  */
 export function markLocalPushed(): void {
-  if (state === 'incomplete') resetLocalCompleteness(false)
+  if (state === 'incomplete') resetLocalCompleteness(withoutRecord ? undefined : false)
 }
 
 /** 自動 Push の停止を画面に知らせるのは一度だけ。今知らせるべきなら true */

@@ -111,7 +111,7 @@ changes and a change from another device is found, the app pulls automatically, 
 
 #### When the Previous Pull Did Not Complete
 
-If a Pull failed partway, or the app was closed during it, some local content may be missing or outdated. Automatic merge and auto-push are
+If a Pull failed partway, the app was closed during it, or it was reopened after saving to the device failed, some local content may be missing or outdated. Automatic merge and auto-push are
 paused meanwhile, and you are told once. They resume after a successful Pull (local changes are lost). Note that a manual Push makes the local
 content the remote content, so whatever is missing is also removed from the remote
 

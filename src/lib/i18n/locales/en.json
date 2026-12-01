@@ -270,7 +270,7 @@
     "pushLateSuccess": "The delayed push turned out to have succeeded. Sync state recovered.",
     "pushInProgress": "Pushing… don't close or switch apps yet.",
     "archiveOpenBlocked": "Couldn't open the archive because a sync is in progress",
-    "autoPushPaused": "Auto-push is paused because the previous Pull did not complete. It resumes after a successful Pull or manual Push.",
+    "autoPushPaused": "Auto-push is paused because the previous Pull did not complete or saving to this device failed. It resumes after a successful Pull or manual Push.",
     "offlineLeafUnavailable": "The Offline leaf isn't loaded yet. Wait a moment, then open it again",
     "offlineLeafSaveFailed": "Couldn't save the Offline leaf. If you close the app now, the unsaved content will be lost",
     "offlineLeafLoadFailed": "Couldn't load the Offline leaf. Nothing was deleted. Open the Offline leaf to try again",
@@ -344,7 +344,7 @@
     "mergeUnavailable": "Automatic merge is not available: {reason}",
     "mergeReason": {
       "remoteStateUnknown": "Could not check the remote state.",
-      "localIncomplete": "The previous load (Pull) did not complete, so some local content may be missing or outdated. Automatic merge and auto-push are paused. They resume after a successful Pull (local changes are lost). A manual Push makes the local content the remote content, removing whatever is missing.",
+      "localIncomplete": "The previous load (Pull) did not complete or saving to this device failed, so some local content may be missing or outdated. Automatic merge and auto-push are paused. They resume after a successful Pull (local changes are lost). A manual Push makes the local content the remote content, removing whatever is missing.",
       "archiveNotLoaded": "There is an unsaved move to the archive (the archive is not loaded). Overwriting with Push now removes the moved items from the remote.",
       "baseUnavailable": "Could not get the common base (the last synced commit).",
       "remoteUnavailable": "Could not get the latest remote content.",

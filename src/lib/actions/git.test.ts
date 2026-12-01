@@ -105,6 +105,8 @@ const mocks = vi.hoisted(() => ({
   restoreStateFromUrl: vi.fn(async () => {}),
   getPersistedCacheIncomplete: vi.fn((_repo: string): boolean | undefined => false),
   setPersistedCacheIncomplete: vi.fn(),
+  saveArchiveNotes: vi.fn(),
+  saveArchiveLeaves: vi.fn(),
 }))
 
 vi.mock('../stores', () => ({
@@ -156,6 +158,8 @@ vi.mock('../data', () => ({
   setPushInFlightAt: mocks.setPushInFlightAt,
   getPersistedCacheIncomplete: mocks.getPersistedCacheIncomplete,
   setPersistedCacheIncomplete: mocks.setPersistedCacheIncomplete,
+  saveArchiveNotes: mocks.saveArchiveNotes,
+  saveArchiveLeaves: mocks.saveArchiveLeaves,
 }))
 
 vi.mock('../utils', () => ({
@@ -2377,6 +2381,56 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     expect(pausedToasts()).toBe(0)
     expect(records()).toEqual([])
     expect(getLocalCompleteness()).toBe('unknown')
+  })
+
+  // 保存の失敗は、記録なしのキャッシュでは 'noRecord' として残る
+  it('記録の無いキャッシュで保存に失敗していたら止め、Push で保存し直せたら記録なしに戻す', async () => {
+    mocks.getPersistedCacheIncomplete.mockReturnValue('noRecord' as never)
+    resetLocalCompleteness('noRecord')
+    await pushToGitHub({ unattended: true })
+    expect(pushed()).toBe(0)
+
+    await pushToGitHub()
+
+    expect(records()).toEqual([undefined])
+    expect(getLocalCompleteness()).toBe('unknown')
+  })
+
+  it.each([
+    ['保存し直せたら解く', false, [false]],
+    ['アーカイブの保存に失敗したら解かない', true, []],
+  ])('Push の後の保存し直しは読み込み済みのアーカイブも含み、%s', async (_l, fails, expected) => {
+    mocks.getPersistedCacheIncomplete.mockReturnValue(true)
+    stores.isArchiveLoaded.value = true
+    mocks.saveArchiveNotes.mockResolvedValue(undefined)
+    mocks.saveArchiveLeaves.mockImplementation(async () => {
+      if (fails) throw new Error('quota')
+    })
+
+    await pushToGitHub()
+    stores.isArchiveLoaded.value = false
+
+    expect(mocks.saveArchiveNotes).toHaveBeenCalled()
+    expect(records()).toEqual(expected)
+  })
+
+  // アーカイブの保存に失敗した記録を、home だけの保存で解かない
+  it.each([
+    ['保存できたら解く', false, [true, false]],
+    ['保存に失敗したら解かない', true, [true]],
+  ])('Pull の成功は、読み込み済みのアーカイブも%s', async (_label, fails, expected) => {
+    stores.isArchiveLoaded.value = true
+    mocks.saveArchiveNotes.mockResolvedValue(undefined)
+    mocks.saveArchiveLeaves.mockImplementation(async () => {
+      if (fails) throw new Error('quota')
+    })
+    mocks.executePull.mockResolvedValue(ok)
+
+    await pullFromGitHub(false)
+    stores.isArchiveLoaded.value = false
+
+    expect(mocks.saveArchiveNotes).toHaveBeenCalled()
+    expect(records()).toEqual(expected)
   })
 
   it('記録の無いキャッシュは、Pull が成功すると記録ができる', async () => {
