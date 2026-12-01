@@ -87,7 +87,6 @@ vi.mock('./data', () => ({
   })),
   loadNotes: vi.fn(async () => CACHED_NOTES),
   loadLeaves: vi.fn(async () => CACHED_LEAVES),
-  loadOfflineLeaf: vi.fn(async () => null),
   getPersistedLastPulledPushCount: vi.fn(() => null),
   getPersistedMetadata: vi.fn(async () => PERSISTED_METADATA),
   shouldShowPwaInstallBanner: vi.fn(() => false),
@@ -100,7 +99,9 @@ vi.mock('./data', () => ({
 // metadata はモジュール初期値相当の空メタデータから始める。
 vi.mock('./stores', () => ({
   initActivityDetection: vi.fn(() => vi.fn()),
-  setupBeforeUnloadSave: vi.fn(() => vi.fn()),
+  setupLeaveSave: vi.fn(() => vi.fn()),
+  loadOfflineLeafStore: vi.fn(async () => {}),
+  isRehydrating: vi.fn(() => false),
   // 実装（persistence-effects.svelte.ts）の $effect.root 内 metadata 用 $effect は
   // 登録直後に一度発火し、その時点の metadata.value を setPersistedMetadata() に渡す。
   // ここではその初回発火だけを persistMetadataSpy 経由で模倣する（#295 M1）。
@@ -260,6 +261,19 @@ afterEach(() => {
   delete (document as { visibilityState?: unknown }).visibilityState
   vi.unstubAllGlobals()
   vi.resetModules()
+})
+
+describe('#325 起動時のオフラインリーフ', () => {
+  it('i18n の初期化後に読み込みを始める（失敗をトーストで知らせるため）', async () => {
+    const { initApp } = await import('./app-state.svelte')
+    const { loadOfflineLeafStore } = await import('./stores')
+    const { initI18n } = await import('./i18n')
+    track(initApp(makeDeps(async () => {})))
+    await vi.waitFor(() => expect(loadOfflineLeafStore).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(initI18n).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(loadOfflineLeafStore).mock.invocationCallOrder[0]
+    )
+  })
 })
 
 describe('#321 起動時の先読み込み', () => {

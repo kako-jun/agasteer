@@ -24,6 +24,8 @@ Edits are automatically saved to the browser (IndexedDB).
 - **Debounced save**: Auto-saves **1 second** after the last keystroke
 - Won't save while you're continuously typing; saves when you pause
 - Display updates immediately (reflects changes without waiting for save to complete)
+- Agasteer also tries to save when you send the app to the background or close it (if the app is force-killed right after, the save may not finish)
+- The Offline leaf doesn't wait: it is saved on every change
 
 #### Save Before Push
 

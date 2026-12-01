@@ -231,7 +231,7 @@ Agasteerは、データを2つの異なるストレージに保存します。
 
 #### IndexedDB
 
-**役割:** GitHubからPullしたデータのキャッシュ + オフライン編集バッファ
+**役割:** GitHubからPullしたデータのキャッシュ + オフラインリーフの保存
 
 **重要な設計思想:**
 
@@ -245,7 +245,7 @@ Agasteerは、データを2つの異なるストレージに保存します。
 
 - ノート（Note）データ（per-repo DBの `notes` / `archiveNotes`）
 - リーフ（Leaf）データ（per-repo DBの `leaves` / `archiveLeaves`）
-- オフライン編集バッファ（per-repo DBの `offline`）
+- オフラインリーフ（専用DB `agasteer/offline`。リポに依存せず端末で1つ、#325）
 - カスタムフォント（共有DBの `fonts`）
 - カスタム背景画像（共有DBの `backgrounds`）
 - 診断ログ（共有DBの `diagLog`、#317）

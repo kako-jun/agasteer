@@ -6,15 +6,10 @@
 // #300: stores.svelte.ts 分割後は core-state.svelte.ts から直接読む（循環 import 回避。
 // store-mutations.ts がこのファイルの initAutoPushProgress を直接 import して呼ぶため、
 // stores.svelte.ts（→ store-mutations.ts を re-export）を import すると循環になる）
-import { leaves, notes, archiveLeaves, archiveNotes, offlineLeafStore } from './core-state.svelte'
-import {
-  saveLeaves,
-  saveNotes,
-  saveArchiveLeaves,
-  saveArchiveNotes,
-  saveOfflineLeaf,
-} from '../data/storage'
-import { createOfflineLeaf } from '../utils/offline'
+import { leaves, notes, archiveLeaves, archiveNotes } from './core-state.svelte'
+import { saveLeaves, saveNotes, saveArchiveLeaves, saveArchiveNotes } from '../data/storage'
+import { flushOfflineWrites } from '../data/offline-storage'
+import { flushAllEditors } from './editor-registry'
 
 /**
  * 自動Push進捗（0〜1）
@@ -42,7 +37,6 @@ let pendingLeavesSave = false
 let pendingNotesSave = false
 let pendingArchiveLeavesSave = false
 let pendingArchiveNotesSave = false
-let pendingOfflineSave = false
 
 // タイマーID
 let activityTimerId: ReturnType<typeof setTimeout> | null = null
@@ -160,14 +154,6 @@ export function scheduleArchiveNotesSave(): void {
 }
 
 /**
- * オフラインリーフ保存をスケジュール
- */
-export function scheduleOfflineSave(): void {
-  pendingOfflineSave = true
-  resetActivityTimer()
-}
-
-/**
  * 保留中の保存を即座に実行
  */
 export async function flushPendingSaves(): Promise<void> {
@@ -220,16 +206,6 @@ async function executePendingSaves(): Promise<void> {
     )
   }
 
-  if (pendingOfflineSave) {
-    pendingOfflineSave = false
-    const current = offlineLeafStore.value
-    const leaf = createOfflineLeaf(current.content, current.badgeIcon, current.badgeColor)
-    leaf.updatedAt = current.updatedAt
-    promises.push(
-      saveOfflineLeaf(leaf).catch((err) => console.error('Failed to persist offline leaf:', err))
-    )
-  }
-
   await Promise.all(promises)
 }
 
@@ -257,8 +233,7 @@ function handleUserActivity(): void {
     pendingLeavesSave ||
     pendingNotesSave ||
     pendingArchiveLeavesSave ||
-    pendingArchiveNotesSave ||
-    pendingOfflineSave
+    pendingArchiveNotesSave
   ) {
     resetActivityTimer()
   }
@@ -309,23 +284,35 @@ export function initActivityDetection(): () => void {
 }
 
 /**
- * ページ離脱時に保留中の保存を実行
+ * 背景化・ページ離脱時に保存する（#325）
+ *
+ * モバイルでは beforeunload が発火しないまま終了されることがあるため、
+ * visibilitychange(hidden) と pagehide でも保存する。非同期の保存なので、直後に
+ * プロセスが強制終了された場合の完了は保証できない。
+ *
+ * @param canSaveCaches ノート/リーフのストアが IndexedDB キャッシュへ書き戻せる状態か。
+ *   Pull やリポ切替の途中はストアが空・部分的で、全置換で保存するとキャッシュが壊れる。
+ *   false の間は保留フラグを残し、何も書かない（オフラインリーフは別経路で常に保存する）。
  */
-export function setupBeforeUnloadSave(): () => void {
-  const handler = () => {
-    // beforeunload では非同期処理が完了する保証がないため、
-    // 同期的に実行できる範囲で保存をトリガー
-    if (
-      pendingLeavesSave ||
-      pendingNotesSave ||
-      pendingArchiveLeavesSave ||
-      pendingArchiveNotesSave ||
-      pendingOfflineSave
-    ) {
-      executePendingSaves()
+export function setupLeaveSave(canSaveCaches: () => boolean): () => void {
+  const save = () => {
+    // IME 変換中で store に届いていない入力を先に反映する
+    flushAllEditors()
+    void flushOfflineWrites()
+    if (canSaveCaches()) {
+      void flushPendingSaves()
     }
   }
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') save()
+  }
 
-  window.addEventListener('beforeunload', handler)
-  return () => window.removeEventListener('beforeunload', handler)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  window.addEventListener('pagehide', save)
+  window.addEventListener('beforeunload', save)
+  return () => {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+    window.removeEventListener('pagehide', save)
+    window.removeEventListener('beforeunload', save)
+  }
 }

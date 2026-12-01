@@ -173,7 +173,9 @@ vi.mock('../stores', () => {
     getNotesForWorld: vi.fn(() => []),
     getLeavesForWorld: vi.fn(() => []),
     setArchiveBaseline: mocks.setArchiveBaseline,
-    scheduleOfflineSave: vi.fn(),
+    persistOfflineLeaf: vi.fn(),
+    isOfflineLeafAvailable: vi.fn(() => true),
+    retryOfflineLeaf: vi.fn(),
   }
 })
 
@@ -236,7 +238,6 @@ vi.mock('../data', () => ({
   saveArchiveLeaves: mocks.saveArchiveLeaves,
   loadArchiveNotes: mocks.loadArchiveNotes,
   loadArchiveLeaves: mocks.loadArchiveLeaves,
-  saveOfflineLeaf: vi.fn(),
 }))
 
 vi.mock('../utils', () => ({

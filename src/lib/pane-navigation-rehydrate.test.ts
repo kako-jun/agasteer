@@ -92,7 +92,8 @@ vi.mock('./stores', () => ({
   getNotesForWorld: vi.fn(() => []),
   getLeavesForWorld: vi.fn(() => []),
   setArchiveBaseline: vi.fn(),
-  scheduleOfflineSave: vi.fn(),
+  isOfflineLeafAvailable: vi.fn(() => true),
+  loadOfflineLeafStore: vi.fn(),
 }))
 
 vi.mock('./app-state.svelte', () => ({
@@ -132,7 +133,6 @@ vi.mock('./utils', () => ({
 }))
 
 vi.mock('./data', () => ({
-  saveOfflineLeaf: vi.fn(),
   saveArchiveNotes: vi.fn(),
   saveArchiveLeaves: vi.fn(),
   loadArchiveNotes: mocks.loadArchiveNotes,
