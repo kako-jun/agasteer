@@ -64,8 +64,6 @@ vi.mock('../api/github/sha', () => ({
   calculateGitBlobSha: vi.fn(async (content: string) => `sha:${content}`),
 }))
 vi.mock('../data', () => ({
-  getPersistedDeletionDeclined: vi.fn(() => false),
-  setPersistedDeletionDeclined: vi.fn(),
   saveNotes: mocks.saveNotes,
   saveLeaves: mocks.saveLeaves,
   saveArchiveNotes: mocks.saveArchiveNotes,
@@ -87,7 +85,7 @@ vi.mock('../app-state.svelte', () => ({
 }))
 
 const { analyzeConflictMerge, applyConflictMerge } = await import('./conflict-merge')
-const { resetLocalCompleteness, setLocalIncomplete } = await import('../stores/local-completeness')
+const { resetLocalCompleteness, markLocalIncomplete } = await import('../stores/local-completeness')
 
 const settings = { token: 't', repoName: 'o/r' } as never
 const stale = {
@@ -693,48 +691,36 @@ describe('手元の削除と、欠けた内容', () => {
     if (analysis.status !== 'mergeable') throw new Error(JSON.stringify(analysis))
     return analysis.plan
   }
-  const listed = (plan: { deletions: Array<{ world: string; kind: string; path: string }> }) =>
-    plan.deletions.map((d) => `${d.world}:${d.kind}:${d.path}`).sort()
 
-  it('手元で消えてリモートからも消えることになるファイルを、削除として列挙する', async () => {
+  it('手元の削除は、競合が無ければ他の変更と同じくマージする', async () => {
     const { local } = setupMergeable()
     setLocal({ ...local, leaves: local.leaves.filter((l) => l.id !== 'b') })
-    expect(listed(await mergeable())).toEqual(['home:leaf:Work/Memo'])
+    const plan = await mergeable()
+    expect(plan.home.merged.leaves.map((l) => l.id).sort()).toEqual(['a', 'c'])
   })
 
-  it('手元が丸ごと空（読み出し失敗を含む）なら、全件が削除として列挙される', async () => {
+  // IndexedDB の読み出し失敗は空配列になる。全削除として反映しない
+  it.each([
+    ['ノートもリーフも空', world([], [])],
+    ['リーフだけが空', world([note('n1', 'Work')], [])],
+    ['ノートだけが空', world([], baseWorld().leaves)],
+  ])('手元が%sで基準にはあるなら、マージしない', async (_label, local) => {
     setupMergeable()
-    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
-      snapshot(sha, baseWorld())
-    )
-    setLocal(world([], []))
-    expect(listed(await mergeable())).toEqual([
-      'home:leaf:Work/Memo',
-      'home:leaf:Work/Todo',
-      'home:note:Work',
-    ])
+    setLocal(local)
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'localEmpty',
+    })
   })
 
-  it('リモート側の削除を取り込むだけなら、削除の列挙は空（聞かない）', async () => {
-    const { remote } = setupMergeable()
-    remote.leaves = remote.leaves.filter((l) => l.id !== 'b')
-    expect(listed(await mergeable())).toEqual([])
-  })
-
-  it('アーカイブ内の削除は列挙し、home とアーカイブの間の移動は削除に数えない', async () => {
-    const archived = () =>
-      world([note('z', 'Old')], [leaf('y', 'z', 'Y', 'y'), leaf('x', 'z', 'X', 'x')])
-    setLocal({ ...baseWorld(), leaves: baseWorld().leaves.filter((l) => l.id !== 'b') })
-    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
-      snapshot(sha, baseWorld(), { archive: archived() })
-    )
-    stores.isArchiveLoaded.value = true
-    mocks.getArchiveBaseline.mockReturnValue(archived())
-    // Memo(b) をアーカイブへ移し、アーカイブの X を削除
-    stores.archiveNotes.value = archived().notes
-    stores.archiveLeaves.value = [leaf('y', 'z', 'Y', 'y'), leaf('b', 'z', 'Memo', 'memo')]
-
-    expect(listed(await mergeable())).toEqual(['archive:leaf:Old/X'])
+  it('手元がそろっている記録の無いキャッシュは、通信せずにマージしないと判定する', async () => {
+    setupMergeable()
+    resetLocalCompleteness(undefined)
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'completenessUnknown',
+    })
+    expect(mocks.fetchCommitSnapshot).not.toHaveBeenCalled()
   })
 
   it('未 Push のアーカイブ移動（アーカイブ未ロードで、消えるリーフがアーカイブのキャッシュにある）はマージしない', async () => {
@@ -745,6 +731,12 @@ describe('手元の削除と、欠けた内容', () => {
       status: 'unavailable',
       reason: 'archiveNotLoaded',
     })
+  })
+
+  it('アーカイブのキャッシュにあっても、手元で消えていなければマージする', async () => {
+    setupMergeable()
+    mocks.loadArchiveLeaves.mockResolvedValue([leaf('b', 'n1', 'Memo', 'memo')])
+    expect((await analyzeConflictMerge(stale, settings)).status).toBe('mergeable')
   })
 
   it('ロード済みのアーカイブが一部欠けていれば、base と一致しないので比較しない', async () => {
@@ -774,10 +766,9 @@ describe('手元の削除と、欠けた内容', () => {
       snapshot(sha, baseWorld())
     )
     const unguarded = await mergeable()
-    expect(unguarded.deletions).toEqual([])
     expect(unguarded.home.merged.leaves.find((l) => l.id === 'b')?.content).toBe('from C2')
 
-    setLocalIncomplete(true)
+    markLocalIncomplete()
     expect(await analyzeConflictMerge(stale, settings)).toEqual({
       status: 'unavailable',
       reason: 'localIncomplete',

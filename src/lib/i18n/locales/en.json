@@ -270,10 +270,7 @@
     "pushLateSuccess": "The delayed push turned out to have succeeded. Sync state recovered.",
     "pushInProgress": "Pushing… don't close or switch apps yet.",
     "archiveOpenBlocked": "Couldn't open the archive because a sync is in progress",
-    "autoPushPaused": {
-      "localIncomplete": "Auto-push is paused because the previous Pull did not complete. It resumes after a successful Pull or manual Push.",
-      "deletionDeclined": "Auto-push is paused because you cancelled applying deletions. It resumes after a successful manual Push or Pull."
-    },
+    "autoPushPaused": "Auto-push is paused because the previous Pull did not complete. It resumes after a successful Pull or manual Push.",
     "offlineLeafUnavailable": "The Offline leaf isn't loaded yet. Wait a moment, then open it again",
     "offlineLeafSaveFailed": "Couldn't save the Offline leaf. If you close the app now, the unsaved content will be lost",
     "offlineLeafLoadFailed": "Couldn't load the Offline leaf. Nothing was deleted. Open the Offline leaf to try again",
@@ -358,7 +355,9 @@
       "keepsChanging": "The content kept changing during comparison. Choose Cancel to compare again on the next sync.",
       "metadataInvalid": "metadata.json is broken, so the comparison is not possible.",
       "archiveOutOfDate": "The loaded archive is from a different point than the last sync (reopen the archive, or resolve it the usual way).",
-      "timeout": "The comparison took too long and was stopped."
+      "timeout": "The comparison took too long and was stopped.",
+      "completenessUnknown": "There is no record yet that the content on this device is complete (it dates from before the app update). Automatic merge becomes available after one successful Pull.",
+      "localEmpty": "The local notes or leaves are empty, so it cannot be told whether they were deleted or failed to load."
     },
     "mergeKind": {
       "content": "Both sides edited the same place differently",
@@ -381,10 +380,6 @@
     "mergeArchive": "Archive",
     "mergeRoot": "(root)",
     "mergeDone": "Automatically merged the remote changes.",
-    "deleteMergeBody": "Some items were deleted locally ({count}). Merging also deletes the notes and leaves below from the remote.",
-    "deleteMergeCancelNote": "Choosing \"Cancel\" changes nothing.",
-    "deleteMergeButton": "Merge, including deletions",
-    "deleteMergeNote": "{path} (note)",
     "mergeApplyFailed": "Could not check the remote state, so nothing was merged.",
     "mergeSaveFailed": "Could not save the merged result, so nothing was merged.",
     "cancel": "Cancel",

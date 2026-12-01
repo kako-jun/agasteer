@@ -6,8 +6,8 @@ export interface PersistedStartupCache {
   metadata: Metadata | null
   lastPulledPushCount: number | null
   wasDirty: boolean
-  /** Pull が完了していない（欠けがありうる）キャッシュ（#321） */
-  incomplete?: boolean
+  /** PerRepoState.cacheIncomplete（true=欠けがありうる / 無し=分からない。#321） */
+  cacheRecord?: boolean
 }
 
 export interface StartupCacheDecisionInput {
@@ -31,7 +31,7 @@ export function shouldUseStartupCache(input: StartupCacheDecisionInput): boolean
     input.lastKnownCommitSha !== null &&
     input.staleResult?.status === 'up_to_date' &&
     !input.cache.wasDirty &&
-    !input.cache.incomplete &&
+    input.cache.cacheRecord !== true &&
     input.cache.metadata !== null &&
     input.cache.lastPulledPushCount !== null
   )

@@ -3,7 +3,11 @@ import type { PullOptions } from '../api'
 import { showPullToast } from '../ui'
 // #321: 競合は全経路共通の resolveConflict（比較 → 自動マージ、できなければダイアログ）を通す
 import { resolveConflict, forgetNotifiedMergeFailure } from './conflict-resolve'
-import { setLocalIncomplete, markLocalSynced } from '../stores/local-completeness'
+import {
+  markLocalIncomplete,
+  markLocalPulled,
+  resetLocalCompleteness,
+} from '../stores/local-completeness'
 import {
   settings,
   notes,
@@ -278,7 +282,7 @@ export async function pullFromGitHub(
     const pullRepoName = settings.value.repoName
     const cacheIncompleteBefore = getPersistedCacheIncomplete(pullRepoName)
     setPersistedCacheIncomplete(pullRepoName, true)
-    setLocalIncomplete(true)
+    markLocalIncomplete()
 
     // 重要: GitHubが唯一の真実の情報源（Single Source of Truth）
     await clearAllData()
@@ -358,7 +362,7 @@ export async function pullFromGitHub(
 
     if (result.success) {
       // #321: 手元は全件そろった（下の保存が失敗しても、メモリは完全）
-      markLocalSynced(pullRepoName)
+      markLocalPulled()
       forgetNotifiedMergeFailure()
       appState.isPullCompleted = true
       appState.selectedIndexLeft = 0
@@ -465,7 +469,7 @@ export async function pullFromGitHub(
           await restoreFromBackup(backup)
           setPersistedCacheIncomplete(pullRepoName, cacheIncompleteBefore)
           // 手元もバックアップ（＝Pull 前のキャッシュ）に戻すので、状態も同じに戻る
-          setLocalIncomplete(cacheIncompleteBefore)
+          resetLocalCompleteness(cacheIncompleteBefore)
           notes.value = backup.notes
           leaves.value = backup.leaves
           appActions.rebuildLeafStats(backup.leaves, backup.notes)

@@ -10,9 +10,9 @@ import {
 import { resolveConflict, forgetNotifiedMergeFailure } from './conflict-resolve'
 // #321: 聞かずに送ってよい内容かの状態と、自動 Push の停止
 import {
-  autoPushPauseReason,
+  isLocalIncomplete,
   takeAutoPushPauseNotice,
-  markLocalSynced,
+  markLocalPushed,
 } from '../stores/local-completeness'
 import {
   settings,
@@ -93,7 +93,8 @@ let pushProgressGeneration = 0
  * repoName は Push を始めたリポ（ストアと現在の DB は、保留中のリポ切替の rehydrate まで同じリポ）
  */
 async function recoverPersistedCache(repoName: string): Promise<void> {
-  if (!getPersistedCacheIncomplete(repoName)) return
+  // 記録の無いキャッシュには、Push の成功では記録を作らない（Pull が成功するまで分からないまま）
+  if (getPersistedCacheIncomplete(repoName) !== true) return
   try {
     await Promise.all([saveNotes(notes.value), saveLeaves(leaves.value)])
     setPersistedCacheIncomplete(repoName, false)
@@ -156,12 +157,11 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
   )
     return
 
-  // #321: 欠けうる内容や、利用者が反映をキャンセルした削除を、無人で送らない
-  const pauseReason = options?.unattended ? autoPushPauseReason() : null
-  if (pauseReason) {
-    if (takeAutoPushPauseNotice(pauseReason)) {
-      showPushCompletionToast($_(`toast.autoPushPaused.${pauseReason}`), 'error')
-      recordDiag('auto-push-paused', { reason: pauseReason })
+  // #321: 欠けうる内容は無人で送らない（stale でなければ競合の確認が出ず、欠けた分が消える）
+  if (options?.unattended && isLocalIncomplete()) {
+    if (takeAutoPushPauseNotice()) {
+      showPushCompletionToast($_('toast.autoPushPaused'), 'error')
+      recordDiag('auto-push-paused', {})
     }
     return
   }
@@ -464,7 +464,7 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       // #321: リモートと手元が揃った。停止を解き、キャッシュの記録が残っていれば今の内容を
       // 保存し直してから解く（保存できなければ残し、次の起動で Pull し直す）
       forgetNotifiedMergeFailure()
-      markLocalSynced(pushRepoName)
+      markLocalPushed()
       await recoverPersistedCache(pushRepoName)
 
       recordDiag('push-success', {

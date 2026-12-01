@@ -1,9 +1,8 @@
 /**
  * 競合の全経路（stale-push / pull-dirty / startup-dirty / push-hang）の共通入口（#321）
  *
- * 3方向比較（conflict-merge.ts）を行い、安全にマージできて手元の削除を含まないなら、聞かずに反映して
- * トーストで知らせる。手元の削除がリモートに反映される場合は、消えるものを示して確認する。
- * 競合・判定不能のときは従来の選択肢のダイアログ（conflict-dialog.ts）で選んでもらう。
+ * 3方向比較（conflict-merge.ts）を行い、安全にマージできるなら、削除を含んでいても聞かずに反映して
+ * トーストで知らせる。競合・判定不能のときだけダイアログ（conflict-dialog.ts）で選んでもらう。
  * 経路ごとの続き（再 Push / Pull 完了 / やり直し）は呼び出し側が結果を見て決める。
  */
 
@@ -14,14 +13,8 @@ import { showPullToast } from '../ui'
 import { executeStaleCheck, lastKnownCommitSha } from '../stores'
 import { MERGE_MAX_AUTO_ATTEMPTS } from '../sync/constants'
 import { recordDiag } from '../diagnostics/record'
-import { showConflictDialog, showDeletionConfirm, type ConflictDialogKind } from './conflict-dialog'
-import { declineDeletions, clearDeclinedDeletions } from '../stores/local-completeness'
-import {
-  analyzeConflictMerge,
-  applyConflictMerge,
-  type MergeAnalysis,
-  type MergeDeletion,
-} from './conflict-merge'
+import { showConflictDialog, type ConflictDialogKind } from './conflict-dialog'
+import { analyzeConflictMerge, applyConflictMerge, type MergeAnalysis } from './conflict-merge'
 
 /**
  * 競合の解決の結果。経路ごとの続き（再 Push / Pull 完了 など）は呼び出し側が決める。
@@ -75,39 +68,23 @@ export async function resolveConflict(params: ResolveConflictParams): Promise<Co
   }
 }
 
-/** 確認で示した項目の識別子（パスも含め、示したものと同じであることを確かめる） */
-const deletionKey = (d: MergeDeletion) => `${d.world}:${d.id}:${d.path}`
-
 /**
- * 競合の全経路で同じ手順を通す: 3方向比較 → マージ可能なら（削除があれば確認して）反映。
- * 比較の後に変化があれば stale 判定からやり直す。確認で示していない削除が増えていれば聞き直す。
- * 自動の試行が上限に達したら、変更を捨てないようダイアログ（理由つき・従来の選択肢）に戻す。
+ * 競合の全経路で同じ手順を通す: 3方向比較 → マージ可能なら反映。
+ * 比較の後に変化があれば stale 判定からやり直す。自動の試行が上限に達したら、
+ * 変更を捨てないようダイアログ（理由つき・従来の選択肢）に戻す。
  */
 async function resolve(params: ResolveConflictParams): Promise<ConflictResolution> {
   const $_ = get(_)
   let staleResult = params.staleResult
   const attempts = params.attempts ?? { used: 0 }
-  const approved = new Set<string>()
-  // 記録するリポは解決を始めた時点のもの
-  const repoName = params.settings.repoName
   let analysis: MergeAnalysis = await analyzeConflictMerge(staleResult, params.settings)
 
   while (analysis.status === 'mergeable' && attempts.used < MERGE_MAX_AUTO_ATTEMPTS) {
-    const { deletions } = analysis.plan
-    if (deletions.some((d) => !approved.has(deletionKey(d)))) {
-      lastNotifiedFailure = null
-      if (!(await showDeletionConfirm(params.kind, deletions))) {
-        declineDeletions(repoName)
-        return 'cancel'
-      }
-      for (const d of deletions) approved.add(deletionKey(d))
-    }
     attempts.used++
     const applied = await applyConflictMerge(analysis.plan, params.settings)
     recordDiag('auto-merge', { dialogKind: params.kind, result: applied.status })
     if (applied.status === 'applied') {
       lastNotifiedFailure = null
-      clearDeclinedDeletions(repoName)
       if (analysis.plan.changesLocal) showPullToast($_('modal.mergeDone'), 'success')
       return 'merged'
     }

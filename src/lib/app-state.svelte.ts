@@ -80,7 +80,6 @@ import {
   syncRepoNameCache,
   getPushInFlightAt,
   getPersistedCacheIncomplete,
-  getPersistedDeletionDeclined,
 } from './data'
 import { resetLocalCompleteness } from './stores/local-completeness'
 import { shouldUseStartupCache, type PersistedStartupCache } from './startup-cache'
@@ -845,7 +844,7 @@ export function initApp(deps: InitAppDeps): () => void {
         await flushPendingSaves()
         return {
           wasDirty: getPersistedDirtyFlag(),
-          incomplete: getPersistedCacheIncomplete(settings.value.repoName),
+          cacheRecord: getPersistedCacheIncomplete(settings.value.repoName),
           notes: await loadNotes(),
           leaves: await loadLeaves(),
           metadata: await getPersistedMetadata(),
@@ -867,10 +866,8 @@ export function initApp(deps: InitAppDeps): () => void {
         leaves.value = cache.leaves
         // #321: このタブのメモリの状態を、読み込んだキャッシュに合わせる。metadata が無いのに
         // リーフがある場合も欠けとして扱う（既定の metadata でマージすると Priority バッジが消える）
-        // 削除の反映のキャンセルも読み戻す（起動後に書き換わりうるので、ここで読み直す）
         resetLocalCompleteness(
-          cache.incomplete === true || (cache.metadata === null && cache.leaves.length > 0),
-          getPersistedDeletionDeclined(settings.value.repoName)
+          cache.metadata === null && cache.leaves.length > 0 ? true : cache.cacheRecord
         )
         // #168: pull スキップ経路でホーム右下のリーフ数・文字数が 0 のままに
         // ならないよう、pull 完了経路と同じ集計をここで通す。

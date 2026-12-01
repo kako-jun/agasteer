@@ -105,7 +105,7 @@ describe('Pull が完了していないキャッシュ (#321)', () => {
     staleResult: makeStaleResult('up_to_date'),
     cache: {
       wasDirty: false,
-      incomplete,
+      cacheRecord: incomplete,
       notes: [],
       leaves: [],
       metadata,

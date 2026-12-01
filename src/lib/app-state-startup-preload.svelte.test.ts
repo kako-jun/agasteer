@@ -26,7 +26,6 @@ const h = vi.hoisted(() => {
     isStructureDirty: s(false),
     getPersistedDirtyFlag: vi.fn(() => true),
     getPersistedCacheIncomplete: vi.fn((): boolean | undefined => false),
-    getPersistedDeletionDeclined: vi.fn((_repo: string): boolean => false),
     getPersistedLastPulledPushCount: vi.fn((): number | null => null),
     getPersistedMetadata: vi.fn(async (): Promise<unknown> => null),
     rebuild: vi.fn(),
@@ -80,8 +79,6 @@ vi.mock('./ui', () => ({
 // data 層: リポ設定済み（token/repoName あり）で起動し、full pull 経路に入らせる。
 vi.mock('./data', () => ({
   getPersistedCacheIncomplete: h.getPersistedCacheIncomplete,
-  getPersistedDeletionDeclined: h.getPersistedDeletionDeclined,
-  setPersistedDeletionDeclined: vi.fn(),
   setPersistedCacheIncomplete: vi.fn(),
   loadSettings: vi.fn(async () => ({
     locale: 'en',
@@ -243,7 +240,6 @@ beforeEach(() => {
   h.rebuild.mockImplementation(() => {})
   h.getPushInFlightAt.mockReturnValue(undefined)
   h.getPersistedCacheIncomplete.mockReturnValue(false)
-  h.getPersistedDeletionDeclined.mockReturnValue(false)
   h.getPersistedLastPulledPushCount.mockReturnValue(null)
   h.getPersistedMetadata.mockResolvedValue(PERSISTED_METADATA)
   h.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
@@ -276,7 +272,7 @@ afterEach(() => {
 
 describe('#321 欠けうるキャッシュの起動', () => {
   /** 同期済みとして full pull を省ける条件（clean・up_to_date・metadata と pushCount あり） */
-  function cleanCache(incomplete: boolean) {
+  function cleanCache(incomplete: boolean | undefined) {
     h.getPersistedDirtyFlag.mockReturnValue(false)
     h.getPersistedLastPulledPushCount.mockReturnValue(7)
     h.getPersistedCacheIncomplete.mockReturnValue(incomplete)
@@ -301,31 +297,30 @@ describe('#321 欠けうるキャッシュの起動', () => {
   })
 
   it.each([
-    [true, true],
-    [false, false],
+    [true, 'incomplete'],
+    [false, 'complete'],
+    [undefined, 'unknown'],
   ])(
     '先読み込みしたキャッシュの記録(%s)を、このタブのメモリの状態にする',
-    async (record, expected) => {
+    async (record, state) => {
       h.getPersistedCacheIncomplete.mockReturnValue(record)
       const { initApp } = await import('./app-state.svelte')
-      const { isLocalIncomplete } = await import('./stores/local-completeness')
+      const { getLocalCompleteness } = await import('./stores/local-completeness')
       const deps = makeDeps(async () => {})
       track(initApp(deps))
       await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
-      expect(isLocalIncomplete()).toBe(expected)
+      expect(getLocalCompleteness()).toBe(state)
     }
   )
-})
 
-describe('#321 再起動をまたぐ、削除の反映のキャンセル', () => {
-  it.each([true, false])('起動でキャッシュを読み込むとき、記録(%s)を読み戻す', async (declined) => {
-    h.getPersistedDeletionDeclined.mockImplementation((repo) => repo === 'owner/repo' && declined)
+  it('記録の無い clean なキャッシュは、従来どおり full pull を省ける', async () => {
+    cleanCache(undefined)
     const { initApp } = await import('./app-state.svelte')
-    const { autoPushPauseReason } = await import('./stores/local-completeness')
+    const { initStoreEffects } = await import('./stores')
     const deps = makeDeps(async () => {})
     track(initApp(deps))
-    await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
-    expect(autoPushPauseReason()).toBe(declined ? 'deletionDeclined' : null)
+    await vi.waitFor(() => expect(initStoreEffects).toHaveBeenCalled())
+    expect(deps.pullFromGitHub).not.toHaveBeenCalled()
   })
 })
 

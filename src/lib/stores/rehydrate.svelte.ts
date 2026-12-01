@@ -36,7 +36,6 @@ import {
   getPersistedCommitSha,
   getPersistedLastPulledPushCount,
   getPersistedCacheIncomplete,
-  getPersistedDeletionDeclined,
 } from '../data/storage'
 import { resetLocalCompleteness } from './local-completeness'
 // #295 S4: metadata 永続化はstorage.tsから分離済み
@@ -108,10 +107,7 @@ async function applyRehydrateForRepo(repoKey: string): Promise<void> {
     notes.value = loadedNotes
     leaves.value = loadedLeaves
     // #321: このタブのメモリの状態を、読み込んだキャッシュの記録に合わせる
-    resetLocalCompleteness(
-      getPersistedCacheIncomplete(repoKey),
-      getPersistedDeletionDeclined(repoKey)
-    )
+    resetLocalCompleteness(getPersistedCacheIncomplete(repoKey))
     // #168: リポ切替直後はキャッシュからのロードのみで pull が走らない経路もあるため、
     // ホーム右下の統計が 0 にならないよう明示的に再計算する
     leafStatsStore.rebuild(loadedLeaves, loadedNotes)

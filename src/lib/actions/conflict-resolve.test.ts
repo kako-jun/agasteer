@@ -13,11 +13,6 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   executeStaleCheck: vi.fn(),
   recordDiag: vi.fn(),
-  setPersistedDeletionDeclined: vi.fn(),
-}))
-vi.mock('../data', () => ({
-  getPersistedDeletionDeclined: vi.fn(() => false),
-  setPersistedDeletionDeclined: mocks.setPersistedDeletionDeclined,
 }))
 
 vi.mock('../stores', () => ({
@@ -43,7 +38,6 @@ vi.mock('../i18n', () => ({
 }))
 
 const { resolveConflict, isResolvingConflict } = await import('./conflict-resolve')
-const { resetLocalCompleteness, autoPushPauseReason } = await import('../stores/local-completeness')
 
 const settings = { repoName: 'o/r' } as Settings
 const stale: StaleCheckResult = {
@@ -51,7 +45,7 @@ const stale: StaleCheckResult = {
   localCommitSha: 'base-sha',
   remoteCommitSha: 'remote-sha',
 }
-const plan = { remoteSha: 'remote-sha', changesLocal: true, deletions: [] as unknown[] }
+const plan = { remoteSha: 'remote-sha', changesLocal: true }
 const mergeable = { status: 'mergeable', plan }
 
 const KINDS = ['stale-push', 'pull-dirty', 'startup-dirty', 'push-hang'] as const
@@ -250,140 +244,5 @@ describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => 
     mocks.analyzeConflictMerge.mockRejectedValueOnce(new Error('x'))
     await expect(run('pull-dirty')).rejects.toThrow('x')
     expect(isResolvingConflict()).toBe(false)
-  })
-})
-
-describe('手元の削除を含むマージは聞く (#321)', () => {
-  const del = (id: string, path = `Work/${id}`, world = 'home', kind = 'leaf') => ({
-    id,
-    path,
-    world,
-    kind,
-  })
-  const withDeletions = (...deletions: unknown[]) => ({
-    status: 'mergeable',
-    plan: { ...plan, deletions },
-  })
-  const shown = (n: number) => mocks.choiceAsync.mock.calls[n][3] as string
-
-  beforeEach(() => {
-    resetLocalCompleteness(false)
-    mocks.analyzeConflictMerge.mockResolvedValue(withDeletions(del('Memo')))
-  })
-
-  it.each(KINDS)('%s: 削除されるものを示し、確認ボタンを押した場合だけ反映する', async (kind) => {
-    mocks.choiceAsync.mockResolvedValue('merge-delete')
-
-    expect(await run(kind)).toBe('merged')
-
-    const [body, options] = mocks.choiceAsync.mock.calls[0]
-    expect(body).toContain('modal.deleteMergeBody1')
-    expect(options.map((o: { value: string; label: string }) => [o.value, o.label])).toEqual([
-      ['merge-delete', 'modal.deleteMergeButton'],
-      ['cancel', 'modal.cancel'],
-    ])
-    expect(shown(0)).toBe('Work/Memo')
-    expect(mocks.choiceAsync.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.applyConflictMerge.mock.invocationCallOrder[0]
-    )
-    expect(mocks.recordDiag).toHaveBeenCalledWith('delete-confirm', {
-      dialogKind: kind,
-      count: 1,
-      result: 'confirmed',
-    })
-  })
-
-  it.each(KINDS)(
-    '%s: キャンセルや外側クリックでは何も反映せず、自動 Push も止める',
-    async (kind) => {
-      for (const answer of ['cancel', null]) {
-        resetLocalCompleteness(false)
-        mocks.choiceAsync.mockResolvedValue(answer)
-        expect(await run(kind)).toBe('cancel')
-        expect(autoPushPauseReason()).toBe('deletionDeclined')
-      }
-      expect(mocks.applyConflictMerge).not.toHaveBeenCalled()
-    }
-  )
-
-  it('件数が多くても全件を省略せず示し、ノートとアーカイブは区別する', async () => {
-    const many = Array.from({ length: 60 }, (_v, i) => del(`L${i}`))
-    mocks.analyzeConflictMerge.mockResolvedValue(
-      withDeletions(...many, del('n', 'Work', 'home', 'note'), del('o', 'Old/X', 'archive'))
-    )
-    await run('stale-push')
-
-    const lines = shown(0).split('\n')
-    expect(lines).toHaveLength(62)
-    expect(lines).toContain('Work/L59')
-    expect(lines).toContain('modal.deleteMergeNoteWork')
-    expect(lines).toContain('modal.mergeArchive: Old/X')
-    expect(mocks.choiceAsync.mock.calls[0][0]).toContain('modal.deleteMergeBody62')
-  })
-
-  it('押した後の比較し直しで削除が増えたら、反映せずにもう一度全件を示して聞く', async () => {
-    mocks.choiceAsync.mockResolvedValueOnce('merge-delete').mockResolvedValueOnce('cancel')
-    mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'local' })
-    mocks.analyzeConflictMerge
-      .mockResolvedValueOnce(withDeletions(del('Memo')))
-      .mockResolvedValueOnce(withDeletions(del('Memo'), del('Todo')))
-
-    expect(await run('pull-dirty')).toBe('cancel')
-
-    expect(mocks.choiceAsync).toHaveBeenCalledTimes(2)
-    expect(shown(1)).toBe('Work/Memo\nWork/Todo')
-    // 反映を試みたのは、示した削除だけの1回目だけ
-    expect(mocks.applyConflictMerge).toHaveBeenCalledTimes(1)
-  })
-
-  it('比較し直しても削除が示した範囲なら、聞き直さずに反映する', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge-delete')
-    mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'remote' })
-    expect(await run('stale-push')).toBe('merged')
-    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
-    expect(mocks.applyConflictMerge).toHaveBeenCalledTimes(2)
-  })
-
-  it('反映できたら、前のキャンセルによる自動 Push の停止を解く', async () => {
-    mocks.choiceAsync.mockResolvedValueOnce('cancel').mockResolvedValueOnce('merge-delete')
-    await run('stale-push')
-    await run('stale-push')
-    expect(autoPushPauseReason()).toBeNull()
-  })
-})
-
-describe('削除の確認の記録と聞き直し (#321)', () => {
-  const del = (path: string) => ({ id: 'x', path, world: 'home', kind: 'leaf' })
-  const withDeletions = (...deletions: unknown[]) => ({
-    status: 'mergeable',
-    plan: { ...plan, deletions },
-  })
-  const records = () => mocks.setPersistedDeletionDeclined.mock.calls
-
-  beforeEach(() => {
-    resetLocalCompleteness(false)
-    mocks.analyzeConflictMerge.mockResolvedValue(withDeletions(del('Work/Memo')))
-  })
-
-  it('キャンセルはそのリポの永続状態に残し、反映できたら解く', async () => {
-    mocks.choiceAsync.mockResolvedValueOnce('cancel').mockResolvedValueOnce('merge-delete')
-    await run('stale-push')
-    expect(records()).toEqual([['o/r', true]])
-    await run('stale-push')
-    expect(records().at(-1)).toEqual(['o/r', false])
-  })
-
-  it('確認の後の比べ直しで、対象のパスだけが変わっていても聞き直す', async () => {
-    mocks.choiceAsync.mockResolvedValueOnce('merge-delete').mockResolvedValueOnce('cancel')
-    mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'remote' })
-    mocks.analyzeConflictMerge
-      .mockResolvedValueOnce(withDeletions(del('Work/Memo')))
-      .mockResolvedValueOnce(withDeletions(del('Renamed/Memo')))
-
-    expect(await run('pull-dirty')).toBe('cancel')
-
-    expect(mocks.choiceAsync).toHaveBeenCalledTimes(2)
-    expect(mocks.choiceAsync.mock.calls[1][3]).toBe('Renamed/Memo')
-    expect(mocks.applyConflictMerge).toHaveBeenCalledTimes(1)
   })
 })
