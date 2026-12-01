@@ -7,16 +7,14 @@
  * - 読み込みでキャッシュを黙って上書きしない（archive-load.svelte.ts）
  */
 
-import { currentRepoKey, getPerRepoState, setPerRepoState } from './storage'
+import { getPersistedArchiveUnpushed, setPersistedArchiveUnpushed } from './storage'
 
 export function hasUnpushedArchive(): boolean {
-  const key = currentRepoKey()
-  return !!key && getPerRepoState(key).archiveUnpushed === true
+  return getPersistedArchiveUnpushed()
 }
 
 export function setUnpushedArchive(value: boolean): void {
-  const key = currentRepoKey()
   // アーカイブの本文編集は入力のたびに来るので、変化があるときだけ書き込む
-  if (!key || hasUnpushedArchive() === value) return
-  setPerRepoState(key, { archiveUnpushed: value })
+  if (hasUnpushedArchive() === value) return
+  setPersistedArchiveUnpushed(value)
 }

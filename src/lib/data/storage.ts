@@ -457,6 +457,19 @@ export function setPersistedDirtyFlag(isDirty: boolean): void {
 }
 
 /**
+ * アーカイブの未 Push の変更の記録を取得・設定（現在リポ。#326。使う側は archive-unpushed.ts）
+ */
+export function getPersistedArchiveUnpushed(): boolean {
+  const key = currentRepoKey()
+  if (!key) return false
+  return getPerRepoState(key).archiveUnpushed === true
+}
+
+export function setPersistedArchiveUnpushed(archiveUnpushed: boolean): void {
+  updateCurrentRepoState({ archiveUnpushed })
+}
+
+/**
  * lastKnownCommitShaを取得（現在リポ。起動時の復元用）
  */
 export function getPersistedCommitSha(): string | null {
