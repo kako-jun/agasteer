@@ -819,3 +819,30 @@ describe('反映で手元が変わるか（通知の条件、#321）', () => {
     expect(await changesLocal()).toBe(true)
   })
 })
+
+// 背景化・離脱時の保存（#325）や自動保存は、反映がマージ結果の保存を待つ間にも走る
+describe('反映中に別の保存が割り込んでも、キャッシュは古いままにならない (#321 / #325)', () => {
+  it('割り込んだ反映前の内容より後に、マージ結果を保存する', async () => {
+    setupMergeable()
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error(analysis.status)
+    // IndexedDB は最後に始めた書き込みが残る
+    let persisted: unknown
+    mocks.saveLeaves.mockImplementation(async (items?: unknown) => {
+      persisted = items
+    })
+    mocks.saveNotes.mockImplementationOnce(async () => {
+      // マージ結果の書き込みを始めた後、完了を待つ間に、反映前のメモリの保存が走る
+      await Promise.resolve()
+      await mocks.saveLeaves(stores.leaves.value)
+    })
+
+    expect(await applyConflictMerge(analysis.plan, settings)).toEqual({ status: 'applied' })
+
+    expect(persisted).toBe(stores.leaves.value)
+    expect(stores.leaves.value.find((l) => l.id === 'a')?.content).toBe('ONE\ntwo\nthree\nFOUR')
+    mocks.saveLeaves.mockReset()
+    mocks.saveNotes.mockReset()
+  })
+})

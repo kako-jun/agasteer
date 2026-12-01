@@ -709,12 +709,14 @@ export function initApp(deps: InitAppDeps): () => void {
   // ユーザーアクティビティ検知を初期化（自動保存のデバウンス用）
   const cleanupActivityDetection = initActivityDetection()
   // #325: 背景化・離脱時の保存。Pull の取得中、リポ切替中、Pull が失敗してストアを
-  // 空にした状態では、ノート/リーフのキャッシュを書き換えない
+  // 空にした状態では、ノート/リーフのキャッシュを書き換えない。
+  // #321: Pull のロック中でも競合の解決中はキャッシュを消す前で、ストアは揃っている
+  // （起動時の比較の間は編集できるので、離脱時にも保存する）
   const cleanupLeaveSave = setupLeaveSave(
     () =>
       appState.isFirstPriorityFetched &&
       !isRehydrating() &&
-      !(isPulling.value && !appState.isPullCompleted)
+      !(isPulling.value && !appState.isPullCompleted && !isResolvingConflict())
   )
 
   // PWAインストールプロンプト（A2HS）

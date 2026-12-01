@@ -421,10 +421,11 @@ function withUnsaveable(merged: WorldSnapshot): { notes: Note[]; leaves: Leaf[] 
 
 /**
  * IndexedDB を現在のメモリ上の内容で保存し直す（ベストエフォート。失敗はログのみ）。
- * マージ結果を先に保存した後で反映を取りやめたとき、IndexedDB だけがマージ結果に
- * なった不整合を残さないため。
+ * - マージ結果を先に保存した後で反映を取りやめたとき、IndexedDB だけがマージ結果に
+ *   なった不整合を残さない
+ * - 反映したとき、保存を待つ間に割り込んだ反映前の内容の保存を、マージ結果で上書きする
  */
-async function restorePersistedFromMemory(): Promise<void> {
+async function persistFromMemory(): Promise<void> {
   const results = await Promise.allSettled([
     saveNotes(notes.value),
     saveLeaves(leaves.value),
@@ -507,13 +508,13 @@ export async function applyConflictMerge(
   const failed = results.find((r) => r.status === 'rejected')
   if (failed) {
     console.error('Failed to persist merged data:', (failed as PromiseRejectedResult).reason)
-    await restorePersistedFromMemory()
+    await persistFromMemory()
     return { status: 'failed', reason: 'save' }
   }
   // 保存を待つ間にローカルが変わっていたら反映しない。IndexedDB はマージ結果を書いた後
   // なので、メモリ（＝実際の手元の内容）に戻しておく
   if (localChanged()) {
-    await restorePersistedFromMemory()
+    await persistFromMemory()
     return { status: 'changed', side: 'local' }
   }
 
@@ -542,6 +543,10 @@ export async function applyConflictMerge(
   lastPulledPushCount.value = plan.home.remote.metadata.pushCount
   isStale.value = false
   refreshDirtyState()
+  // マージ結果の保存を待つ間に、背景化・離脱時の保存（#325）や自動保存が反映前のメモリを書いて
+  // いることがある。そのままだと SHA だけ進んで中身が古くなり、次の比較でリモートの変更を
+  // 手元の巻き戻しと扱うので、書き換えた後のメモリを最後に書く（ここから先の保存は新しい内容になる）
+  void persistFromMemory()
   appActions.rebuildLeafStats(home.leaves, home.notes)
   if (plan.archive) {
     archiveLeafStatsStore.rebuild(plan.archive.merged.leaves, plan.archive.merged.notes)
