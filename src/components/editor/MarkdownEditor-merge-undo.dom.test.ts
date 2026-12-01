@@ -89,9 +89,16 @@ async function openEditor(content: string) {
   flushSync()
   await vi.waitFor(() => expect(target.querySelector('.cm-content')).not.toBeNull())
   const { EditorView } = await import('@codemirror/view')
-  const { undo } = await import('@codemirror/commands')
+  const { undo, redo, isolateHistory } = await import('@codemirror/commands')
   const view = EditorView.findFromDOM(target.querySelector('.cm-editor') as HTMLElement)!
-  return { view, undo: () => undo(view), changes }
+  /** 1回の取り消しで戻る単位の入力 */
+  const type = (change: { from: number; to?: number; insert?: string }) =>
+    view.dispatch({
+      changes: change,
+      userEvent: 'input.type',
+      annotations: isolateHistory.of('full'),
+    })
+  return { view, undo: () => undo(view), redo: () => redo(view), type, changes }
 }
 
 describe('自動マージの反映と取り消し (#321)', () => {
@@ -106,6 +113,33 @@ describe('自動マージの反映と取り消し (#321)', () => {
 
     expect(view.state.doc.toString()).toBe('one LOCAL\ntwo\nfour REMOTE')
   })
+
+  // 取り消し履歴に入れないだけだと、それより前の履歴が全置換を通して写像され、
+  // 取り消し・やり直しで別の位置に文字が混ざる
+  it.each([
+    ['置換', { from: 2, to: 5, insert: 'new' }, 'a\nnew\nREMOTE\n'],
+    ['削除', { from: 2, to: 6 }, 'a\nREMOTE\n'],
+    ['挿入', { from: 1, insert: 'LOCAL' }, 'aLOCAL\nold\nREMOTE\n'],
+  ])(
+    'マージ前の%sは、反映後に取り消し・やり直しをしても本文を変えない',
+    async (_label, change, merged) => {
+      const { view, undo, redo, type } = await openEditor('a\nold\nc\n')
+      type(change)
+      ;(registry.handle as SyncHandle).applyExternalContent(merged, { undoable: false })
+
+      const seen: string[] = []
+      for (let i = 0; i < 3; i++) {
+        undo()
+        seen.push(view.state.doc.toString())
+      }
+      for (let i = 0; i < 3; i++) {
+        redo()
+        seen.push(view.state.doc.toString())
+      }
+
+      expect(seen).toEqual(Array(6).fill(merged))
+    }
+  )
 
   it('マージ後の入力は取り消せて、マージ結果に戻る', async () => {
     const { view, undo, changes } = await openEditor('four')
