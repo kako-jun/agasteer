@@ -623,22 +623,27 @@ describe('診断ログの安全性（統合）', () => {
   it('悪意ある直接呼び出し（全 kind に秘匿値）でも保存されない', async () => {
     const { recordDiag } = await import('./record')
     const { DIAG_SCHEMA } = await import('./schema')
-    for (const kind of Object.keys(DIAG_SCHEMA)) {
+    const kinds = Object.keys(DIAG_SCHEMA)
+    // 直前のテストが裏で始めた記録が、このテストの開始後に書き込まれることがある（それは値を持つ）。
+    // この呼び出しで書いた分は、記録時刻を目印にして区別する
+    const MARK = 1_000
+    const now = vi.spyOn(Date, 'now').mockReturnValue(MARK)
+    for (const kind of kinds) {
       const data: Record<string, unknown> = {}
       for (const k of Object.keys((DIAG_SCHEMA as any)[kind]))
         data[k] = `${SECRET_TOKEN} ${SECRET_REPO} ${SECRET_TITLE} ${SECRET_PATH}`
       ;(recordDiag as any)(kind, data)
     }
-    // 書き込みは裏で進む。件数の静止を待つだけだと、高負荷で1件目が遅れたときに 0 件のまま
-    // 検査へ進むので、全種別ぶんが揃うのを待つ
+    now.mockRestore()
+    // 書き込みは裏で進むので、全種別ぶんが揃うのを待つ
     vi.useRealTimers()
     const { readDiagEntries } = await import('./log-store')
-    await vi.waitFor(
-      async () => expect(await readDiagEntries()).toHaveLength(Object.keys(DIAG_SCHEMA).length),
-      { interval: 15 }
-    )
-    const entries = await assertSafe([])
-    expect(entries).toHaveLength(Object.keys(DIAG_SCHEMA).length)
-    for (const e of entries) expect(e.data).toEqual({})
+    const mine = async () => (await readDiagEntries()).filter((e) => e.at === MARK)
+    await vi.waitFor(async () => expect(await mine()).toHaveLength(kinds.length), {
+      interval: 15,
+    })
+    // 秘匿値の検査は、他のテストの記録を含む全件に対して行う
+    await assertSafe([])
+    for (const e of await mine()) expect(e.data).toEqual({})
   })
 })
