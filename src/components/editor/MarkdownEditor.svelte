@@ -924,7 +924,10 @@
   // #186: push 直前に全エディタの IME composition を flush するためのレジストリ登録用。
   // unregister 時に「自分が登録した関数」と一致確認するため、関数参照を保持しておく。
   const flushForRegistry = () => flushPendingCompositionChange(editorView)
-  const leafSyncHandle = { applyExternalContent }
+  const leafSyncHandle = {
+    applyExternalContent,
+    isComposing: () => isComposing || !!editorView?.composing || pendingCompositionChange,
+  }
 
   onMount(async () => {
     await loadCodeMirror()

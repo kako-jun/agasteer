@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   getArchiveBaseline: vi.fn((): { notes: Note[]; leaves: Leaf[] } => ({ notes: [], leaves: [] })),
   refreshDirtyState: vi.fn(),
   syncLeafEditors: vi.fn(),
+  getComposingLeafIds: vi.fn((): string[] => []),
   archiveRebuild: vi.fn(),
   rebuildLeafStats: vi.fn(),
   restoreStateFromUrl: vi.fn(async () => {}),
@@ -52,6 +53,7 @@ vi.mock('../stores', () => ({
   getArchiveBaseline: mocks.getArchiveBaseline,
   refreshDirtyState: mocks.refreshDirtyState,
   syncLeafEditors: mocks.syncLeafEditors,
+  getComposingLeafIds: mocks.getComposingLeafIds,
 }))
 // blob SHA の計算は本物の crypto.subtle だと fake timer 下で進み方が読めない（負荷で
 // fetchCommitSnapshot の呼び出しが時間を進めた後になり flaky になった）ため、決定的な値に差し替える
@@ -124,6 +126,7 @@ beforeEach(() => {
   stores.archiveNotes.value = []
   stores.archiveLeaves.value = []
   mocks.getArchiveBaseline.mockReturnValue({ notes: [], leaves: [] })
+  mocks.getComposingLeafIds.mockReturnValue([])
   stores.lastKnownCommitSha.value = 'base-sha'
   stores.isStale.value = true
   stores.leftNote.value = null
@@ -149,7 +152,7 @@ function setupMergeable() {
 }
 
 describe('analyzeConflictMerge', () => {
-  it('マージ可能: 結果と件数を返し、ストアは書き換えない', async () => {
+  it('マージ可能: 結果を返し、ストアは書き換えない', async () => {
     setupMergeable()
     const before = JSON.stringify(stores.leaves.value)
 
@@ -157,8 +160,6 @@ describe('analyzeConflictMerge', () => {
 
     expect(analysis.status).toBe('mergeable')
     if (analysis.status !== 'mergeable') return
-    expect(analysis.localChangeCount).toBe(1)
-    expect(analysis.remoteChangeCount).toBe(2)
     expect(analysis.plan.home.merged.leaves.find((l) => l.id === 'a')?.content).toBe(
       'ONE\ntwo\nthree\nFOUR'
     )
@@ -619,5 +620,65 @@ describe('全経路対応・保存の整合（追加分）', () => {
 
     const analysis = await analyzeConflictMerge(stale, settings)
     expect(analysis.status).toBe('mergeable')
+  })
+})
+
+describe('聞かずに反映するための保護 (#321)', () => {
+  async function plan() {
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error(analysis.status)
+    return analysis.plan
+  }
+
+  it.each([
+    ['ノートもリーフも空', world([], [])],
+    ['リーフだけが空（読み込みの片側失敗）', world([note('n1', 'Work')], [])],
+  ])('手元が%sで基準にはあるなら、全削除として自動マージしない', async (_label, local) => {
+    setupMergeable()
+    setLocal(local)
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'localEmpty',
+    })
+  })
+
+  it('比較後に Priority バッジが変わったら反映しない', async () => {
+    setupMergeable()
+    const p = await plan()
+    stores.metadata.value = {
+      ...meta(3),
+      leaves: { __priority__: { badgeIcon: 'star', badgeColor: 'red' } as never },
+    }
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'changed', side: 'local' })
+    expect(mocks.setLastPushedSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('反映で本文が変わるリーフを IME 変換中なら反映しない', async () => {
+    setupMergeable()
+    const p = await plan()
+    mocks.getComposingLeafIds.mockReturnValue(['a'])
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'changed', side: 'local' })
+    expect(mocks.setLastPushedSnapshot).not.toHaveBeenCalled()
+    expect(mocks.saveLeaves).not.toHaveBeenCalled()
+    expect(stores.lastKnownCommitSha.value).toBe('base-sha')
+  })
+
+  it('保存を待つ間に変換が始まっても反映せず、保存をメモリの内容に戻す', async () => {
+    setupMergeable()
+    const p = await plan()
+    mocks.saveLeaves.mockImplementationOnce(async () => {
+      mocks.getComposingLeafIds.mockReturnValue(['a'])
+    })
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'changed', side: 'local' })
+    expect(mocks.saveLeaves).toHaveBeenLastCalledWith(stores.leaves.value)
+    expect(mocks.setLastPushedSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('本文が変わらないリーフや同期対象外の変換中は反映を止めない', async () => {
+    setupMergeable()
+    const p = await plan()
+    mocks.getComposingLeafIds.mockReturnValue(['b', '__offline__'])
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'applied' })
   })
 })

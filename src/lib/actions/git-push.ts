@@ -6,7 +6,7 @@ import {
   clearPushToast,
   setPushToastCountdown,
 } from '../ui'
-// #321: 競合ダイアログは全経路共通の resolveConflict（比較 → ダイアログ → マージ反映）を通す
+// #321: 競合は全経路共通の resolveConflict（比較 → 自動マージ、できなければダイアログ）を通す
 import { resolveConflict } from './conflict-resolve'
 import {
   settings,
@@ -76,12 +76,6 @@ class PushTimeoutError extends Error {
  */
 let pushProgressGeneration = 0
 
-/** #321: Push 経路の競合解決の通知。エラーは完了トースト、それ以外は通常の Push トースト */
-function pushPathToast(message: string, variant: 'success' | 'error' | ''): void {
-  if (variant === 'error') showPushCompletionToast(message, 'error')
-  else showPushToast(message)
-}
-
 /**
  * pushToGitHub のオプション（#235）
  */
@@ -96,6 +90,8 @@ export interface PushToGitHubOptions {
    * 一本化した後も、旧来の「check_failed は静かにスキップ」挙動を維持する）。
    */
   abortIfStaleCheckFailed?: boolean
+  /** #321: 自動マージして Push をやり直した回数。内部の再実行でだけ渡す */
+  autoMergeCount?: number
 }
 
 /**
@@ -208,27 +204,31 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       // 救済時は lastKnownCommitSha がリモートに揃っており、executePush は
       // 最新 HEAD を parent に読み直すため安全。
       if (!tryRescueStalePush(staleResult, 'Push preflight')) {
-        // リモートに新しい変更あり → 確認ダイアログを表示
+        // リモートに新しい変更あり → 自動マージ、できなければ確認ダイアログ
         isStale.value = true
         console.log(
           `Push blocked: remote(${staleResult.remoteCommitSha}) !== local(${staleResult.localCommitSha})`
         )
-        // #321: 比較 → ダイアログ（マージ可能ならマージを先頭）→ 反映、を全経路共通の
-        // resolveConflict で行う。診断情報（ローカル/リモートのpushCount・SHA）はダイアログ側で付与される
+        // #321: 比較 → 自動マージ（できなければダイアログ）を全経路共通の resolveConflict で
+        // 行う。診断情報（ローカル/リモートのpushCount・SHA）はダイアログ側で付与される
+        const autoMergeCount = options?.autoMergeCount ?? 0
         const resolution = await resolveConflict({
           kind: 'stale-push',
           staleResult,
           localPushCount: metadata.value.pushCount,
           settings: settings.value,
-          toast: pushPathToast,
+          autoMergeCount,
+          unattended: options?.abortIfStaleCheckFailed === true,
         })
 
-        if (resolution === 'merged' || resolution === 'recompare') {
-          // マージを反映した（ベースライン・SHA はリモートに揃った）/ 比較後に変化があった:
-          // どちらも Push をやり直す（後者は再帰した Push の stale 判定で比較とダイアログが再び出る）。
-          // options を引き継がないのは pull-first と同じ理由（有人操作になったため）
+        if (resolution === 'merged') {
+          // マージを反映した（ベースライン・SHA はリモートに揃った）ので Push をやり直す。
+          // 誰も操作していないので、無人発火かどうか（options）は引き継ぐ
           isPushing.value = false
-          return appActions.pushToGitHub()
+          return appActions.pushToGitHub({
+            abortIfStaleCheckFailed: options?.abortIfStaleCheckFailed,
+            autoMergeCount: autoMergeCount + 1,
+          })
         } else if (resolution === 'pull') {
           // Pull first: isPushingロックを解放してPull→Push
           isPushing.value = false

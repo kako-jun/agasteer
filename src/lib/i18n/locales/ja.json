@@ -335,8 +335,6 @@
     "pullOverwrite": "Pullでローカルを上書き",
     "pullFirst": "Pullでリモートを取得",
     "pushOverwrite": "Pushでリモートを上書き",
-    "mergeBoth": "両方の変更をマージして解決する",
-    "mergeAvailable": "共通の基準からのローカルの変更（{localCount}件）とリモートの変更（{remoteCount}件）は重なっていないため、両方を残してマージできます。",
     "mergeConflicts": "同じ箇所への変更が重なっているため、自動ではマージできません（{count}件）。下の内容を確認して選んでください。",
     "mergeUnavailable": "自動マージは使えません: {reason}",
     "mergeReason": {
@@ -348,6 +346,8 @@
       "tooLarge": "リポジトリが大きすぎて比較できません。",
       "rateLimited": "GitHub APIの利用上限に達しています。",
       "failed": "比較中にエラーが発生しました。",
+      "localEmpty": "手元のノートやリーフが空のため、削除した結果かどうかを判断できません。",
+      "keepsChanging": "比較のたびに内容が変わりました。キャンセルすると、次の同期でもう一度比較します。",
       "metadataInvalid": "metadata.json が壊れているため比較できません。",
       "archiveOutOfDate": "読み込み済みのアーカイブが、最後に同期した時点と別の時点の内容です（アーカイブを開き直すか、従来の方法で解決してください）。",
       "timeout": "比較に時間がかかりすぎたため打ち切りました。"
@@ -372,8 +372,7 @@
     "mergeMoreConflicts": "ほか{count}件",
     "mergeArchive": "アーカイブ",
     "mergeRoot": "（ルート）",
-    "mergeDone": "両方の変更をマージしました。",
-    "mergeRecompare": "比較の後に変更があったため、もう一度比較します。",
+    "mergeDone": "両方の変更を自動でマージしました。",
     "mergeApplyFailed": "リモートの状態を確認できなかったため、マージしませんでした。",
     "mergeSaveFailed": "マージ結果を保存できなかったため、マージしませんでした。",
     "cancel": "キャンセル",

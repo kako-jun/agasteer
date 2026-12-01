@@ -1,7 +1,7 @@
 import { type Leaf, type StaleCheckResult, buildBlobShaCache } from '../types'
 import type { PullOptions } from '../api'
 import { showPullToast } from '../ui'
-// #321: 競合ダイアログは全経路共通の resolveConflict（比較 → ダイアログ → マージ反映）を通す
+// #321: 競合は全経路共通の resolveConflict（比較 → 自動マージ、できなければダイアログ）を通す
 import { resolveConflict } from './conflict-resolve'
 import {
   settings,
@@ -162,8 +162,8 @@ export async function pullFromGitHub(
     // ここから先は実際にPullが走る可能性があるパスのみ
     if (isDirty.value || getPersistedDirtyFlag()) {
       // #321: 起動時（startup-dirty）も通常時（pull-dirty）も、全経路共通の resolveConflict
-      // （3方向比較 → ダイアログ → マージ反映）を通す。起動時は push first を出さない
-      // （まだ Pull していないため disablePush。マージは出る）。起動時のローカルは、呼び出し側
+      // （3方向比較 → 自動マージ、できなければダイアログ）を通す。起動時のダイアログは
+      // push first を出さない（まだ Pull していないため disablePush）。起動時のローカルは、呼び出し側
       // （initApp）が dirty なキャッシュを先にストアへ読み込んでから Pull を始めている。
       // staleResult は precomputedStale 経由で「やや古い」値が来る可能性があるが、比較の
       // 反映直前にリモート HEAD を確かめ直すので、古ければ反映せずやり直しになる。
@@ -173,7 +173,6 @@ export async function pullFromGitHub(
         localPushCount: metadata.value.pushCount,
         settings: settings.value,
         disablePush: isInitialStartup,
-        toast: showPullToast,
       })
 
       if (resolution === 'merged') {
@@ -193,12 +192,6 @@ export async function pullFromGitHub(
             .catch((e) => console.error('restoreStateFromUrl failed:', e))
         }
         return
-      }
-      if (resolution === 'recompare') {
-        // 比較後にリモート/ローカルが変わった: ストア・SHA は進めていないので最初からやり直す
-        isPulling.value = false
-        lockReleased = true
-        return pullFromGitHub(isInitialStartup, onCancel)
       }
       if (resolution === 'push') {
         // Push first: isPullingロックを解放してPush→Pull

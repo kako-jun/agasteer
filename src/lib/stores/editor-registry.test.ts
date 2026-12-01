@@ -8,6 +8,7 @@ import {
   registerLeafEditorSync,
   unregisterLeafEditorSync,
   syncLeafEditors,
+  getComposingLeafIds,
   getActiveEditorPane,
 } from './editor-registry'
 
@@ -111,6 +112,18 @@ describe('editor-registry', () => {
 
     expect(left.applyExternalContent).toHaveBeenCalledWith('updated')
     expect(right.applyExternalContent).not.toHaveBeenCalled()
+  })
+
+  it('IME 変換中のエディタのリーフだけを返す', () => {
+    let composing = true
+    registerLeafEditorSync('leaf-1', 'left' as Pane, {
+      applyExternalContent: vi.fn(),
+      isComposing: () => composing,
+    })
+    registerLeafEditorSync('leaf-2', 'right' as Pane, { applyExternalContent: vi.fn() })
+    expect(getComposingLeafIds()).toEqual(['leaf-1'])
+    composing = false
+    expect(getComposingLeafIds()).toEqual([])
   })
 
   it('returns the pane of the active editor element', () => {

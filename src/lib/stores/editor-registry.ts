@@ -15,6 +15,8 @@ const flushers = new Map<Pane, () => void>()
 
 interface LeafEditorSyncHandle {
   applyExternalContent: (content: string) => void
+  /** IME 変換中（確定した内容がまだストアに届いていない状態を含む）か */
+  isComposing?: () => boolean
 }
 
 const leafEditorSyncHandles = new Map<Pane, { leafId: string; handle: LeafEditorSyncHandle }>()
@@ -77,6 +79,13 @@ export function syncLeafEditors(leafId: string, content: string, sourcePane?: Pa
       console.error('[editor-registry] leaf sync failed for pane', pane, e)
     }
   }
+}
+
+/** IME 変換中のエディタが開いているリーフの ID（#321: 自動マージの反映を見送る判定に使う） */
+export function getComposingLeafIds(): string[] {
+  return [...leafEditorSyncHandles.values()]
+    .filter((registration) => registration.handle.isComposing?.() === true)
+    .map((registration) => registration.leafId)
 }
 
 export function getActiveEditorPane(doc: Document = document): Pane | null {

@@ -175,8 +175,6 @@ describe('mergeWorld', () => {
     expect(byId.get('d')?.content).toBe('L')
     expect(byId.get('e')?.content).toBe('R')
     expect(merged.notes.map((n) => n.id).sort()).toEqual(['n1', 'n2', 'n3'])
-    expect(result.localChangeCount).toBe(3)
-    expect(result.remoteChangeCount).toBe(4)
   })
 
   it('同じ行の相反編集は競合（対象のパス・行を返し、マージ結果は出さない）', () => {
@@ -370,16 +368,7 @@ describe('mergeWorld: Push の実パスでの同名衝突 (M1)', () => {
   })
 })
 
-describe('mergeWorld: 件数・sameWorldContent', () => {
-  it('並び順だけの変更も件数に数える（0件表示にしない）', () => {
-    const base: WorldSnapshot = { notes: [note('n1', 'Work')], leaves: [leaf('a', 'n1', 'A', 'x')] }
-    const local: WorldSnapshot = JSON.parse(JSON.stringify(base))
-    local.leaves[0].order = 3
-    const result = mergeWorld(base, local, base)
-    expect(result.localChangeCount).toBe(1)
-    expect(result.remoteChangeCount).toBe(0)
-  })
-
+describe('sameWorldContent', () => {
   it('sameWorldContent は並び・updatedAt・blobSha の違いを無視し、内容の違いを検出する', () => {
     const a: WorldSnapshot = {
       notes: [note('n1', 'Work'), note('n2', 'Home')],
@@ -411,7 +400,6 @@ describe('mergeWorld: tree から読んだ名前（サニタイズ済み）と�
     const result = mergeWorld(base, local, remote)
     expect(result.conflicts).toEqual([])
     expect(result.merged!.leaves[0].title).toBe('renamed')
-    expect(result.localChangeCount).toBe(0)
   })
 
   it('リモートの削除は「削除と編集」の競合にならずに削除を採る', () => {

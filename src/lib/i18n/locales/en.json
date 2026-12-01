@@ -334,8 +334,6 @@
     "pullOverwrite": "Pull to overwrite local",
     "pullFirst": "Pull to fetch remote",
     "pushOverwrite": "Push to overwrite remote",
-    "mergeBoth": "Merge both changes to resolve",
-    "mergeAvailable": "Local changes ({localCount}) and remote changes ({remoteCount}) since the common base do not overlap, so both can be kept by merging.",
     "mergeConflicts": "Some changes overlap, so they cannot be merged automatically ({count}). Review them below and choose.",
     "mergeUnavailable": "Automatic merge is not available: {reason}",
     "mergeReason": {
@@ -347,6 +345,8 @@
       "tooLarge": "The repository is too large to compare.",
       "rateLimited": "The GitHub API rate limit has been reached.",
       "failed": "An error occurred while comparing.",
+      "localEmpty": "The local notes or leaves are empty, so it cannot be told whether they were deleted on purpose.",
+      "keepsChanging": "The content kept changing during comparison. Choose Cancel to compare again on the next sync.",
       "metadataInvalid": "metadata.json is broken, so the comparison is not possible.",
       "archiveOutOfDate": "The loaded archive is from a different point than the last sync (reopen the archive, or resolve it the usual way).",
       "timeout": "The comparison took too long and was stopped."
@@ -371,8 +371,7 @@
     "mergeMoreConflicts": "{count} more",
     "mergeArchive": "Archive",
     "mergeRoot": "(root)",
-    "mergeDone": "Merged both changes.",
-    "mergeRecompare": "Something changed after the comparison, so comparing again.",
+    "mergeDone": "Automatically merged both changes.",
     "mergeApplyFailed": "Could not check the remote state, so nothing was merged.",
     "mergeSaveFailed": "Could not save the merged result, so nothing was merged.",
     "cancel": "Cancel",

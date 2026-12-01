@@ -1,5 +1,5 @@
-// #321: 競合ダイアログの全経路（stale-push / pull-dirty / startup-dirty / push-hang）が
-// 同じ resolveConflict（比較 → ダイアログ → マージ反映）を通ることを検証する。
+// #321: 競合の全経路（stale-push / pull-dirty / startup-dirty / push-hang）が
+// 同じ resolveConflict（比較 → 自動マージ、できなければダイアログ）を通ることを検証する。
 // 実際の showConflictDialog を通し、比較・反映（conflict-merge）と choiceAsync だけを差し替える。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Settings, StaleCheckResult } from '../types'
@@ -11,21 +11,27 @@ const mocks = vi.hoisted(() => ({
   analyzeConflictMerge: vi.fn(),
   applyConflictMerge: vi.fn(),
   toast: vi.fn(),
+  executeStaleCheck: vi.fn(),
+  recordDiag: vi.fn(),
 }))
 
-vi.mock('../stores', () => ({ lastKnownCommitSha }))
+vi.mock('../stores', () => ({
+  lastKnownCommitSha,
+  executeStaleCheck: mocks.executeStaleCheck,
+}))
 vi.mock('../api', () => ({ fetchRemotePushCount: mocks.fetchRemotePushCount }))
-vi.mock('../ui', () => ({ choiceAsync: mocks.choiceAsync }))
+vi.mock('../ui', () => ({ choiceAsync: mocks.choiceAsync, showPullToast: mocks.toast }))
 vi.mock('../ui/icons', () => ({ PULL_ICON: 'PULL_ICON', PUSH_ICON: 'PUSH_ICON' }))
-vi.mock('../diagnostics/record', () => ({ recordDiag: vi.fn() }))
+vi.mock('../diagnostics/record', () => ({ recordDiag: mocks.recordDiag }))
 vi.mock('./conflict-merge', () => ({
   analyzeConflictMerge: mocks.analyzeConflictMerge,
   applyConflictMerge: mocks.applyConflictMerge,
 }))
 vi.mock('../i18n', () => ({
   _: {
-    subscribe(run: (t: (key: string) => string) => void) {
-      run((key: string) => key)
+    subscribe(run: (t: (key: string, o?: { values?: object }) => string) => void) {
+      // 理由は値として埋め込まれるので、値もそのまま出す
+      run((key, o) => (o?.values ? `${key}${Object.values(o.values).join(',')}` : key))
       return () => {}
     },
   },
@@ -40,85 +46,161 @@ const stale: StaleCheckResult = {
   remoteCommitSha: 'remote-sha',
 }
 const plan = { remoteSha: 'remote-sha' }
-const mergeable = { status: 'mergeable', plan, localChangeCount: 1, remoteChangeCount: 1 }
+const mergeable = { status: 'mergeable', plan }
 
 const KINDS = ['stale-push', 'pull-dirty', 'startup-dirty', 'push-hang'] as const
 
-function run(kind: (typeof KINDS)[number]) {
+function run(
+  kind: (typeof KINDS)[number],
+  extra: { autoMergeCount?: number; unattended?: boolean } = {}
+) {
   return resolveConflict({
     kind,
     staleResult: stale,
     localPushCount: 1,
     settings,
     disablePush: kind === 'startup-dirty',
-    toast: mocks.toast,
+    ...extra,
   })
 }
 
-beforeEach(() => {
+const conflicts = { status: 'conflicts', conflicts: [] }
+const values = () => mocks.choiceAsync.mock.calls[0][1].map((o: { value: string }) => o.value)
+
+beforeEach(async () => {
   vi.clearAllMocks()
   mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 1 })
-  mocks.analyzeConflictMerge.mockResolvedValue(mergeable)
-  mocks.applyConflictMerge.mockResolvedValue({ status: 'applied' })
+  mocks.analyzeConflictMerge.mockReset().mockResolvedValue(mergeable)
+  mocks.applyConflictMerge.mockReset().mockResolvedValue({ status: 'applied' })
+  mocks.executeStaleCheck.mockResolvedValue(stale)
+  mocks.choiceAsync.mockReset().mockResolvedValue('cancel')
+  // 直前の反映失敗の記憶を消す（成功で忘れる）
+  await run('stale-push')
+  vi.clearAllMocks()
 })
 
-describe('resolveConflict: 全経路で同じ比較 → マージ → 反映', () => {
-  it.each(KINDS)('%s: マージ可能なら先頭にマージを出し、選ぶと反映して merged', async (kind) => {
-    mocks.choiceAsync.mockResolvedValue('merge')
-
+describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => {
+  it.each(KINDS)('%s: マージ可能なら聞かずに反映し、通知して merged', async (kind) => {
     expect(await run(kind)).toBe('merged')
 
     expect(mocks.analyzeConflictMerge).toHaveBeenCalledWith(stale, settings)
-    const [, options] = mocks.choiceAsync.mock.calls[0]
-    expect(options[0]).toMatchObject({ value: 'merge', variant: 'primary' })
     expect(mocks.applyConflictMerge).toHaveBeenCalledWith(plan, settings)
-    expect(mocks.toast).toHaveBeenCalledWith('modal.mergeDone', 'success')
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('modal.mergeDone', 'success')
+    expect(mocks.recordDiag).toHaveBeenCalledWith('auto-merge', {
+      dialogKind: kind,
+      result: 'applied',
+    })
   })
 
-  it.each(KINDS)('%s: 判定不能なら理由を本文に出し、マージは出さない', async (kind) => {
+  it.each(KINDS)('%s: 判定不能なら理由を本文に出して聞く', async (kind) => {
     mocks.analyzeConflictMerge.mockResolvedValue({ status: 'unavailable', reason: 'timeout' })
-    mocks.choiceAsync.mockResolvedValue('cancel')
 
     expect(await run(kind)).toBe('cancel')
 
-    const [body, options] = mocks.choiceAsync.mock.calls[0]
-    expect(body).toContain('modal.mergeUnavailable')
-    expect(options.some((o: { value: string }) => o.value === 'merge')).toBe(false)
+    expect(mocks.choiceAsync.mock.calls[0][0]).toContain('modal.mergeUnavailable')
+    expect(values()).toEqual(
+      kind === 'startup-dirty' ? ['pull', 'cancel'] : ['pull', 'push', 'cancel']
+    )
     expect(mocks.applyConflictMerge).not.toHaveBeenCalled()
   })
 
-  it('startup-dirty は Push first を出さない（マージ・Pull・キャンセル）', async () => {
-    mocks.choiceAsync.mockResolvedValue('cancel')
-    await run('startup-dirty')
-    const [, options] = mocks.choiceAsync.mock.calls[0]
-    expect(options.map((o: { value: string }) => o.value)).toEqual(['merge', 'pull', 'cancel'])
+  it.each(KINDS)('%s: 競合ならダイアログで聞き、反映しない', async (kind) => {
+    mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+    expect(await run(kind)).toBe('cancel')
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.applyConflictMerge).not.toHaveBeenCalled()
   })
 
-  it('比較後に変化していたら recompare、反映に失敗したら mergeFailed（理由ごとの文言）', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
+  it('比較後に変化していたら、stale 判定からやり直して聞かずに反映する', async () => {
+    const newer = { ...stale, remoteCommitSha: 'newer-sha' }
+    mocks.executeStaleCheck.mockResolvedValue(newer)
     mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'remote' })
-    expect(await run('push-hang')).toBe('recompare')
-    expect(mocks.toast).toHaveBeenCalledWith('modal.mergeRecompare', '')
 
-    mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'failed', reason: 'save' })
-    expect(await run('push-hang')).toBe('mergeFailed')
-    expect(mocks.toast).toHaveBeenCalledWith('modal.mergeSaveFailed', 'error')
+    expect(await run('pull-dirty')).toBe('merged')
 
-    mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'failed', reason: 'remote' })
-    expect(await run('pull-dirty')).toBe('mergeFailed')
-    expect(mocks.toast).toHaveBeenCalledWith('modal.mergeApplyFailed', 'error')
+    expect(mocks.executeStaleCheck).toHaveBeenCalledExactlyOnceWith(settings, 'base-sha')
+    expect(mocks.analyzeConflictMerge).toHaveBeenLastCalledWith(newer, settings)
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('modal.mergeDone', 'success')
   })
 
-  it('従来の選択肢はそのまま返す（null は cancel）', async () => {
+  it('やり直した比較が競合になれば、その結果でダイアログを出す', async () => {
+    mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'local' })
+    mocks.analyzeConflictMerge.mockResolvedValueOnce(mergeable).mockResolvedValueOnce(conflicts)
+    expect(await run('stale-push')).toBe('cancel')
+    expect(mocks.choiceAsync.mock.calls[0][0]).toContain('modal.mergeConflicts')
+  })
+
+  it.each(KINDS)('%s: 変化し続けても上限で止まり、理由つきのダイアログに戻る', async (kind) => {
+    mocks.applyConflictMerge.mockResolvedValue({ status: 'changed', side: 'local' })
+
+    expect(await run(kind)).toBe('cancel')
+
+    expect(mocks.applyConflictMerge).toHaveBeenCalledTimes(3)
+    expect(mocks.analyzeConflictMerge).toHaveBeenCalledTimes(4)
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.choiceAsync.mock.calls[0][0]).toContain('modal.mergeReason.keepsChanging')
+    expect(values()).not.toContain('merge')
+    expect(mocks.toast).not.toHaveBeenCalled()
+  })
+
+  it('反映後の再 Push を重ねた回数も上限に数える', async () => {
+    mocks.applyConflictMerge.mockResolvedValue({ status: 'changed', side: 'local' })
+    await run('stale-push', { autoMergeCount: 2 })
+    expect(mocks.applyConflictMerge).toHaveBeenCalledTimes(1)
+
+    vi.clearAllMocks()
+    expect(await run('stale-push', { autoMergeCount: 3 })).toBe('cancel')
+    expect(mocks.applyConflictMerge).not.toHaveBeenCalled()
+    expect(mocks.choiceAsync.mock.calls[0][0]).toContain('modal.mergeReason.keepsChanging')
+  })
+
+  it.each([
+    ['save', 'modal.mergeSaveFailed'],
+    ['remote', 'modal.mergeApplyFailed'],
+  ])('反映失敗(%s)は聞かず、理由を知らせて mergeFailed', async (reason, message) => {
+    mocks.applyConflictMerge.mockResolvedValue({ status: 'failed', reason })
+    expect(await run('push-hang')).toBe('mergeFailed')
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(message, 'error')
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(mocks.executeStaleCheck).not.toHaveBeenCalled()
+  })
+
+  it('無人の自動 Push は同じ失敗の通知を繰り返さない。手動は毎回知らせ、成功で忘れる', async () => {
+    mocks.applyConflictMerge.mockResolvedValue({ status: 'failed', reason: 'save' })
+    for (let i = 0; i < 3; i++) await run('stale-push', { unattended: true })
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+
+    await run('stale-push')
+    expect(mocks.toast).toHaveBeenCalledTimes(2)
+
+    // 理由が変われば知らせる
+    mocks.applyConflictMerge.mockResolvedValue({ status: 'failed', reason: 'remote' })
+    await run('stale-push', { unattended: true })
+    expect(mocks.toast).toHaveBeenCalledTimes(3)
+
+    // 成功を挟めば、同じ失敗もまた知らせる
+    mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'applied' })
+    await run('stale-push', { unattended: true })
+    await run('stale-push', { unattended: true })
+    expect(mocks.toast).toHaveBeenCalledTimes(5)
+  })
+
+  it('ダイアログの選択はそのまま返す（null は cancel、startup の push は返さない）', async () => {
+    mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
     mocks.choiceAsync.mockResolvedValueOnce('pull')
     expect(await run('push-hang')).toBe('pull')
     mocks.choiceAsync.mockResolvedValueOnce('push')
     expect(await run('push-hang')).toBe('push')
     mocks.choiceAsync.mockResolvedValueOnce(null)
     expect(await run('stale-push')).toBe('cancel')
+    mocks.choiceAsync.mockResolvedValueOnce('push')
+    expect(await run('startup-dirty')).toBe('cancel')
   })
 
   it('isResolvingConflict は解決中だけ true（例外で終わっても戻る）', async () => {
+    mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
     let finish: (v: string) => void = () => {}
     mocks.choiceAsync.mockImplementationOnce(
       () =>

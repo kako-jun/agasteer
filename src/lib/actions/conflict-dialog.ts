@@ -22,8 +22,10 @@ import type { MergeAnalysis, WorldConflict } from './conflict-merge'
  */
 export type ConflictDialogKind = 'stale-push' | 'pull-dirty' | 'startup-dirty' | 'push-hang'
 
-/** `merge` は「両方の変更をマージして解決する」（#321。`merge` がマージ可能なときだけ出る） */
-export type ConflictDialogChoice = 'pull' | 'push' | 'merge' | 'cancel' | null
+export type ConflictDialogChoice = 'pull' | 'push' | 'cancel' | null
+
+/** #321: 自動マージしなかった理由（マージ可能な場合はダイアログを出さずに反映する） */
+export type UnmergedAnalysis = Exclude<MergeAnalysis, { status: 'mergeable' }>
 
 interface BaseParams {
   /**
@@ -37,12 +39,11 @@ interface BaseParams {
   /** リモート pushCount を取得するための GitHub 設定 */
   settings: Settings
   /**
-   * #321: 共通の基準からの3方向比較の結果。stale-push / pull-dirty で渡す。
-   * - mergeable: 「両方の変更をマージして解決する」を先頭の主ボタンとして出す
-   * - conflicts: 従来の選択肢のまま、競合の対象・種類・行・双方の内容を詳細欄に出す
-   * - unavailable: 従来の選択肢のまま、判定できない理由を本文に出す
+   * #321: 共通の基準からの3方向比較で、自動マージしなかった結果。
+   * - conflicts: 競合の対象・種類・行・双方の内容を詳細欄に出す
+   * - unavailable: 判定できない理由を本文に出す
    */
-  merge?: MergeAnalysis
+  merge?: UnmergedAnalysis
 }
 
 /**
@@ -51,7 +52,7 @@ interface BaseParams {
  */
 export type ShowConflictDialogParams =
   | (BaseParams & { kind: 'stale-push' | 'pull-dirty' | 'push-hang'; disablePush?: false })
-  | (BaseParams & { kind: 'startup-dirty'; disablePush: true; merge?: undefined })
+  | (BaseParams & { kind: 'startup-dirty'; disablePush: true })
 
 interface DiagnosticValues extends Record<string, string | number> {
   localSha: string
@@ -209,19 +210,10 @@ export function formatConflictDetail(conflicts: readonly WorldConflict[], $_: Tr
 
 /** #321: 比較結果を本文（1〜2行）と詳細欄に変換する */
 export function describeMergeAnalysis(
-  analysis: MergeAnalysis,
+  analysis: UnmergedAnalysis,
   $_: Translate
 ): { summary: string; detail?: string } {
   switch (analysis.status) {
-    case 'mergeable':
-      return {
-        summary: $_('modal.mergeAvailable', {
-          values: {
-            localCount: analysis.localChangeCount,
-            remoteCount: analysis.remoteChangeCount,
-          },
-        }),
-      }
     case 'conflicts':
       return {
         summary: $_('modal.mergeConflicts', { values: { count: analysis.conflicts.length } }),
@@ -237,23 +229,6 @@ export function describeMergeAnalysis(
 }
 
 function buttonsFor(
-  kind: ConflictDialogKind,
-  disablePush: boolean,
-  $_: (key: string) => string,
-  mergeable = false
-): ChoiceOption[] {
-  const buttons = baseButtonsFor(kind, disablePush, $_)
-  if (!mergeable) return buttons
-  // #321: マージ可能なときは「両方の変更をマージして解決する」を先頭の主ボタンにし、
-  // 従来の主ボタンは副ボタンに下げる（どちらかを捨てる操作より安全なため）
-  const merge: ChoiceOption = { label: $_('modal.mergeBoth'), value: 'merge', variant: 'primary' }
-  return [
-    merge,
-    ...buttons.map((b) => (b.variant === 'primary' ? { ...b, variant: 'secondary' as const } : b)),
-  ]
-}
-
-function baseButtonsFor(
   kind: ConflictDialogKind,
   disablePush: boolean,
   $_: (key: string) => string
@@ -315,8 +290,8 @@ function baseButtonsFor(
  *   `disablePush: true` のときはオーバーロードにより戻り値から `'push'` が型レベルで除外される。
  */
 export function showConflictDialog(
-  params: BaseParams & { kind: 'startup-dirty'; disablePush: true; merge?: undefined }
-): Promise<Exclude<ConflictDialogChoice, 'push' | 'merge'>>
+  params: BaseParams & { kind: 'startup-dirty'; disablePush: true }
+): Promise<Exclude<ConflictDialogChoice, 'push'>>
 export function showConflictDialog(
   params: BaseParams & { kind: 'stale-push' | 'pull-dirty' | 'push-hang'; disablePush?: false }
 ): Promise<ConflictDialogChoice>
@@ -342,21 +317,18 @@ export async function showConflictDialog(
       staleResult?.status === 'stale' ? staleResult.localCommitSha : lastKnownCommitSha.value,
     remoteSha: staleResult?.status === 'stale' ? staleResult.remoteCommitSha : null,
   })
-  const mergeable = params.merge?.status === 'mergeable'
-  const buttons = buttonsFor(kind, disablePush, $_, mergeable)
+  const buttons = buttonsFor(kind, disablePush, $_)
 
-  const raw = (await choiceAsync(
+  const choice = (await choiceAsync(
     body,
     buttons,
     'center',
     mergeInfo?.detail
   )) as ConflictDialogChoice
-  // マージボタンを出していないのに 'merge' が返ることはないが、念のため cancel 扱いにする
-  const choice: ConflictDialogChoice = raw === 'merge' && !mergeable ? 'cancel' : raw
   // #317: 選択を記録（null＝モーダル外クリック等は cancel 扱いと同じ）。戻り値は変えない
   recordDiag('conflict-choice', {
     dialogKind: kind,
-    choice: choice === 'pull' || choice === 'push' || choice === 'merge' ? choice : 'cancel',
+    choice: choice === 'pull' || choice === 'push' ? choice : 'cancel',
   })
   return choice
 }

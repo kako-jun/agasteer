@@ -361,6 +361,11 @@ describe('#321 push-hang の競合解決中のロック', () => {
     })
     await vi.waitFor(() => expect(deps.pushToGitHub).toHaveBeenCalled())
 
+    // 自動マージ後の Push は誰も操作していないので、状態不明なら強行しない
+    expect(deps.pushToGitHub).toHaveBeenCalledWith({
+      abortIfStaleCheckFailed: true,
+      autoMergeCount: 1,
+    })
     expect(h.resolveConflict).toHaveBeenCalledWith(expect.objectContaining({ kind: 'push-hang' }))
     expect(pushingDuringResolve()).toBe(true)
     expect(pushingAtPush).toBe(false)

@@ -347,61 +347,10 @@ describe('#321: 3方向比較の結果の表示', () => {
     localCommitSha: 'aaaaaaaabb',
     remoteCommitSha: 'ccccccccdd',
   }
-  // 表示テストではプランの中身は使わない
-  const mergeable = {
-    status: 'mergeable' as const,
-    plan: {} as never,
-    localChangeCount: 2,
-    remoteChangeCount: 1,
-  }
-
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 7 })
     mocks.choiceAsync.mockResolvedValue('cancel')
-  })
-
-  it('stale-push でマージ可能: マージを先頭の主ボタンにし、従来の主ボタンは副に下げ、件数を本文に出す', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
-    const choice = await showConflictDialog({
-      kind: 'stale-push',
-      staleResult,
-      localPushCount: 1,
-      settings,
-      merge: mergeable,
-    })
-    expect(choice).toBe('merge')
-    const [body, options, , detail] = mocks.choiceAsync.mock.calls[0]
-    expect(body).toContain('modal.mergeAvailable{localCount=2,remoteCount=1}')
-    expect(options.map((o: { value: string; variant: string }) => [o.value, o.variant])).toEqual([
-      ['merge', 'primary'],
-      ['pull', 'secondary'],
-      ['push', 'secondary'],
-      ['cancel', 'cancel'],
-    ])
-    expect(options[0].label).toBe('modal.mergeBoth')
-    expect(detail).toBeUndefined()
-    expect(diag.recordDiag).toHaveBeenCalledWith('conflict-choice', {
-      dialogKind: 'stale-push',
-      choice: 'merge',
-    })
-  })
-
-  it('pull-dirty でマージ可能: 同じくマージが先頭', async () => {
-    await showConflictDialog({
-      kind: 'pull-dirty',
-      staleResult,
-      localPushCount: 1,
-      settings,
-      merge: mergeable,
-    })
-    const [, options] = mocks.choiceAsync.mock.calls[0]
-    expect(options.map((o: { value: string }) => o.value)).toEqual([
-      'merge',
-      'pull',
-      'push',
-      'cancel',
-    ])
   })
 
   it('競合あり: 従来の3択のまま、競合の一覧を詳細欄に出す', async () => {
@@ -445,18 +394,6 @@ describe('#321: 3方向比較の結果の表示', () => {
     const [body, options] = mocks.choiceAsync.mock.calls[0]
     expect(body).toContain('modal.mergeUnavailable{reason=modal.mergeReason.baseUnavailable}')
     expect(options).toHaveLength(3)
-  })
-
-  it('マージボタンを出していないのに merge が返っても cancel 扱い（従来の操作を壊さない）', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
-    const choice = await showConflictDialog({
-      kind: 'stale-push',
-      staleResult,
-      localPushCount: 1,
-      settings,
-      merge: { status: 'unavailable', reason: 'failed' },
-    })
-    expect(choice).toBe('cancel')
   })
 
   it('formatConflictDetail: 種類ごとの文言・アーカイブの印・削除側・抜粋の打ち切り・件数の打ち切り', () => {

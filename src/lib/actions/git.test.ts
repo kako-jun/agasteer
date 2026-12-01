@@ -1908,19 +1908,15 @@ describe('runPendingRepoSyncIfIdle は保留中の rehydrate を先に行って�
   })
 })
 
-describe('競合時の「両方の変更をマージして解決する」 (#321)', () => {
+describe('競合時の自動マージ (#321)', () => {
   const stale = {
     status: 'stale' as const,
     localCommitSha: 'local-sha',
     remoteCommitSha: 'remote-sha',
   }
   const plan = { baseSha: 'local-sha', remoteSha: 'remote-sha' }
-  const mergeable = {
-    status: 'mergeable',
-    plan,
-    localChangeCount: 1,
-    remoteChangeCount: 2,
-  }
+  const mergeable = { status: 'mergeable', plan }
+  const conflicts = { status: 'conflicts', conflicts: [] }
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -1942,46 +1938,68 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
     mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'applied' })
   })
 
-  it('Push: マージ可能なら先頭にマージボタンを出し、選ぶと反映してから Push をやり直す', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
-
+  it('Push: マージ可能なら聞かずに反映してから Push をやり直す', async () => {
     await pushToGitHub()
 
     expect(mergeMocks.analyzeConflictMerge).toHaveBeenCalledWith(stale, stores.settings.value)
-    const [, options] = mocks.choiceAsync.mock.calls[0]
-    expect(options.map((o: { value: string }) => o.value)).toEqual([
-      'merge',
-      'pull',
-      'push',
-      'cancel',
-    ])
-    expect(options[0].variant).toBe('primary')
-    expect(options[1].variant).toBe('secondary')
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mergeMocks.applyConflictMerge).toHaveBeenCalledWith(plan, stores.settings.value)
+    // Push の進捗トーストに上書きされないスロットで知らせる
+    expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeDone', 'success')
     // この呼び出しでは送信せず、反映後の再 Push（stale 判定から）に委ねる
     expect(mocks.executePush).not.toHaveBeenCalled()
-    expect(mocks.pushToGitHub).toHaveBeenCalledTimes(1)
+    expect(mocks.pushToGitHub).toHaveBeenCalledExactlyOnceWith({
+      abortIfStaleCheckFailed: undefined,
+      autoMergeCount: 1,
+    })
     expect(stores.isPushing.value).toBe(false)
   })
 
-  it('Push: 比較後にリモートが変わっていたら、やり直し（再比較）を知らせて Push をやり直す', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
-    mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'changed', side: 'remote' })
+  it('Push: 自動 Push の再実行は無人の扱いと回数を引き継ぐ', async () => {
+    await pushToGitHub({ abortIfStaleCheckFailed: true, autoMergeCount: 1 })
+
+    expect(mocks.pushToGitHub).toHaveBeenCalledExactlyOnceWith({
+      abortIfStaleCheckFailed: true,
+      autoMergeCount: 2,
+    })
+  })
+
+  it('Push: 反映後もリモートと競合し続けても、再 Push は上限で止まりダイアログに戻る', async () => {
+    mocks.pushToGitHub.mockImplementation((options) => pushToGitHub(options))
+    mocks.choiceAsync.mockResolvedValue('cancel')
+
+    await pushToGitHub()
+    await vi.waitFor(() => expect(mocks.choiceAsync).toHaveBeenCalled())
+
+    expect(mergeMocks.applyConflictMerge).toHaveBeenCalledTimes(3)
+    expect(mocks.pushToGitHub).toHaveBeenCalledTimes(3)
+    expect(mocks.executePush).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(stores.isPushing.value).toBe(false))
+    mocks.pushToGitHub.mockReset()
+  })
+
+  it('Push: 比較後に変化していたら、ロックを持ったまま stale 判定からやり直して反映する', async () => {
+    const lockedAt: boolean[] = []
+    mergeMocks.applyConflictMerge.mockImplementation(async () => {
+      lockedAt.push(stores.isPushing.value)
+      return lockedAt.length === 1 ? { status: 'changed', side: 'remote' } : { status: 'applied' }
+    })
 
     await pushToGitHub()
 
-    expect(mocks.showPushToast).toHaveBeenCalledWith('modal.mergeRecompare')
+    expect(lockedAt).toEqual([true, true])
+    expect(mocks.executeStaleCheck).toHaveBeenCalledTimes(2)
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mocks.pushToGitHub).toHaveBeenCalledTimes(1)
-    expect(mocks.executePush).not.toHaveBeenCalled()
   })
 
   it('Push: 反映前のリモート確認に失敗したら何もせず終える（再 Push もしない）', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
-    mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'failed' })
+    mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'failed', reason: 'remote' })
 
     await pushToGitHub()
 
-    expect(mocks.showPushCompletionToast).toHaveBeenCalledWith('modal.mergeApplyFailed', 'error')
+    expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeApplyFailed', 'error')
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mocks.pushToGitHub).not.toHaveBeenCalled()
     expect(mocks.executePush).not.toHaveBeenCalled()
     expect(stores.isPushing.value).toBe(false)
@@ -1999,19 +2017,12 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
     expect(stores.isStale.value).toBe(true)
   })
 
-  it('Pull: マージを選ぶと反映して Pull を完了する（全件の取り直しはしない）', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
+  it('Pull: 聞かずに反映して Pull を完了する（全件の取り直しはしない）', async () => {
     appState.isPullCompleted = false
 
     await pullFromGitHub(false)
 
-    const [, options] = mocks.choiceAsync.mock.calls[0]
-    expect(options.map((o: { value: string }) => o.value)).toEqual([
-      'merge',
-      'pull',
-      'push',
-      'cancel',
-    ])
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mergeMocks.applyConflictMerge).toHaveBeenCalledWith(plan, stores.settings.value)
     expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeDone', 'success')
     // S1: 通常の Pull 成功と同じく完了扱いになる
@@ -2021,24 +2032,22 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
     expect(stores.isPulling.value).toBe(false)
   })
 
-  it('Pull: 比較後に変化があれば何も書き換えずに最初からやり直す（stale 判定・比較・ダイアログ）', async () => {
-    mocks.choiceAsync.mockResolvedValueOnce('merge').mockResolvedValueOnce('cancel')
-    mergeMocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'local' })
+  it('Pull: 内容が変化し続けたら上限でダイアログに戻り、キャンセルで何も消さない', async () => {
+    mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'changed', side: 'local' })
+    mocks.choiceAsync.mockResolvedValue('cancel')
 
     await pullFromGitHub(false)
 
-    expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeRecompare', '')
-    expect(mocks.executeStaleCheck).toHaveBeenCalledTimes(2)
-    expect(mergeMocks.analyzeConflictMerge).toHaveBeenCalledTimes(2)
-    expect(mocks.choiceAsync).toHaveBeenCalledTimes(2)
+    expect(mergeMocks.applyConflictMerge).toHaveBeenCalledTimes(3)
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
     expect(mocks.executePull).not.toHaveBeenCalled()
+    expect(mocks.clearAllData).not.toHaveBeenCalled()
     expect(stores.isPulling.value).toBe(false)
   })
 
   it('Pull: 初回 Pull 前（up_to_date）でも同じ比較を通す（判定は比較側に任せる）', async () => {
     appState.isPullCompleted = false
     mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
-    mocks.choiceAsync.mockResolvedValue('cancel')
 
     await pullFromGitHub(false)
 
@@ -2048,16 +2057,13 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
     )
   })
 
-  it('startup-dirty: マージ可能なら [マージ, Pull, キャンセル]（Push first は出さない）で、マージ後は Push せず Pull 完了', async () => {
+  it('startup-dirty: マージ可能なら聞かずに反映し、Push せず Pull 完了', async () => {
     appState.isPullCompleted = false
-    mocks.choiceAsync.mockResolvedValue('merge')
     const onCancel = vi.fn()
 
     await pullFromGitHub(true, onCancel, stale)
 
-    const [body, options] = mocks.choiceAsync.mock.calls[0]
-    expect(body).toContain('modal.unsavedChangesOnStartup')
-    expect(options.map((o: { value: string }) => o.value)).toEqual(['merge', 'pull', 'cancel'])
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mergeMocks.applyConflictMerge).toHaveBeenCalledWith(plan, stores.settings.value)
     expect(appState.isPullCompleted).toBe(true)
     expect(mocks.pushToGitHub).not.toHaveBeenCalled()
@@ -2068,8 +2074,9 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
     await vi.waitFor(() => expect(mocks.restoreStateFromUrl).toHaveBeenCalled())
   })
 
-  it('startup-dirty: Pull 上書きを選ぶとローカルは従来どおり消え、Pull が走る', async () => {
+  it('startup-dirty: 競合で Pull 上書きを選ぶとローカルは従来どおり消え、Pull が走る', async () => {
     appState.isPullCompleted = false
+    mergeMocks.analyzeConflictMerge.mockResolvedValue(conflicts)
     mocks.choiceAsync.mockResolvedValue('pull')
     mocks.executePull.mockResolvedValue({
       success: false,
@@ -2105,15 +2112,16 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
   })
 
   it('Push / Pull: 保存に失敗したら保存失敗の文言で知らせ、続きの Push はしない', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
     mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'failed', reason: 'save' })
 
     await pushToGitHub()
-    expect(mocks.showPushCompletionToast).toHaveBeenCalledWith('modal.mergeSaveFailed', 'error')
+    expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeSaveFailed', 'error')
     expect(mocks.pushToGitHub).not.toHaveBeenCalled()
 
+    mocks.showPullToast.mockClear()
     await pullFromGitHub(false)
     expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeSaveFailed', 'error')
+    expect(mocks.executePull).not.toHaveBeenCalled()
     expect(stores.isPulling.value).toBe(false)
   })
 })
