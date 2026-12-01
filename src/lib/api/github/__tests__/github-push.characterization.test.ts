@@ -992,9 +992,9 @@ describe('pushAllWithTreeAPI: POST /git/trees の 422 再試行 (#326)', () => {
 })
 
 // ============================================
-// #326: 中止すべき読み取りと、引き継ぐべきエントリ
+// #326: truncated の中止と、遅れて届いた再試行の成功
 // ============================================
-describe('pushAllWithTreeAPI: 中止と保持 (#326)', () => {
+describe('pushAllWithTreeAPI: truncated と再試行の期限 (#326)', () => {
   const writes = () => mock.calls.filter((c) => c.method !== 'GET')
 
   it('既存 tree が truncated なら E-1017 で中止し、何も書き込まない', async () => {
@@ -1004,56 +1004,6 @@ describe('pushAllWithTreeAPI: 中止と保持 (#326)', () => {
     expect(res.success).toBe(false)
     expect(res.errorCode).toBe('E-1017')
     expect(writes()).toHaveLength(0)
-  })
-
-  it.each([
-    ['tree が無い', {}],
-    ['tree.sha が無い', { tree: {} }],
-    ['tree.sha が空', { tree: { sha: '' } }],
-  ])('commit の応答に %s なら E-1020 で中止し、何も書き込まない', async (_label, json) => {
-    mock
-      .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/ref/heads/main', { json: { object: { sha: 'h' } } })
-      .on('GET', '/git/commits/h', { json })
-    stageWriteSequence({})
-    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
-    expect(res).toEqual({
-      success: false,
-      message: 'github.commitFetchFailed',
-      errorCode: 'E-1020',
-    })
-    expect(writes()).toHaveLength(0)
-  })
-
-  it('空リポ初期化の応答に tree.sha が無ければ E-1020 で中止する', async () => {
-    mock
-      .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/ref/heads/main', { status: 404, json: {} })
-      .on('PUT', '/contents/.gitkeep', { json: { commit: { sha: 'ic', tree: {} } } })
-    stageWriteSequence({})
-    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
-    expect(res.errorCode).toBe('E-1020')
-    expect(mock.callsMatching('POST', '/git/')).toHaveLength(0)
-    expect(mock.callsMatching('PATCH', '/git/refs/')).toHaveLength(0)
-  })
-
-  it('.agasteer の外の submodule（gitlink）を新しい tree に引き継ぐ', async () => {
-    stageExistingRepo({
-      treeEntries: [
-        { path: '.gitmodules', sha: 'gm' },
-        { path: 'vendor', type: 'tree', mode: '040000', sha: 'dir' },
-        { path: 'vendor/lib', type: 'commit', mode: '160000', sha: 'sub-sha' },
-      ],
-    })
-    stageWriteSequence({})
-    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
-    expect(res.success).toBe(true)
-    const items: any[] = mock.firstCall('POST', '/git/trees')!.body.tree
-    expect(items.filter((i) => i.path === 'vendor/lib')).toEqual([
-      { path: 'vendor/lib', mode: '160000', type: 'commit', sha: 'sub-sha' },
-    ])
-    // ディレクトリのエントリは従来どおり送らない
-    expect(items.some((i) => i.path === 'vendor')).toBe(false)
   })
 
   describe('再送の応答が遅れた場合', () => {
@@ -1103,24 +1053,23 @@ describe('pushAllWithTreeAPI: 中止と保持 (#326)', () => {
     it('30 秒未満の応答なら Push を完了する', async () => {
       const res = await pushWithRetryRespondingAt(PUSH_TIMEOUT_MS - 1)
       expect(res.success).toBe(true)
-      expect(mock.callsMatching('PATCH', '/git/refs/')).toHaveLength(1)
+      expect(mock.callsMatching('PATCH', '/git/refs/heads/main')).toHaveLength(1)
     })
   })
 })
 
+// ============================================
+// #326: 全ファイルを削除して HEAD が空 tree のリポジトリ
+// ============================================
 describe('pushAllWithTreeAPI: HEAD が空 tree のリポジトリ (#326)', () => {
   it('空 tree の SHA は取得せず、既存ファイル無しとして Push できる', async () => {
+    const emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
       .on('GET', '/git/ref/heads/main', { json: { object: { sha: 'h' } } })
-      .on('GET', '/git/commits/h', {
-        json: { tree: { sha: '4b825dc642cb6eb9a060e54bf8d69288fbee4904' } },
-      })
-    // 取得してしまった場合は 404（読み取り確認で観測した応答）
-    mock.on('GET', '/git/trees/4b825dc642cb6eb9a060e54bf8d69288fbee4904', {
-      status: 404,
-      json: {},
-    })
+      .on('GET', '/git/commits/h', { json: { tree: { sha: emptyTree } } })
+      // 取得してしまった場合は 404（読み取り確認で観測した応答）
+      .on('GET', `/git/trees/${emptyTree}`, { status: 404, json: {} })
     stageWriteSequence({})
 
     const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())

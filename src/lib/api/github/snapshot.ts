@@ -121,9 +121,7 @@ export async function fetchCommitSnapshot(
     if (!treeSha) throw new SnapshotFetchError('notFound')
     const tree = await getJson(`${api}/trees/${treeSha}?recursive=1`, headers, options.signal)
     if (tree.truncated) throw new SnapshotFetchError('truncated')
-    // #326: tree 配列の無い応答を空のコミットとして扱わない（全削除と誤認する）
-    if (!Array.isArray(tree.tree)) throw new SnapshotFetchError('network')
-    const entries = tree.tree as TreeEntry[]
+    const entries = (tree.tree as TreeEntry[] | undefined) ?? []
 
     let hasUntrackedEntries = false
     const markUntracked = () => {

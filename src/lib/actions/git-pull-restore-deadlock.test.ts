@@ -226,11 +226,6 @@ vi.mock('../ui', () => ({
   handlePaneScroll: vi.fn(),
 }))
 
-vi.mock('../data/archive-unpushed', () => ({
-  hasUnpushedArchive: vi.fn(() => false),
-  setUnpushedArchive: vi.fn(),
-}))
-
 vi.mock('../data', () => ({
   clearAllData: mocks.clearAllData,
   createBackup: mocks.createBackup,

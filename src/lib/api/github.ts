@@ -30,11 +30,9 @@ import { parseRateLimitResponse, type RateLimitInfo } from './github/rate-limit'
 import { calculateGitBlobSha } from './github/sha'
 import { recordRefVerification } from '../diagnostics/ref-verify'
 import { postTreeWithRetry } from './github/create-tree'
-import { checkEmptyRepo, EMPTY_TREE_SHA } from './github/empty-repo'
-import { fetchPulledMetadata, type PulledMetadataResult } from './github/fetch-metadata'
 import { encodeContent, decodeBase64ToString } from './github/encoding'
 import { fetchGitHubContents, runWithConcurrency, validateGitHubSettings } from './github/http'
-import { normalizeMetadata, detectChanges } from './github/metadata'
+import { normalizeMetadata, normalizePulledMetadata, detectChanges } from './github/metadata'
 import { buildPushMetadata, buildTreeItems } from './github/push-tree'
 import { buildLeafFromTarget, buildWorldStructure, getLeafPriority } from './github/pull-map'
 import {
@@ -141,6 +139,9 @@ export interface PullOptions {
   /** blob SHAキャッシュ: SHAをキーにしたLeafのMap（一致すればfetchスキップ） */
   cachedLeaves?: Map<string, Leaf>
 }
+
+// ファイルが 1 つも無い tree の SHA（git で固定）。全ファイルを削除した HEAD が指す
+const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 // コンテンツ取得を並列化する際の上限（HTTP/2では同時接続数制限が緩和されている）
 const CONTENT_FETCH_CONCURRENCY = 10
@@ -397,7 +398,7 @@ export async function pushAllWithTreeAPI(
       }
       const initData = await initRes.json()
       currentCommitSha = initData.commit.sha
-      baseTreeSha = initData.commit.tree?.sha
+      baseTreeSha = initData.commit.tree.sha
     } else {
       if (!refRes.ok) {
         return {
@@ -439,22 +440,16 @@ export async function pushAllWithTreeAPI(
         }
       }
       const commitData = await commitRes.json()
-      baseTreeSha = commitData.tree?.sha
+      baseTreeSha = commitData.tree.sha
     }
 
-    // #326: tree SHA が無いまま進むと既存ファイルの保持を飛ばした tree になるので中止する
-    if (!baseTreeSha) {
-      return { success: false, message: 'github.commitFetchFailed', errorCode: 'E-1020' }
-    }
-
-    // 4. 既存ツリーを取得
+    // 4. 既存ツリーを取得（空リポジトリの場合はスキップ）
     const preserveItems: Array<{ path: string; mode: string; type: string; sha: string }> = []
     const existingNotesFiles = new Map<string, string>() // path -> sha (for .agasteer/notes/)
     const existingArchiveFiles = new Map<string, string>() // path -> sha (for .agasteer/archive/)
 
-    // 全ファイルを削除した HEAD は空 tree を指す。取得は 404 になり得るので、取得せず
-    // 既存ファイル無しとして扱う（#326）
-    if (baseTreeSha !== EMPTY_TREE_SHA) {
+    // 空 tree の取得は 404 になり得る。保持するファイルは無いので、取得せず続行する（#326）
+    if (baseTreeSha && baseTreeSha !== EMPTY_TREE_SHA) {
       const existingTreeRes = await fetch(
         `https://api.github.com/repos/${settings.repoName}/git/trees/${baseTreeSha}?recursive=1`,
         { headers }
@@ -489,22 +484,22 @@ export async function pushAllWithTreeAPI(
       const entries: { path: string; mode: string; type: string; sha: string }[] =
         existingTreeData.tree
       for (const entry of entries) {
-        // 'tree'（ディレクトリ）はファイルのパスから作られるので送らない
-        if (entry.type !== 'blob' && entry.type !== 'commit') continue
-        if (entry.path.startsWith(`${NOTES_PATH}/`)) {
-          // .agasteer/notes/以下のファイルのSHAを記録
-          if (entry.type === 'blob') existingNotesFiles.set(entry.path, entry.sha)
-        } else if (entry.path.startsWith(`${ARCHIVE_PATH}/`)) {
-          // .agasteer/archive/以下のファイルのSHAを記録
-          if (entry.type === 'blob') existingArchiveFiles.set(entry.path, entry.sha)
-        } else {
-          // .agasteer/以外のファイルと submodule（type: 'commit'）を全て保持（#326）
-          preserveItems.push({
-            path: entry.path,
-            mode: entry.mode,
-            type: entry.type,
-            sha: entry.sha,
-          })
+        if (entry.type === 'blob') {
+          if (entry.path.startsWith(`${NOTES_PATH}/`)) {
+            // .agasteer/notes/以下のファイルのSHAを記録
+            existingNotesFiles.set(entry.path, entry.sha)
+          } else if (entry.path.startsWith(`${ARCHIVE_PATH}/`)) {
+            // .agasteer/archive/以下のファイルのSHAを記録
+            existingArchiveFiles.set(entry.path, entry.sha)
+          } else {
+            // .agasteer/以外のファイルを全て保持
+            preserveItems.push({
+              path: entry.path,
+              mode: entry.mode,
+              type: entry.type,
+              sha: entry.sha,
+            })
+          }
         }
       }
     }
@@ -783,19 +778,6 @@ export async function pushAllWithTreeAPI(
   }
 }
 
-/** metadata.json を読めなかった Pull の、失敗の内容（メッセージとエラーコード） */
-function describeMetadataFailure(
-  failure: Exclude<PulledMetadataResult, { status: 'ok' }>,
-  codes: Record<Exclude<PulledMetadataResult['status'], 'ok'>, string>
-) {
-  return {
-    message: failure.status === 'rateLimited' ? 'github.rateLimited' : 'github.metadataFetchFailed',
-    errorCode: codes[failure.status],
-    httpStatus: failure.status === 'unreadable' ? undefined : failure.httpStatus,
-    rateLimitInfo: failure.status === 'rateLimited' ? failure.rateLimitInfo : undefined,
-  }
-}
-
 /**
  * GitHubからPull
  *
@@ -918,13 +900,7 @@ export async function pullFromGitHub(
     // 空のリポジトリ（コミットがない）の場合は404または409が返る → 空のデータで成功扱い
     // 404: ブランチが存在しない
     // 409: Conflict - Git Repository is empty（GitHub APIの仕様）
-    // ただし ref も同じく無い（か HEAD が空 tree の）場合に限る。tree だけの 404 / 409 を
-    // 空とみなすと、内容のあるリポジトリを空として取り込み、次の Push で消してしまう（#326）
-    const emptyCheck =
-      treeRes.status === 404 || treeRes.status === 409
-        ? await checkEmptyRepo(settings.repoName, headers, refRes.status, pullCommitSha)
-        : undefined
-    if (emptyCheck?.empty) {
+    if (treeRes.status === 404 || treeRes.status === 409) {
       // コールバックを呼んでUIを正常状態に遷移させる
       // 1. onStructure: ノート構造を設定（空）
       options?.onStructure?.([], defaultMetadata, [])
@@ -936,7 +912,6 @@ export async function pullFromGitHub(
         notes: [],
         leaves: [],
         metadata: defaultMetadata,
-        commitSha: emptyCheck.headSha,
       }
     }
     if (!treeRes.ok) {
@@ -962,42 +937,26 @@ export async function pullFromGitHub(
         errorCode: 'E-2007',
       }
     }
-    // #326: tree 配列の無い応答を「空のリポジトリ」として扱わない
-    if (!Array.isArray(treeData.tree)) {
-      return {
-        success: false,
-        message: 'github.treeFetchFailed',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode: 'E-2014',
-        httpStatus: treeRes.status,
-      }
-    }
-    const entries: { path: string; type: string; sha: string }[] = treeData.tree
+    const entries: { path: string; type: string; sha: string }[] = treeData.tree || []
 
     // metadata.jsonをtreeから取得してBlob APIでパース（同一commitから読み取り）
     let metadata: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
     const metadataEntry = entries.find((e) => e.type === 'blob' && e.path === NOTES_METADATA_PATH)
     if (metadataEntry) {
-      const fetched = await fetchPulledMetadata(
-        `https://api.github.com/repos/${settings.repoName}/git/blobs/${metadataEntry.sha}`,
-        headers
-      )
-      if (fetched.status !== 'ok') {
-        return {
-          success: false,
-          ...describeMetadataFailure(fetched, {
-            rateLimited: 'E-2011',
-            httpError: 'E-2012',
-            unreadable: 'E-2013',
-          }),
-          notes: [],
-          leaves: [],
-          metadata: defaultMetadata,
+      try {
+        const blobRes = await fetch(
+          `https://api.github.com/repos/${settings.repoName}/git/blobs/${metadataEntry.sha}`,
+          { headers }
+        )
+        if (blobRes.ok) {
+          const blobData = await blobRes.json()
+          const jsonText = decodeBase64ToString(blobData.content)
+          const parsed = JSON.parse(jsonText)
+          metadata = normalizePulledMetadata(parsed)
         }
+      } catch (e) {
+        console.warn(`${NOTES_METADATA_PATH} not found or invalid, using defaults`)
       }
-      metadata = fetched.metadata
     }
 
     // .gitkeep から空ノート、.md からリーフのターゲットを組み立てる（pull-map.ts の共通関数）。
@@ -1470,19 +1429,8 @@ export async function pullArchive(
         httpStatus: treeRes.status,
       }
     }
-    // 空のリポジトリの場合は404または409が返る → ref も無い（か HEAD が空 tree の）場合に
-    // 限り、空のデータで成功扱い（#326）
-    let emptyArchive = false
+    // 空のリポジトリの場合は404または409が返る → 空のデータで成功扱い
     if (treeRes.status === 404 || treeRes.status === 409) {
-      const refRes = await fetch(
-        `https://api.github.com/repos/${settings.repoName}/git/ref/heads/${defaultBranch}`,
-        { headers, cache: 'no-store' }
-      )
-      const headSha: string | undefined = refRes.ok ? (await refRes.json()).object.sha : undefined
-      const check = await checkEmptyRepo(settings.repoName, headers, refRes.status, headSha)
-      emptyArchive = check.empty
-    }
-    if (emptyArchive) {
       return {
         success: true,
         message: 'github.pullOk',
@@ -1514,19 +1462,7 @@ export async function pullArchive(
         errorCode: 'E-4007',
       }
     }
-    // #326: tree 配列の無い応答を「空のリポジトリ」として扱わない
-    if (!Array.isArray(treeData.tree)) {
-      return {
-        success: false,
-        message: 'github.treeFetchFailed',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode: 'E-4013',
-        httpStatus: treeRes.status,
-      }
-    }
-    const entries: { path: string; type: string; sha: string }[] = treeData.tree
+    const entries: { path: string; type: string; sha: string }[] = treeData.tree || []
 
     // アーカイブパスのエントリがあるか確認
     const hasArchive = entries.some((e) => e.path.startsWith(`${ARCHIVE_PATH}/`))
@@ -1547,24 +1483,20 @@ export async function pullArchive(
       (e) => e.type === 'blob' && e.path === ARCHIVE_METADATA_PATH
     )
     if (archiveMetadataEntry) {
-      const fetched = await fetchPulledMetadata(
-        `https://api.github.com/repos/${settings.repoName}/git/blobs/${archiveMetadataEntry.sha}`,
-        headers
-      )
-      if (fetched.status !== 'ok') {
-        return {
-          success: false,
-          ...describeMetadataFailure(fetched, {
-            rateLimited: 'E-4010',
-            httpError: 'E-4011',
-            unreadable: 'E-4012',
-          }),
-          notes: [],
-          leaves: [],
-          metadata: defaultMetadata,
+      try {
+        const blobRes = await fetch(
+          `https://api.github.com/repos/${settings.repoName}/git/blobs/${archiveMetadataEntry.sha}`,
+          { headers }
+        )
+        if (blobRes.ok) {
+          const blobData = await blobRes.json()
+          const jsonText = decodeBase64ToString(blobData.content)
+          const parsed = JSON.parse(jsonText)
+          metadata = normalizePulledMetadata(parsed)
         }
+      } catch (e) {
+        console.warn(`${ARCHIVE_METADATA_PATH} not found or invalid, using defaults`)
       }
-      metadata = fetched.metadata
     }
 
     // .gitkeep から空ノート、.md からリーフのターゲットを組み立てる（pull-map.ts の共通関数）

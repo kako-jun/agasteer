@@ -53,8 +53,6 @@ import { PUSH_TIMEOUT_MS } from '../sync/constants'
 import { observeOrphanPush } from './git-orphan'
 // #317: バグレポート用診断ログ（記録専用。既存の制御フローには影響しない）
 import { recordDiag } from '../diagnostics/record'
-import { hasUnpushedArchive, setUnpushedArchive } from '../data/archive-unpushed'
-import { sameWorldContent } from '../sync/three-way-merge'
 import { recordStaleExtras } from '../diagnostics/stale-extras'
 // push→pull は一方向の静的 import（push↔pull の循環を避けるため pull→push は
 // appActions.pushToGitHub 経由の間接呼びで維持する）。
@@ -136,16 +134,6 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
     appState.isArchiveLoading
   )
     return
-
-  // #326: アーカイブの未 Push の変更があるのに読み込めていないと、アーカイブは
-  // リモートのまま、Home からの移動などだけが反映される。読み込むまで Push しない
-  // （自動 Push は 42 秒ごとに通知が続くので黙って中止する）
-  if (!isArchiveLoaded.value && hasUnpushedArchive()) {
-    if (!options?.abortIfStaleCheckFailed) {
-      showPushToast(`${$_('toast.pushBlockedArchiveUnsynced')} (E-5003)`, 'error')
-    }
-    return
-  }
 
   // 即座にロック取得（この後の非同期処理中にPullが開始されるのを防止）
   // 不変条件: ロック取得は canSync 直後・全 await の前に行う。
@@ -434,19 +422,6 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
 
     // Push成功時の後処理
     if (result.variant === 'success') {
-      // #326: 送った内容がいまのアーカイブと同じなら、未 Push の変更は残っていない
-      // （送信中に編集された場合は記録を残す）
-      if (
-        snapshot.archiveNotes &&
-        snapshot.archiveLeaves &&
-        isArchiveLoaded.value &&
-        sameWorldContent(
-          { notes: snapshot.archiveNotes, leaves: snapshot.archiveLeaves },
-          { notes: archiveNotes.value, leaves: archiveLeaves.value }
-        )
-      ) {
-        setUnpushedArchive(false)
-      }
       recordDiag('push-success', {
         commitSha: result.commitSha ?? null,
         parentSha: result.parentSha ?? null,

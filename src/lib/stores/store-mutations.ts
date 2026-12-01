@@ -15,7 +15,6 @@
 
 import type { Settings, Note, Leaf } from '../types'
 import { saveSettings } from '../data/storage'
-import { setUnpushedArchive } from '../data/archive-unpushed'
 import { settings, notes, leaves, archiveNotes, archiveLeaves, isDirty } from './core-state.svelte'
 import { leftNote, rightNote, leftLeaf, rightLeaf } from './pane-state.svelte'
 import { updateHomeDirtyIds, updateArchiveDirtyIds } from './dirty-tracking'
@@ -59,7 +58,6 @@ export function updateLeaves(newLeaves: Leaf[]): void {
 
 export function updateArchiveNotes(newNotes: Note[]): void {
   archiveNotes.value = newNotes
-  setUnpushedArchive(true)
   // 無操作1秒後にIndexedDBへ保存をスケジュール
   scheduleArchiveNotesSave()
   // 差分検出でdirtyNoteIdsを更新（ルートノートの変更も検出される）
@@ -68,7 +66,6 @@ export function updateArchiveNotes(newNotes: Note[]): void {
 
 export function updateArchiveLeaves(newLeaves: Leaf[]): void {
   archiveLeaves.value = newLeaves
-  setUnpushedArchive(true)
   // 無操作1秒後にIndexedDBへ保存をスケジュール
   scheduleArchiveLeavesSave()
   // 差分検出でdirtyNoteIds/dirtyLeafIdsを更新
@@ -121,7 +118,6 @@ export function mutateArchiveLeavesItem(leafId: string, partial: Partial<Leaf>):
   if (!target) return false
   Object.assign(target, partial)
   scheduleArchiveLeavesSave()
-  setUnpushedArchive(true)
   updateArchiveDirtyIds(archiveNotes.value, archiveLeaves.value)
   return true
 }

@@ -2,7 +2,7 @@
  * handleWorldChange の rehydrate 待機のテスト（#297 T12 / should5 回帰）
  *
  * pane-navigation.svelte.ts の handleWorldChange は、Archive world への初回遷移時に
- * waitForRehydrate() を待ってからアーカイブロード（アーカイブキャッシュの読込 内の
+ * waitForRehydrate() を待ってからアーカイブロード（loadArchiveCacheFromDB 内の
  * loadArchiveNotes/loadArchiveLeaves、続く pullArchive）を開始する契約を持つ
  * （#297 should5: rehydrateForRepo によるリポ切替の途中で新/旧どちらの DB を
  * 読むか取り違える窓を塞ぐため）。
@@ -129,11 +129,6 @@ vi.mock('./utils', () => ({
   isPriorityLeaf: vi.fn(() => false),
   createOfflineLeaf: vi.fn(),
   isOfflineLeaf: vi.fn(() => false),
-}))
-
-vi.mock('./data/archive-unpushed', () => ({
-  hasUnpushedArchive: vi.fn(() => false),
-  setUnpushedArchive: vi.fn(),
 }))
 
 vi.mock('./data', () => ({
@@ -499,7 +494,7 @@ describe('handleWorldChange の再判定 (#297 N-a: ペイン状態/設定の再
 })
 
 describe('handleWorldChange のアーカイブロードのロック取得タイミング (#297 S-b)', () => {
-  it('再判定通過直後、IndexedDB読込（アーカイブキャッシュの読込）が終わる前から isArchiveLoading が true になっている', async () => {
+  it('再判定通過直後、IndexedDB読込（loadArchiveCacheFromDB）が終わる前から isArchiveLoading が true になっている', async () => {
     let resolveLoadNotes!: (v: unknown[]) => void
     mocks.loadArchiveNotes.mockReturnValueOnce(
       new Promise<unknown[]>((resolve) => {
@@ -509,7 +504,7 @@ describe('handleWorldChange のアーカイブロードのロック取得タイ�
 
     const changePromise = handleWorldChange('archive', 'left')
 
-    // マイクロタスクを流して アーカイブキャッシュの読込 の途中まで進める
+    // マイクロタスクを流して loadArchiveCacheFromDB の途中まで進める
     await Promise.resolve()
     await Promise.resolve()
     await Promise.resolve()

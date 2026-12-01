@@ -1,13 +1,14 @@
 import { get } from 'svelte/store' // for svelte-i18n only
 import type { Note, Leaf, WorldType } from '../types'
 import type { Pane } from '../navigation'
-import { showPushToast, choiceAsync, alertAsync } from '../ui'
+import { showPushToast, showPullToast, choiceAsync, alertAsync } from '../ui'
 import {
   settings,
   notes,
   leaves,
   archiveNotes,
   archiveLeaves,
+  archiveMetadata,
   isPulling,
   isPushing,
   isPushingBackground,
@@ -25,6 +26,8 @@ import {
   updateLeaves,
   updateArchiveNotes,
   updateArchiveLeaves,
+  archiveLeafStatsStore,
+  setArchiveBaseline,
   applyLeafFieldUpdate,
   waitForRehydrate,
 } from '../stores'
@@ -36,10 +39,15 @@ import {
   moveLeafTo as moveLeafToLib,
   moveNoteTo as moveNoteToLib,
 } from '../data'
-import { performArchiveLoad } from '../archive-load.svelte'
+import { pullArchive, translateGitHubMessage } from '../api'
 import { generateUniqueName } from '../utils'
 import { appState, appActions, getWorldForPane } from '../app-state.svelte'
 import { _ } from '../i18n'
+// #297 S-c: 以前はここに runPendingRepoSyncIfIdle の複製
+// （runPendingRepoSyncAfterArchiveLoad。waitForRehydrate も pendingRehydrateRepo の
+// rehydrate もしない簡略版）があったが、git-pull.ts の実装（正本）に一本化した
+// （git-push.ts / pane-navigation.svelte.ts と同じ import 形）。
+import { runPendingRepoSyncIfIdle } from './git-pull'
 
 /**
  * ノートをワールド間で移動する（Home ⇔ Archive）
@@ -63,13 +71,64 @@ export async function moveNoteToWorld(
   if (isPulling.value || isPushing.value || isPushingBackground.value || appState.isArchiveLoading)
     return
 
-  // アーカイブへの移動時、アーカイブがロードされていない場合は先にロードする。
-  // 読み込めなければ移動しない（失敗の通知はロード側が出す。#326）
+  // アーカイブへの移動時、アーカイブがロードされていない場合は先にPull
+  // Pull後のデータを保持（$archiveNotesはリアクティブ更新が遅れる可能性があるため）
+  let freshArchiveNotes: Note[] | null = null
+  let freshArchiveLeaves: Leaf[] | null = null
+
   if (targetWorld === 'archive' && !isArchiveLoaded.value) {
-    // GitHub設定がない場合は到達しないはず（ガラス効果でブロックされる）
-    if (!(settings.value.token && settings.value.repoName)) return
-    await performArchiveLoad()
-    if (!isArchiveLoaded.value) return
+    const $settings = settings.value
+    if ($settings.token && $settings.repoName) {
+      appState.isArchiveLoading = true
+      archiveLeafStatsStore.reset()
+      try {
+        const result = await pullArchive($settings, {
+          onLeafFetched: (leaf) => archiveLeafStatsStore.addLeaf(leaf.id, leaf.content),
+        })
+        if (result.success) {
+          archiveNotes.value = result.notes
+          archiveLeaves.value = result.leaves
+          archiveMetadata.value = result.metadata
+          isArchiveLoaded.value = true
+          // Pull直後のデータを保持（リアクティブ更新を待たずに使用）
+          freshArchiveNotes = result.notes
+          freshArchiveLeaves = result.leaves
+          // Archive部分のベースラインのみ更新（Home側に影響しない）
+          setArchiveBaseline(result.notes, result.leaves)
+          saveArchiveNotes(result.notes).catch((err) =>
+            console.error('Failed to persist archive notes:', err)
+          )
+          saveArchiveLeaves(result.leaves).catch((err) =>
+            console.error('Failed to persist archive leaves:', err)
+          )
+        } else {
+          // Pull失敗時はアーカイブ操作を中止（データ損失防止）
+          showPullToast(
+            translateGitHubMessage(
+              result.message,
+              $_,
+              result.rateLimitInfo,
+              undefined,
+              result.errorCode,
+              result.httpStatus
+            ),
+            'error'
+          )
+          return
+        }
+      } catch (e) {
+        console.error('Archive pull failed before move:', e)
+        // エラー時はアーカイブ操作を中止
+        showPullToast($_('toast.pullFailed'), 'error')
+        return
+      } finally {
+        appState.isArchiveLoading = false
+        await runPendingRepoSyncIfIdle()
+      }
+    } else {
+      // GitHub設定がない場合は到達しないはず（ガラス効果でブロックされる）
+      return
+    }
   }
 
   const $notes = notes.value
@@ -80,8 +139,8 @@ export async function moveNoteToWorld(
   const $rightWorld = rightWorld.value
 
   const sourceWorld = pane === 'left' ? $leftWorld : $rightWorld
-  const sourceNotes = sourceWorld === 'home' ? $notes : $archiveNotes
-  const sourceLeaves = sourceWorld === 'home' ? $leaves : $archiveLeaves
+  const sourceNotes = sourceWorld === 'home' ? $notes : (freshArchiveNotes ?? $archiveNotes)
+  const sourceLeaves = sourceWorld === 'home' ? $leaves : (freshArchiveLeaves ?? $archiveLeaves)
 
   // ノートを見つける
   const noteToMove = sourceNotes.find((n) => n.id === note.id)
@@ -102,7 +161,9 @@ export async function moveNoteToWorld(
   const parentPath = getParentPath(noteToMove)
 
   // ターゲット側で同じ親構造を見つけるか作成する
-  let currentTargetNotes = targetWorld === 'home' ? [...$notes] : [...$archiveNotes]
+  // freshArchiveNotesがある場合はそれを使用（Pull直後のデータ）
+  let currentTargetNotes =
+    targetWorld === 'home' ? [...$notes] : [...(freshArchiveNotes ?? $archiveNotes)]
   let targetParentId: string | undefined
 
   for (const pathNote of parentPath) {
@@ -161,7 +222,7 @@ export async function moveNoteToWorld(
   const newSourceLeaves = sourceLeaves.filter((l) => !noteIds.has(l.noteId))
 
   // ターゲットに追加
-  const targetLeaves = targetWorld === 'home' ? $leaves : $archiveLeaves
+  const targetLeaves = targetWorld === 'home' ? $leaves : (freshArchiveLeaves ?? $archiveLeaves)
   let newTargetNotes: Note[]
   let newTargetLeaves: Leaf[]
 
@@ -306,13 +367,64 @@ export async function moveLeafToWorld(
   if (isPulling.value || isPushing.value || isPushingBackground.value || appState.isArchiveLoading)
     return
 
-  // アーカイブへの移動時、アーカイブがロードされていない場合は先にロードする。
-  // 読み込めなければ移動しない（失敗の通知はロード側が出す。#326）
+  // アーカイブへの移動時、アーカイブがロードされていない場合は先にPull
+  // Pull後のデータを保持（$archiveNotesはリアクティブ更新が遅れる可能性があるため）
+  let freshArchiveNotes: Note[] | null = null
+  let freshArchiveLeaves: Leaf[] | null = null
+
   if (targetWorld === 'archive' && !isArchiveLoaded.value) {
-    // GitHub設定がない場合は到達しないはず（ガラス効果でブロックされる）
-    if (!(settings.value.token && settings.value.repoName)) return
-    await performArchiveLoad()
-    if (!isArchiveLoaded.value) return
+    const $settings = settings.value
+    if ($settings.token && $settings.repoName) {
+      appState.isArchiveLoading = true
+      archiveLeafStatsStore.reset()
+      try {
+        const result = await pullArchive($settings, {
+          onLeafFetched: (leaf) => archiveLeafStatsStore.addLeaf(leaf.id, leaf.content),
+        })
+        if (result.success) {
+          archiveNotes.value = result.notes
+          archiveLeaves.value = result.leaves
+          archiveMetadata.value = result.metadata
+          isArchiveLoaded.value = true
+          // Pull直後のデータを保持（リアクティブ更新を待たずに使用）
+          freshArchiveNotes = result.notes
+          freshArchiveLeaves = result.leaves
+          // Archive部分のベースラインのみ更新（Home側に影響しない）
+          setArchiveBaseline(result.notes, result.leaves)
+          saveArchiveNotes(result.notes).catch((err) =>
+            console.error('Failed to persist archive notes:', err)
+          )
+          saveArchiveLeaves(result.leaves).catch((err) =>
+            console.error('Failed to persist archive leaves:', err)
+          )
+        } else {
+          // Pull失敗時はアーカイブ操作を中止（データ損失防止）
+          showPullToast(
+            translateGitHubMessage(
+              result.message,
+              $_,
+              result.rateLimitInfo,
+              undefined,
+              result.errorCode,
+              result.httpStatus
+            ),
+            'error'
+          )
+          return
+        }
+      } catch (e) {
+        console.error('Archive pull failed before move:', e)
+        // エラー時はアーカイブ操作を中止
+        showPullToast($_('toast.pullFailed'), 'error')
+        return
+      } finally {
+        appState.isArchiveLoading = false
+        await runPendingRepoSyncIfIdle()
+      }
+    } else {
+      // GitHub設定がない場合は到達しないはず（ガラス効果でブロックされる）
+      return
+    }
   }
 
   const $notes = notes.value
@@ -323,10 +435,10 @@ export async function moveLeafToWorld(
   const $rightWorld = rightWorld.value
 
   const sourceWorld = pane === 'left' ? $leftWorld : $rightWorld
-  const sourceNotes = sourceWorld === 'home' ? $notes : $archiveNotes
-  const sourceLeaves = sourceWorld === 'home' ? $leaves : $archiveLeaves
-  const targetNotes = targetWorld === 'home' ? $notes : $archiveNotes
-  const targetLeaves = targetWorld === 'home' ? $leaves : $archiveLeaves
+  const sourceNotes = sourceWorld === 'home' ? $notes : (freshArchiveNotes ?? $archiveNotes)
+  const sourceLeaves = sourceWorld === 'home' ? $leaves : (freshArchiveLeaves ?? $archiveLeaves)
+  const targetNotes = targetWorld === 'home' ? $notes : (freshArchiveNotes ?? $archiveNotes)
+  const targetLeaves = targetWorld === 'home' ? $leaves : (freshArchiveLeaves ?? $archiveLeaves)
 
   // リーフの親ノートを見つける
   const sourceNote = sourceNotes.find((n) => n.id === leaf.noteId)
@@ -345,7 +457,9 @@ export async function moveLeafToWorld(
   const sourceNotePath = getNotePath(sourceNote)
 
   // ターゲット側で同じパス構造を見つけるか作成する
-  let currentTargetNotes = targetWorld === 'home' ? [...$notes] : [...$archiveNotes]
+  // freshArchiveNotesがある場合はそれを使用（Pull直後のデータ）
+  let currentTargetNotes =
+    targetWorld === 'home' ? [...$notes] : [...(freshArchiveNotes ?? $archiveNotes)]
   let targetNote: Note | undefined
   let parentId: string | undefined
 

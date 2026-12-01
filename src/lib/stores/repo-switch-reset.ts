@@ -2,11 +2,10 @@
  * リポジトリ切替時の状態リセット（#300）
  *
  * stores.svelte.ts から分離。core-state.svelte.ts / pane-state.svelte.ts /
- * dirty-tracking.ts / auto-save.svelte.ts への一方向 import のみを持つ（循環 import 回避）。
+ * dirty-tracking.ts への一方向 import のみを持つ（循環 import 回避）。
  */
 
 import { clearArchiveData } from '../data/storage'
-import { hasUnpushedArchive } from '../data/archive-unpushed'
 import {
   archiveNotes,
   archiveLeaves,
@@ -20,23 +19,16 @@ import {
 } from './core-state.svelte'
 import { leftNote, rightNote, leftLeaf, rightLeaf, leftView, rightView } from './pane-state.svelte'
 import { clearAllChanges, resetPushedSnapshots } from './dirty-tracking'
-import { flushPendingSaves } from './auto-save.svelte'
 
 /**
  * アーカイブをリセット（Pull前に呼び出し）
  */
 export function resetArchive(): void {
-  // 保存待ちの編集を、空にする前の内容で書き出す（値は呼び出し時点で取り込まれる）。
-  // 残したままだと、後の flush が空の内容でキャッシュを上書きする（#326）
-  void flushPendingSaves()
   archiveNotes.value = []
   archiveLeaves.value = []
   archiveMetadata.value = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
   isArchiveLoaded.value = false
-  // 未 Push の変更はキャッシュにしか残らないので消さない（#326）
-  if (!hasUnpushedArchive()) {
-    clearArchiveData().catch((err) => console.error('Failed to clear archive data:', err))
-  }
+  clearArchiveData().catch((err) => console.error('Failed to clear archive data:', err))
 }
 
 /**

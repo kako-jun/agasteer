@@ -440,69 +440,34 @@ describe('pullFromGitHub: blob sha cache', () => {
 // pullFromGitHub: 空リポジトリ / 404・409
 // ============================================================
 describe('pullFromGitHub: empty repo / tree not found', () => {
-  const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
-
-  function stage(ref: Parameters<FetchMock['on']>[2], treeStatus: number) {
+  it('treats tree 409 (empty repo) as success with empty data and fires callbacks', async () => {
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/ref/heads/main', ref)
-      .on('GET', '/git/trees/main?recursive=1', { status: treeStatus, json: {} })
-  }
+      .on('GET', '/git/ref/heads/main', { status: 404, json: {} }) // 空リポは ref 無し
+      .on('GET', '/git/trees/main?recursive=1', { status: 409, json: {} })
 
-  it.each([
-    [409, 409],
-    [404, 404],
-    [404, 409],
-  ])('ref %i・tree %i は空のリポジトリとして成功する', async (refStatus, treeStatus) => {
-    stage({ status: refStatus, json: {} }, treeStatus)
     const onStructure = vi.fn()
     const onPriorityComplete = vi.fn()
     const res = await pullFromGitHub(makeSettings(), { onStructure, onPriorityComplete })
 
-    expect(res).toMatchObject({ success: true, message: 'github.pullOk', notes: [], leaves: [] })
+    expect(res.success).toBe(true)
+    expect(res.message).toBe('github.pullOk')
+    expect(res.notes).toEqual([])
+    expect(res.leaves).toEqual([])
     expect(res.commitSha).toBeUndefined()
+    // 空でも UI 遷移用コールバックは呼ばれる
     expect(onStructure).toHaveBeenCalledWith([], expect.any(Object), [])
     expect(onPriorityComplete).toHaveBeenCalledTimes(1)
   })
 
-  it.each([404, 409])(
-    'ref が正常で HEAD に中身があるのに tree が %i なら失敗する (#326)',
-    async (status) => {
-      stage({ json: { object: { sha: 's' } } }, status)
-      mock.on('GET', '/git/commits/s', { json: { tree: { sha: 'has-files' } } })
-      const onStructure = vi.fn()
-      const res = await pullFromGitHub(makeSettings(), { onStructure })
-      expect(res).toMatchObject({
-        success: false,
-        message: 'github.treeFetchFailed',
-        errorCode: 'E-2006',
-        httpStatus: status,
-      })
-      expect(onStructure).not.toHaveBeenCalled()
-    }
-  )
-
-  it.each([403, 429, 500])(
-    'ref が HTTP %i のときは tree の 404 を空とみなさない (#326)',
-    async (refStatus) => {
-      stage({ status: refStatus, json: {} }, 404)
-      const res = await pullFromGitHub(makeSettings())
-      expect(res).toMatchObject({ success: false, errorCode: 'E-2006' })
-    }
-  )
-
-  it('HEAD の commit を確認できないときは失敗する (#326)', async () => {
-    stage({ json: { object: { sha: 's' } } }, 404)
-    mock.on('GET', '/git/commits/s', { status: 500, json: {} })
+  it('treats tree 404 as the same empty-success branch', async () => {
+    mock
+      .on('GET', REPO, { json: { default_branch: 'main' } })
+      .on('GET', '/git/ref/heads/main', { json: { object: { sha: 's' } } })
+      .on('GET', '/git/trees/main?recursive=1', { status: 404, json: {} })
     const res = await pullFromGitHub(makeSettings())
-    expect(res).toMatchObject({ success: false, errorCode: 'E-2006' })
-  })
-
-  it('HEAD が空 tree のリポジトリは、tree が 404 でも空として成功し HEAD を返す (#326)', async () => {
-    stage({ json: { object: { sha: 's' } } }, 404)
-    mock.on('GET', '/git/commits/s', { json: { tree: { sha: EMPTY_TREE } } })
-    const res = await pullFromGitHub(makeSettings())
-    expect(res).toMatchObject({ success: true, notes: [], leaves: [], commitSha: 's' })
+    expect(res.success).toBe(true)
+    expect(res.message).toBe('github.pullOk')
   })
 })
 
@@ -609,6 +574,24 @@ describe('pullFromGitHub: error branches', () => {
     // throw を消費し残しでない（ref/tree はキューしていない）
     expect(mock.pendingCount()).toBe(0)
   })
+
+  it('falls back to default metadata when the metadata blob is invalid JSON (warns, still ok)', async () => {
+    const metaSha = 'bad-meta'
+    stageRepoRefTree({
+      treeEntries: [
+        { path: `${NOTES}/metadata.json`, sha: metaSha },
+        { path: `${NOTES}/N/L.md`, sha: 's' },
+      ],
+    })
+    mock.on('GET', `/git/blobs/${metaSha}`, { json: { content: b64('not json{{{') } })
+    stageLeafContent(`${NOTES}/N/L.md`, 'body')
+
+    const res = await pullFromGitHub(makeSettings())
+    expect(res.success).toBe(true)
+    // 不正 metadata は default（pushCount 0・新規 UUID）にフォールバック
+    expect(res.metadata.pushCount).toBe(0)
+    expect(res.leaves[0].content).toBe('body')
+  })
 })
 
 // ============================================================
@@ -698,50 +681,13 @@ describe('pullArchive: validation and golden path', () => {
     expect(res.leaves).toEqual([])
   })
 
-  function stageArchive404(treeStatus: number, ref: Parameters<FetchMock['on']>[2]) {
+  it('treats tree 409 (empty repo) as empty-success', async () => {
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/trees/main?recursive=1', { status: treeStatus, json: {} })
-      .on('GET', '/git/ref/heads/main', ref)
-  }
-
-  it.each([
-    [409, 409],
-    [404, 404],
-  ])('tree %i・ref %i は空のリポジトリとして成功する', async (treeStatus, refStatus) => {
-    stageArchive404(treeStatus, { status: refStatus, json: {} })
+      .on('GET', '/git/trees/main?recursive=1', { status: 409, json: {} })
     const res = await pullArchive(makeSettings())
-    expect(res).toMatchObject({ success: true, message: 'github.pullOk', leaves: [] })
-  })
-
-  it.each([404, 409])(
-    'ref が正常で HEAD に中身があるのに tree が %i なら失敗する (#326)',
-    async (status) => {
-      stageArchive404(status, { json: { object: { sha: 's' } } })
-      mock.on('GET', '/git/commits/s', { json: { tree: { sha: 'has-files' } } })
-      const res = await pullArchive(makeSettings())
-      expect(res).toMatchObject({
-        success: false,
-        message: 'github.treeFetchFailed',
-        errorCode: 'E-4006',
-        httpStatus: status,
-      })
-    }
-  )
-
-  it('ref を確認できないときは tree の 404 を空とみなさない (#326)', async () => {
-    stageArchive404(404, { status: 500, json: {} })
-    const res = await pullArchive(makeSettings())
-    expect(res).toMatchObject({ success: false, errorCode: 'E-4006' })
-  })
-
-  it('HEAD が空 tree のリポジトリは空のアーカイブとして成功する (#326)', async () => {
-    stageArchive404(404, { json: { object: { sha: 's' } } })
-    mock.on('GET', '/git/commits/s', {
-      json: { tree: { sha: '4b825dc642cb6eb9a060e54bf8d69288fbee4904' } },
-    })
-    const res = await pullArchive(makeSettings())
-    expect(res).toMatchObject({ success: true, notes: [], leaves: [] })
+    expect(res.success).toBe(true)
+    expect(res.message).toBe('github.pullOk')
   })
 
   it('reuses cached archive leaf content (skips contents fetch) on blob sha match', async () => {
@@ -833,124 +779,5 @@ describe('pullArchive: error branches', () => {
     const res = await pullArchive(makeSettings())
     expect(res.message).toBe('github.networkError')
     expect(res.errorCode).toBe('E-4009')
-  })
-})
-
-// ============================================================
-// #326: 読めないまま「空」や「既定値」で成功にしない
-// ============================================================
-const targets = [
-  {
-    name: 'pullFromGitHub',
-    run: (options: Record<string, unknown>) => pullFromGitHub(makeSettings(), options),
-    stage: (treeSpec: Parameters<FetchMock['on']>[2]) => {
-      mock
-        .on('GET', REPO, { json: { default_branch: 'main' } })
-        .on('GET', '/git/ref/heads/main', { json: { object: { sha: 'c' } } })
-        .on('GET', '/git/trees/main?recursive=1', treeSpec)
-    },
-    base: NOTES,
-    codes: { noTree: 'E-2014', rate: 'E-2011', http: 'E-2012', broken: 'E-2013' },
-  },
-  {
-    name: 'pullArchive',
-    run: (options: Record<string, unknown>) =>
-      pullArchive(makeSettings(), { onLeafFetched: options.onLeaf as () => void }),
-    stage: (treeSpec: Parameters<FetchMock['on']>[2]) => {
-      mock
-        .on('GET', REPO, { json: { default_branch: 'main' } })
-        .on('GET', '/git/trees/main?recursive=1', treeSpec)
-    },
-    base: ARCHIVE,
-    codes: { noTree: 'E-4013', rate: 'E-4010', http: 'E-4011', broken: 'E-4012' },
-  },
-]
-
-describe.each(targets)('$name: 読み取り失敗は Pull を失敗にする (#326)', (t) => {
-  const callbacks = () => ({ onStructure: vi.fn(), onLeaf: vi.fn(), onPriorityComplete: vi.fn() })
-  const tree = () => ({
-    json: {
-      truncated: false,
-      tree: [
-        { path: `${t.base}/metadata.json`, type: 'blob', sha: 'meta' },
-        { path: `${t.base}/N/L.md`, type: 'blob', sha: 'l' },
-      ],
-    },
-  })
-
-  /** 失敗の形: ノート・リーフを返さず、コールバックも本文の取得も走らない */
-  async function expectFailure(expected: Record<string, unknown>) {
-    const cb = callbacks()
-    const res = await t.run(cb)
-    expect(res).toMatchObject({ success: false, notes: [], leaves: [], ...expected })
-    expect((res as { commitSha?: string }).commitSha).toBeUndefined()
-    expect(cb.onStructure).not.toHaveBeenCalled()
-    expect(cb.onLeaf).not.toHaveBeenCalled()
-    expect(cb.onPriorityComplete).not.toHaveBeenCalled()
-    expect(mock.callsMatching('GET', '/contents/')).toHaveLength(0)
-  }
-
-  it.each([403, 404, 500, 502])('metadata.json の blob が HTTP %i なら失敗', async (status) => {
-    t.stage(tree())
-    mock.on('GET', '/git/blobs/meta', { status, json: { message: 'x' } })
-    await expectFailure({
-      message: 'github.metadataFetchFailed',
-      errorCode: t.codes.http,
-      httpStatus: status,
-    })
-  })
-
-  it('metadata.json の blob がレート制限なら rateLimited', async () => {
-    t.stage(tree())
-    mock.on('GET', '/git/blobs/meta', { status: 429, json: {} })
-    await expectFailure({ message: 'github.rateLimited', errorCode: t.codes.rate })
-  })
-
-  it.each([
-    ['JSON でない内容', { json: { content: b64('not json{{{') } }],
-    ['null', { json: { content: b64('null') } }],
-    ['配列', { json: { content: b64('[]') } }],
-    ['文字列', { json: { content: b64('"x"') } }],
-    ['空の内容', { json: { content: '' } }],
-    ['content の無い応答', { json: {} }],
-    ['JSON でない応答', { text: '<html>' }],
-  ])('metadata.json が壊れている（%s）なら失敗', async (_label, spec) => {
-    t.stage(tree())
-    mock.on('GET', '/git/blobs/meta', spec)
-    await expectFailure({ message: 'github.metadataFetchFailed', errorCode: t.codes.broken })
-  })
-
-  it('metadata.json の取得が通信例外なら失敗', async () => {
-    t.stage(tree()) // blob の応答を仕込まない → fetch が throw
-    await expectFailure({ message: 'github.metadataFetchFailed', errorCode: t.codes.broken })
-  })
-
-  it('metadata.json のエントリが無いリポは従来どおり成功', async () => {
-    t.stage({
-      json: { truncated: false, tree: [{ path: `${t.base}/N/L.md`, type: 'blob', sha: 'l' }] },
-    })
-    stageLeafContent(`${t.base}/N/L.md`, 'body')
-    const res = await t.run(callbacks())
-    expect(res.success).toBe(true)
-    expect(res.leaves).toHaveLength(1)
-  })
-
-  it.each([
-    ['tree が無い', {}],
-    ['tree が配列でない', { tree: null }],
-  ])('200 でも %s 応答は失敗', async (_label, json) => {
-    t.stage({ json })
-    await expectFailure({
-      message: 'github.treeFetchFailed',
-      errorCode: t.codes.noTree,
-      httpStatus: 200,
-    })
-  })
-
-  it('tree が空配列なら従来どおり成功', async () => {
-    t.stage({ json: { truncated: false, tree: [] } })
-    const res = await t.run(callbacks())
-    expect(res.success).toBe(true)
-    expect(res.leaves).toEqual([])
   })
 })

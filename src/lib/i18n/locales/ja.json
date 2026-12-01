@@ -270,8 +270,7 @@
     "pushTimeout": "Pushの応答が途切れました。裏で結果を見届け、成功していれば自動で回復します",
     "pushLateSuccess": "遅れていたPushの成功を確認しました。同期状態を回復しました",
     "pushInProgress": "Push中。アプリの切り替えや終了はしないでください",
-    "archiveOpenBlocked": "同期中のためアーカイブを開けませんでした",
-    "pushBlockedArchiveUnsynced": "アーカイブに未Pushの変更があります。アーカイブを開いて読み込んでからPushしてください"
+    "archiveOpenBlocked": "同期中のためアーカイブを開けませんでした"
   },
   "media": {
     "uploading": "{name} をアップロード中...",
@@ -395,10 +394,7 @@
     "archiveNote": "このノートをアーカイブしますか？",
     "archiveLeaf": "このリーフをアーカイブしますか？",
     "restoreNote": "このノートをリストアしますか？",
-    "restoreLeaf": "このリーフをリストアしますか？",
-    "archiveUnpushedMessage": "この端末に、まだPushしていないアーカイブの変更があり、GitHubのアーカイブと内容が違います。「端末の内容を使う」は次のPushでGitHubのアーカイブを置き換えます。「GitHubの内容を使う」は端末の変更を捨てます。",
-    "archiveUnpushedUseRemote": "GitHubの内容を使う",
-    "archiveUnpushedUseLocal": "端末の内容を使う"
+    "restoreLeaf": "このリーフをリストアしますか？"
   },
   "move": {
     "title": "移動先を選択",

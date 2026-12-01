@@ -87,7 +87,6 @@ export interface PerRepoState {
   lastKnownCommitSha?: string | null // 最後に同期したリモートHEAD commit SHA（stale検出用）
   pushInFlightAt?: number // Push API呼び出し中のタイムスタンプ（スリープによるレスポンス消失検出用）
   lastPulledPushCount?: number // 直近同期済みの pushCount（skip 起動時の統計復元用）
-  archiveUnpushed?: boolean // アーカイブに未 Push の変更がある（#326。archive-unpushed.ts）
 }
 
 const defaultPerRepoState: PerRepoState = {
@@ -454,19 +453,6 @@ export function getPersistedDirtyFlag(): boolean {
  */
 export function setPersistedDirtyFlag(isDirty: boolean): void {
   updateCurrentRepoState({ isDirty })
-}
-
-/**
- * アーカイブの未 Push の変更の記録を取得・設定（現在リポ。#326。使う側は archive-unpushed.ts）
- */
-export function getPersistedArchiveUnpushed(): boolean {
-  const key = currentRepoKey()
-  if (!key) return false
-  return getPerRepoState(key).archiveUnpushed === true
-}
-
-export function setPersistedArchiveUnpushed(archiveUnpushed: boolean): void {
-  updateCurrentRepoState({ archiveUnpushed })
 }
 
 /**

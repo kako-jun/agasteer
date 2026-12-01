@@ -62,13 +62,12 @@ Agasteerのデータ永続化スキーマについて説明します。
 
 **リポジトリ単位の同期状態**（#131で導入）。キーは `"<owner>/<repo>"`。
 
-| フィールド            | 型                   | 説明                                                                                                                 |
-| --------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `isDirty`             | boolean              | 未保存の変更があるか（起動時のダーティ復元用）                                                                       |
-| `archiveUnpushed`     | boolean \| undefined | アーカイブに未Pushの変更がある（#326。[sync/push-pull.md](./sync/push-pull.md#読み込めていないアーカイブの扱い326)） |
-| `lastKnownCommitSha`  | string \| null       | 最後にリモートと同期したHEAD commit SHA（stale検出用）                                                               |
-| `pushInFlightAt`      | number \| undefined  | Push API呼び出し中のタイムスタンプ（スリープ時のレスポンス消失検出用）                                               |
-| `lastPulledPushCount` | number \| undefined  | 最後にPullしたときのpushCount（統計復元用）                                                                          |
+| フィールド            | 型                  | 説明                                                                   |
+| --------------------- | ------------------- | ---------------------------------------------------------------------- |
+| `isDirty`             | boolean             | 未保存の変更があるか（起動時のダーティ復元用）                         |
+| `lastKnownCommitSha`  | string \| null      | 最後にリモートと同期したHEAD commit SHA（stale検出用）                 |
+| `pushInFlightAt`      | number \| undefined | Push API呼び出し中のタイムスタンプ（スリープ時のレスポンス消失検出用） |
+| `lastPulledPushCount` | number \| undefined | 最後にPullしたときのpushCount（統計復元用）                            |
 
 `pushInFlightAt` は飛行中でない場合は JSON から **欠損** する（`null` ではなく undefined のため）。サンプルでは飛行中の時刻を示している。
 
