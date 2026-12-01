@@ -233,6 +233,7 @@ agasteer/
 │   │   │   ├── leaves.ts                # リーフのCRUD操作（純粋ビジネスロジック）
 │   │   │   ├── media-storage.ts         # メディア同期層専用のper-repo IndexedDBアクセサ（#242）
 │   │   │   ├── offline-storage.ts       # オフラインリーフのIndexedDB読み書き（#325）
+│   │   │   ├── offline-migration.ts     # オフラインリーフの旧保存先からの移行（2027-03-01以降に削除）
 │   │   │   └── index.ts                 # データ関連エクスポート
 │   │   ├── editor/                       # CodeMirrorエディタ拡張ロジック（DOM非依存でテスト可能な形に分離）
 │   │   │   ├── dirty-lines.ts           # 行単位ダーティマーカー
@@ -270,7 +271,7 @@ agasteer/
 │   │   │   ├── world-helpers.ts         # ワールド判定ヘルパー（純粋関数）
 │   │   │   ├── context.ts               # Context API型定義（PaneActions/PaneStateのみ残存）
 │   │   │   ├── auto-save.svelte.ts      # 自動保存タイマー、背景化・離脱時の保存
-│   │   │   ├── offline-leaf-session.ts  # オフラインリーフの内容と保存先リポの対応（#325）
+│   │   │   ├── offline-leaf-loader.ts   # オフラインリーフの起動時の読み込み（#325）
 │   │   │   ├── stale-checker.svelte.ts  # Stale定期チェッカー
 │   │   │   ├── leaf-stats.svelte.ts     # リーフ統計
 │   │   │   ├── drag-state.svelte.ts     # ドラッグ状態
@@ -501,7 +502,8 @@ CodeMirrorの拡張ロジックをDOM非依存の形に分離し、node環境の
 - `data/metadata-storage.ts`: metadata DB（`agasteer/metadata`）専用の永続化層。DB開閉・読み書き（`getPersistedMetadata`/`setPersistedMetadata`/`flushPersistedMetadata`）と旧 localStorage からの移行（`migrateMetadataFromLocalStorage`）（#295。`data/storage.ts` が god-file 監視対象のため分離。循環 import 回避のため `storage.ts` はこのファイルを静的 import せず、`loadSettings()` 内で動的 import する）
 - `data/notes.ts` / `data/leaves.ts`: ノート/リーフのCRUD操作（純粋ビジネスロジック本体）。`actions/crud.ts` から呼ばれる
 - `data/importers.ts`: 他アプリ（Simplenote、Google Keep、Cosense）からのインポート処理（1216行）
-- `data/offline-storage.ts`: オフラインリーフの読み書き。リポを指定して保存し、書き込み順を保証する（#325。詳細は [special/offline.md](./special/offline.md)）
+- `data/offline-storage.ts`: オフラインリーフの読み書き。リポに依存しない専用DBに保存し、書き込み順を保証する（#325。詳細は [special/offline.md](./special/offline.md)）
+- `data/offline-migration.ts`: 旧保存先（per-repo DB）からの移行。期間限定（2027-03-01以降に削除）
 - `data/media-storage.ts`: per-repo DB の `mediaPending`/`mediaCache` store アクセサ（#242。ArrayBuffer を含むため toPlain を通さない。`data/storage.ts` が god-file 監視対象のため分離）
 
 **同期基盤層（`sync/` — `api/sync.ts` とは別物）:**

@@ -10,7 +10,8 @@ A local-only leaf completely independent from GitHub sync.
 - **Stored only in browser's IndexedDB**: Not saved to GitHub
 - **Not synced across devices**: Only accessible in that browser
 - **Saved on every change**: Text still being composed with an IME isn't saved until you confirm it or send the app to the background
-- **Separate content per repository**: Switching the repository in Settings switches to that repository's Offline leaf
+- **Independent of GitHub settings**: Saved even without GitHub set up. There is one Offline leaf per browser; setting, switching, or removing a repository doesn't change it
+- **Coming from an earlier version**: Content that was kept separately for each repository is combined into one, separated by horizontal rules
 
 ---
 

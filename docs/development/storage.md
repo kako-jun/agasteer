@@ -167,11 +167,16 @@ IndexedDBは**リポジトリ単位のDB**、**共有DB**、**metadata DB**の3�
   - `leaves`: リーフデータ（Home用）
   - `archiveNotes`: ノートデータ（Archive用）
   - `archiveLeaves`: リーフデータ（Archive用）
-  - `offline`: オフライン編集バッファ
   - `mediaPending`: メディアのアップロード待ちキュー（#242）
   - `mediaCache`: 取得済みメディアのLRUキャッシュ（#242）
 - **DBバージョン**: 2（#242 で `mediaPending`/`mediaCache` を追加。v1→v2 は store 追加のみの後方互換移行で、既存データは変更しない）
 - **アクセサの分離**: メディア用 store のアクセサは `src/lib/data/media-storage.ts` に分離（storage.ts には store 定義のみ）。値に ArrayBuffer を含むため JSON ラウンドトリップ（`toPlain`）を通さず structured clone で保存する
+
+#### オフラインリーフDB
+
+- **名前**: `agasteer/offline`（版 1、ストア `offline`）
+- **用途**: オフラインリーフ。リポに依存せず端末で 1 つ（#325。詳細は [special/offline.md](./special/offline.md)）
+- 以前の版が per-repo DB に作った `offline` ストアは、期間限定の移行（2027-03-01 以降に削除）が内容を移す。新しく作る per-repo DB にはこのストアを作らない
 
 #### 共有DB（shared DB）
 
@@ -300,7 +305,13 @@ IndexedDBは**リポジトリ単位のDB**、**共有DB**、**metadata DB**の3�
 2. 未完了のオフラインリーフの書き込みを書き直す
 3. ノート/リーフの保留中の保存を実行する
 
-ノート/リーフの保存はストアの内容で全置換するため、ストアが空・部分的な間は 3 を行わない（保留は残る）。対象は、Pull の取得中、リポ切替（rehydrate）中、第1優先の取得前（`isFirstPriorityFetched=false`。Pull 失敗でストアを空にした後を含む）。この制限は背景化・離脱時の保存にだけ適用し、デバウンスの保存には適用しない。
+ノート/リーフの保存はストアの内容で全置換するため、リポ切替（rehydrate）中は 3 を行わない（保留は残る）。Pull 中は除外しない。Pull 中に保留があるのは Pull 中に編集した場合で、デバウンスと同じく保存する。
+
+#### 保存の失敗とストアの置き換え（#325）
+
+- ノート/リーフの保存に失敗した場合は保留に戻し、次の操作（1 秒後）か背景化・離脱で再試行する。タイマーだけでは繰り返さない
+- Pull がストアを空にする時、Pull が失敗した時、リポ切替の時は、`discardPendingCacheSaves()` で保留を取り下げる。置き換え後の空や部分的なストアで再試行しないため
+- Pull は、失敗時に戻すバックアップ（`createBackup()`）を読む前に保留中の保存を実行する
 
 保存は非同期のため、直後にプロセスが強制終了された場合の完了は保証できない。取りこぼす時間を縮めるための対策。
 
