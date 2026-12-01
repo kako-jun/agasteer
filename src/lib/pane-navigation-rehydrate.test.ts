@@ -92,9 +92,8 @@ vi.mock('./stores', () => ({
   getNotesForWorld: vi.fn(() => []),
   getLeavesForWorld: vi.fn(() => []),
   setArchiveBaseline: vi.fn(),
-  persistOfflineLeaf: vi.fn(),
   isOfflineLeafAvailable: vi.fn(() => true),
-  retryOfflineLeaf: vi.fn(),
+  loadOfflineLeafStore: vi.fn(),
 }))
 
 vi.mock('./app-state.svelte', () => ({

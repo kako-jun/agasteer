@@ -157,9 +157,8 @@ vi.mock('./stores', () => {
     getNotesForWorld: vi.fn(() => []),
     getLeavesForWorld: vi.fn(() => []),
     setArchiveBaseline: mocks.setArchiveBaseline,
-    persistOfflineLeaf: vi.fn(),
     isOfflineLeafAvailable: vi.fn(() => true),
-    retryOfflineLeaf: vi.fn(),
+    loadOfflineLeafStore: vi.fn(),
   }
 })
 

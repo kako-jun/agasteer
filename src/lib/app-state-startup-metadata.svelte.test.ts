@@ -97,7 +97,7 @@ vi.mock('./data', () => ({
 vi.mock('./stores', () => ({
   initActivityDetection: vi.fn(() => vi.fn()),
   setupLeaveSave: vi.fn(() => vi.fn()),
-  attachOfflineLeaf: vi.fn(async () => {}),
+  loadOfflineLeafStore: vi.fn(async () => {}),
   isRehydrating: vi.fn(() => false),
   // 実装（persistence-effects.svelte.ts）の $effect.root 内 metadata 用 $effect は
   // 登録直後に一度発火し、その時点の metadata.value を setPersistedMetadata() に渡す。
@@ -114,6 +114,7 @@ vi.mock('./stores', () => ({
   executeStaleCheck: vi.fn(async () => ({}) as unknown),
   applyStaleResult: vi.fn(() => 'up-to-date' as const),
   flushPendingSaves: vi.fn(async () => {}),
+  discardPendingCacheSaves: vi.fn(),
   settings: vstore({ token: '', repoName: '', branch: 'main' }),
   isPulling: vstore(false),
   isPushing: vstore(false),

@@ -39,8 +39,6 @@ import {
 // #295 S4: metadata 永続化はstorage.tsから分離済み
 import { getPersistedMetadata, flushPersistedMetadata } from '../data/metadata-storage'
 import { flushPendingSaves } from './auto-save.svelte'
-import { flushAllEditors } from './editor-registry'
-import { detachOfflineLeaf, attachOfflineLeaf } from './offline-leaf-session'
 import { leafStatsStore } from './leaf-stats.svelte'
 // #254: リポ切替前にメディア添付の挿入着地を待つ（詳細は insert-phase.ts）
 import { waitForPendingMediaInserts } from '../api/media/insert-phase'
@@ -51,7 +49,6 @@ import { waitForPendingMediaInserts } from '../api/media/insert-phase'
  *
  * - 切り替え前に保留中の保存を flush する
  * - 新リポの per-repo DB を open し、ノート/リーフ/アーカイブをロード
- * - オフラインリーフを新リポの内容へ読み直す（#325）
  * - ロード結果を「最後にPushしたスナップショット」として扱い、ダーティ判定の基準にする
  * - 新リポの lastKnownCommitSha を localStorage から復元する
  *
@@ -64,11 +61,6 @@ async function applyRehydrateForRepo(repoKey: string): Promise<void> {
   // メディアが孤児化する（push/pull preflight と同じレースのリポ切替版）。
   // 着地後は下の flushPendingSaves が旧リポ DB へ永続化する。
   await waitForPendingMediaInserts()
-
-  // #325: IME の未確定分を切替前の内容として確定してから、切替先を読み込むまで
-  // オフラインリーフを利用不可にする（切替前の内容の保存は切替前のリポへ向かう）
-  flushAllEditors()
-  detachOfflineLeaf(repoKey)
 
   // 旧リポの保留保存を先に flush（データ損失防止）
   try {
@@ -105,9 +97,6 @@ async function applyRehydrateForRepo(repoKey: string): Promise<void> {
   if (nextRehydrateKey !== null) {
     return
   }
-
-  // #325: オフラインリーフも切替先の内容を読み直す
-  await attachOfflineLeaf(repoKey)
 
   // 新リポのキャッシュをロード（アーカイブは isArchiveLoaded=false のまま、
   // アーカイブ画面を開いたときに別途ロードされる既存フローを維持）

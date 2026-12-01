@@ -213,7 +213,6 @@ export function saveStorageData(data: StorageData): void {
 const DB_VERSION = 2 // #242 で mediaPending/mediaCache を追加（v1→v2 は store 追加のみの後方互換移行）
 const LEAVES_STORE = 'leaves'
 const NOTES_STORE = 'notes'
-export const OFFLINE_STORE = 'offline'
 const ARCHIVE_LEAVES_STORE = 'archiveLeaves'
 const ARCHIVE_NOTES_STORE = 'archiveNotes'
 // メディア同期層（#242）。アクセサは media-storage.ts に分離し、ここでは store 定義のみ持つ
@@ -621,13 +620,6 @@ export async function getCurrentDb(): Promise<IDBDatabase> {
 }
 
 /**
- * 指定リポの DB が現在開いていれば同期的に返す（offline-storage.ts 用、#325）
- */
-export function peekOpenRepoDb(repoKey: string): IDBDatabase | null {
-  return currentDb && currentDb.name === perRepoDbName(repoKey) ? currentDb : null
-}
-
-/**
  * 現在の per-repo DB を指定リポに切り替える
  * 既に開いている DB は閉じ、新しい DB を開く
  *
@@ -696,7 +688,7 @@ export function closeCurrentRepoDb(): void {
 }
 
 /**
- * per-repo IndexedDBを開く（leaves / notes / offline / archive 用）
+ * per-repo IndexedDBを開く（leaves / notes / archive 用）
  * エラー時は最大3回リトライする
  * タイムアウト付きでハングを防止
  */
@@ -763,9 +755,6 @@ async function openPerRepoDB(repoKey: string, retryCount = 0): Promise<IDBDataba
         }
         if (!db.objectStoreNames.contains(NOTES_STORE)) {
           db.createObjectStore(NOTES_STORE, { keyPath: 'id' })
-        }
-        if (!db.objectStoreNames.contains(OFFLINE_STORE)) {
-          db.createObjectStore(OFFLINE_STORE, { keyPath: 'id' })
         }
         if (!db.objectStoreNames.contains(ARCHIVE_LEAVES_STORE)) {
           db.createObjectStore(ARCHIVE_LEAVES_STORE, { keyPath: 'id' })
@@ -847,14 +836,6 @@ async function openPerRepoDB(repoKey: string, retryCount = 0): Promise<IDBDataba
       })
     }
   })
-}
-
-/**
- * 現在の DB を切り替えずに、指定リポの DB へ別の接続を開く。呼び出し側で close() する
- * （offline-storage.ts 用、#325）
- */
-export function openRepoDb(repoKey: string): Promise<IDBDatabase> {
-  return openPerRepoDB(repoKey)
 }
 
 /**
@@ -972,7 +953,7 @@ export async function loadLeaves(): Promise<Leaf[]> {
 }
 
 /**
- * リーフを保存（オフラインリーフは別storeなので影響なし）
+ * リーフを保存
  */
 export async function saveLeaves(newLeaves: Leaf[]): Promise<void> {
   try {
@@ -1014,7 +995,7 @@ export async function saveNotes(notes: Note[]): Promise<void> {
 
 /**
  * 全データを削除（現在リポの notes/leaves ストアをクリア）
- * オフラインリーフ・共有ストア(fonts/bg)は影響なし
+ * 共有ストア(fonts/bg)は影響なし
  */
 export async function clearAllData(): Promise<void> {
   try {
@@ -1090,21 +1071,6 @@ export async function clearArchiveData(): Promise<void> {
   } catch (error) {
     console.error('Failed to clear archive data in IndexedDB:', error)
   }
-}
-
-/**
- * 汎用: per-repo ストアへアイテム保存
- */
-async function putItemRepo<T>(storeName: string, item: T): Promise<void> {
-  const db = await getCurrentDb()
-  const tx = db.transaction(storeName, 'readwrite')
-  const store = tx.objectStore(storeName)
-  const plainItem = toPlain(item)
-  await new Promise<void>((resolve, reject) => {
-    const request = store.put(plainItem)
-    request.onsuccess = () => resolve()
-    request.onerror = () => reject(request.error)
-  })
 }
 
 /**
@@ -1241,18 +1207,6 @@ export async function deleteCustomBackground(name: string): Promise<void> {
     await deleteItemShared(BACKGROUNDS_STORE, name)
   } catch (error) {
     console.error('Failed to delete custom background from IndexedDB:', error)
-    throw error
-  }
-}
-
-/**
- * オフラインリーフを保存（per-repo専用store、Pull/Pushの影響を受けない）
- */
-export async function saveOfflineLeaf(leaf: Leaf): Promise<void> {
-  try {
-    await putItemRepo(OFFLINE_STORE, leaf)
-  } catch (error) {
-    console.error('Failed to save offline leaf to IndexedDB:', error)
     throw error
   }
 }

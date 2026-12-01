@@ -140,21 +140,13 @@ describe('per-repo DB の v1→v2 移行', () => {
     db3.close()
   })
 
-  it('新規 DB でも全 7 store が揃う', async () => {
+  it('新規 DB でも全 6 store が揃う', async () => {
     const { storage } = await loadModules()
     await storage.setCurrentRepo(REPO_KEY)
     const db = await storage.getCurrentDb()
 
     expect(Array.from(db.objectStoreNames).sort()).toEqual(
-      [
-        'archiveLeaves',
-        'archiveNotes',
-        'leaves',
-        'mediaCache',
-        'mediaPending',
-        'notes',
-        'offline',
-      ].sort()
+      ['archiveLeaves', 'archiveNotes', 'leaves', 'mediaCache', 'mediaPending', 'notes'].sort()
     )
   })
 })

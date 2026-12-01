@@ -84,7 +84,7 @@ vi.mock('./stores', () => ({
   // init で必ず呼ばれ、cleanup 関数を返す（teardown で呼ばれる）
   initActivityDetection: vi.fn(() => vi.fn()),
   setupLeaveSave: vi.fn(() => vi.fn()),
-  attachOfflineLeaf: vi.fn(async () => {}),
+  loadOfflineLeafStore: vi.fn(async () => {}),
   isRehydrating: vi.fn(() => false),
   initStoreEffects: vi.fn(() => vi.fn()),
   startStaleChecker: vi.fn(),
@@ -319,29 +319,17 @@ describe('#191 initApp 統合挙動（ハートビート/サスペンド検出�
     expect(spies.alertAsync).not.toHaveBeenCalled()
   })
 
-  it('#325: 離脱時の保存は、Pull の取得中・リポ切替中・Pull 失敗後はキャッシュを書かない', async () => {
+  it('#325: 離脱時の保存がキャッシュを書かないのはリポ切替中だけ（Pull 中は除外しない）', async () => {
     const { initApp, appState } = await import('./app-state.svelte')
     const stores = await import('./stores')
     const teardown = initApp(makeDeps())
     const canSave = vi.mocked(stores.setupLeaveSave).mock.lastCall![0]
-    const check = (fetched: boolean, pulling: boolean, completed: boolean, rehydrating = false) => {
-      appState.isFirstPriorityFetched = fetched
-      appState.isPullCompleted = completed
-      stores.isPulling.value = pulling
-      vi.mocked(stores.isRehydrating).mockReturnValue(rehydrating)
-      return canSave()
-    }
 
-    expect(check(true, false, true)).toBe(true)
-    // 起動時の Pull をキャンセルして dirty なキャッシュを開いた状態
-    expect(check(true, false, false)).toBe(true)
-    // Pull 前の確認中（ストアはまだ完全）
-    expect(check(true, true, true)).toBe(true)
-    // 第1優先の取得後も Pull 中はストアが部分的
-    expect(check(true, true, false)).toBe(false)
-    // Pull 失敗でストアを空にした後
-    expect(check(false, false, false)).toBe(false)
-    expect(check(true, false, true, true)).toBe(false)
+    appState.isPullCompleted = false
+    stores.isPulling.value = true
+    expect(canSave()).toBe(true)
+    vi.mocked(stores.isRehydrating).mockReturnValue(true)
+    expect(canSave()).toBe(false)
 
     stores.isPulling.value = false
     teardown()

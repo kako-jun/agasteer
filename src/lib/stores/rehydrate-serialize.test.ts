@@ -51,14 +51,6 @@ vi.mock('../data/storage', async (importOriginal) => {
   }
 })
 
-// #325: このファイルは node 環境で IndexedDB がない。オフラインリーフの読み書きは
-// offline-leaf-session.test.ts で縛る
-vi.mock('../data/offline-storage', () => ({
-  readOfflineLeaf: vi.fn(async () => null),
-  writeOfflineLeaf: vi.fn(async () => {}),
-  flushOfflineWrites: vi.fn(async () => {}),
-}))
-
 vi.mock('../data/metadata-storage', () => ({
   getPersistedMetadata: mocks.getPersistedMetadata,
   flushPersistedMetadata: mocks.flushPersistedMetadata,
