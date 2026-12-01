@@ -471,7 +471,10 @@ export async function updateLeafContent(
   // オフラインリーフは専用の自動保存処理
   if (isOfflineLeaf(leafId)) {
     appActions.updateOfflineContent(content)
-    // 左右ペインのリーフはcurrentOfflineLeafから自動更新されるので不要
+    // MarkdownEditor は content prop の変化を追従しないので、反対ペインのエディタには
+    // 通常リーフと同じく明示的に反映する。反映しないと、そちらで次に入力した時点で
+    // 古い本文が保存され、こちらの入力が消える（#325）
+    syncLeafEditors(leafId, content, pane)
     return
   }
 
