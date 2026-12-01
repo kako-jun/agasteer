@@ -60,7 +60,7 @@ afterEach(() => {
 function stagePullRepoRefTree(leafPaths: string[]) {
   mock.on('GET', REPO, { json: { default_branch: 'main' } })
   mock.on('GET', '/git/ref/heads/main', { json: { object: { sha: 'c' } } })
-  mock.on('GET', '/git/trees/main?recursive=1', {
+  mock.on('GET', '/git/trees/c?recursive=1', {
     json: {
       truncated: false,
       tree: leafPaths.map((p, i) => ({ path: `${NOTES}/${p}`, type: 'blob', sha: `sha-${i}` })),
@@ -68,10 +68,11 @@ function stagePullRepoRefTree(leafPaths: string[]) {
   })
 }
 
-/** repo -> tree（archive は ref を踏まない）を即時応答で仕込む */
+/** repo -> ref -> tree（archive も同じコミットに固定して読む）を即時応答で仕込む */
 function stageArchiveRepoTree(leafPaths: string[]) {
   mock.on('GET', REPO, { json: { default_branch: 'main' } })
-  mock.on('GET', '/git/trees/main?recursive=1', {
+  mock.on('GET', '/git/ref/heads/main', { json: { object: { sha: 'c' } } })
+  mock.on('GET', '/git/trees/c?recursive=1', {
     json: {
       truncated: false,
       tree: leafPaths.map((p, i) => ({ path: `${ARCHIVE}/${p}`, type: 'blob', sha: `asha-${i}` })),

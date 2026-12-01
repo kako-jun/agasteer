@@ -10,8 +10,14 @@
  * Git仕様: sha1("blob " + UTF-8バイト数 + "\0" + content)
  */
 export async function calculateGitBlobSha(content: string): Promise<string> {
+  return calculateGitBlobShaFromBytes(new TextEncoder().encode(content))
+}
+
+/**
+ * バイト列から Git blob 形式の SHA-1 を計算（BOM・不正な UTF-8 を含むファイルも元のまま照合できる）
+ */
+export async function calculateGitBlobShaFromBytes(contentBytes: Uint8Array): Promise<string> {
   const encoder = new TextEncoder()
-  const contentBytes = encoder.encode(content)
   const header = `blob ${contentBytes.length}\0`
   const headerBytes = encoder.encode(header)
 

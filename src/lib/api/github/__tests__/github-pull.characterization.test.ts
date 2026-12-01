@@ -12,9 +12,9 @@
  * pull の golden path シーケンス（既存リポ・リーフあり）:
  *   1. GET  /repos/{repo}                                   -> default_branch
  *   2. GET  /git/ref/heads/{branch}                         -> object.sha (commitSha)
- *   3. GET  /git/trees/{branch}?recursive=1                 -> tree エントリ一覧
+ *   3. GET  /git/trees/{commitSha}?recursive=1              -> tree エントリ一覧（#332 A: コミット固定）
  *   4. (metadata.json が tree にあれば) GET /git/blobs/{sha} -> metadata
- *   5. 各リーフ GET /contents/{path}?t=... (Accept: raw)    -> 本文
+ *   5. 各リーフ GET /contents/{path}?t=...&ref={commitSha} (Accept: raw) -> 本文
  */
 
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
@@ -36,6 +36,7 @@ const storageBacking = new Map<string, string>()
 }
 
 const { pullFromGitHub, pullArchive } = await import('../../github')
+const { calculateGitBlobSha } = await import('../sha')
 
 let mock: FetchMock
 
@@ -60,7 +61,10 @@ const ARCHIVE = '.agasteer/archive'
 
 /** URL から ?t=<ms> / ?recursive=1 を除いた比較用文字列 */
 function normalize(url: string): string {
-  return url.replace(/\?t=\d+/, '').replace(/\?recursive=1/, '')
+  return url
+    .replace(/\?t=\d+/, '')
+    .replace(/&ref=[^&]+/, '')
+    .replace(/\?recursive=1/, '')
 }
 
 interface TreeEntry {
@@ -85,7 +89,7 @@ function stageRepoRefTree(opts: {
   } else {
     mock.on('GET', `/git/ref/heads/${branch}`, { json: { object: { sha: commitSha } } })
   }
-  mock.on('GET', `/git/trees/${branch}?recursive=1`, {
+  mock.on('GET', `/git/trees/${commitSha}?recursive=1`, {
     json: {
       truncated: opts.truncated ?? false,
       tree: (opts.treeEntries ?? []).map((e) => ({
@@ -198,7 +202,7 @@ describe('pullFromGitHub: golden path', () => {
     expect(seq).toEqual([
       'GET https://api.github.com/repos/owner/repo',
       'GET https://api.github.com/repos/owner/repo/git/ref/heads/main',
-      'GET https://api.github.com/repos/owner/repo/git/trees/main',
+      'GET https://api.github.com/repos/owner/repo/git/trees/pull-commit-sha',
       'GET https://api.github.com/repos/owner/repo/git/blobs/m',
       'GET https://api.github.com/repos/owner/repo/contents/.agasteer/notes/N/L.md',
     ])
@@ -217,7 +221,7 @@ describe('pullFromGitHub: golden path', () => {
     expect(repoCall!.headers.Authorization).toBe('Bearer test-token')
     expect(repoCall!.cache).toBe('no-store')
     expect(mock.firstCall('GET', '/git/ref/heads/main')!.cache).toBe('no-store')
-    expect(mock.firstCall('GET', '/git/trees/main')!.cache).toBe('no-store')
+    expect(mock.firstCall('GET', '/git/trees/pull-commit-sha')!.cache).toBe('no-store')
     // metadata blob 取得は no-store を付けない（現状挙動）
     expect(mock.firstCall('GET', `/git/blobs/${metaSha}`)!.cache).toBeUndefined()
   })
@@ -232,7 +236,8 @@ describe('pullFromGitHub: golden path', () => {
     expect(contentCall).toBeDefined()
     expect(contentCall!.headers.Accept).toBe('application/vnd.github.raw')
     expect(contentCall!.headers.Authorization).toBe('Bearer test-token')
-    expect(contentCall!.url).toMatch(/\?t=\d+$/)
+    // 本文もツリーと同じコミットで読む（#332 A）
+    expect(contentCall!.url).toMatch(/\?t=\d+&ref=pull-commit-sha$/)
   })
 
   it('restores sub-folder structure into a single collapsed note (2-level collapse)', async () => {
@@ -440,11 +445,10 @@ describe('pullFromGitHub: blob sha cache', () => {
 // pullFromGitHub: 空リポジトリ / 404・409
 // ============================================================
 describe('pullFromGitHub: empty repo / tree not found', () => {
-  it('treats tree 409 (empty repo) as success with empty data and fires callbacks', async () => {
+  it('treats ref 409 (empty repo) as success with empty data and fires callbacks', async () => {
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/ref/heads/main', { status: 404, json: {} }) // 空リポは ref 無し
-      .on('GET', '/git/trees/main?recursive=1', { status: 409, json: {} })
+      .on('GET', '/git/ref/heads/main', { status: 409, json: {} }) // 空リポは ref が 409
 
     const onStructure = vi.fn()
     const onPriorityComplete = vi.fn()
@@ -460,14 +464,14 @@ describe('pullFromGitHub: empty repo / tree not found', () => {
     expect(onPriorityComplete).toHaveBeenCalledTimes(1)
   })
 
-  it('treats tree 404 as the same empty-success branch', async () => {
+  it('treats ref 404 (no branch yet) as the same empty-success branch', async () => {
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/ref/heads/main', { json: { object: { sha: 's' } } })
-      .on('GET', '/git/trees/main?recursive=1', { status: 404, json: {} })
+      .on('GET', '/git/ref/heads/main', { status: 404, json: {} })
     const res = await pullFromGitHub(makeSettings())
     expect(res.success).toBe(true)
     expect(res.message).toBe('github.pullOk')
+    expect(res.commitSha).toBeUndefined()
   })
 })
 
@@ -519,7 +523,7 @@ describe('pullFromGitHub: error branches', () => {
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
       .on('GET', '/git/ref/heads/main', { json: { object: { sha: 's' } } })
-      .on('GET', '/git/trees/main?recursive=1', {
+      .on('GET', '/git/trees/s?recursive=1', {
         status: 403,
         json: {},
         headers: { 'X-RateLimit-Remaining': '0' },
@@ -533,7 +537,7 @@ describe('pullFromGitHub: error branches', () => {
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
       .on('GET', '/git/ref/heads/main', { json: { object: { sha: 's' } } })
-      .on('GET', '/git/trees/main?recursive=1', { status: 500, json: {} })
+      .on('GET', '/git/trees/s?recursive=1', { status: 500, json: {} })
     const res = await pullFromGitHub(makeSettings())
     expect(res.message).toBe('github.treeFetchFailed')
     expect(res.errorCode).toBe('E-2006')
@@ -576,7 +580,8 @@ describe('pullFromGitHub: error branches', () => {
   })
 
   it('falls back to default metadata when the metadata blob is invalid JSON (warns, still ok)', async () => {
-    const metaSha = 'bad-meta'
+    // ファイル自体が壊れている = blob の SHA が tree のエントリと一致する
+    const metaSha = await calculateGitBlobSha('not json{{{')
     stageRepoRefTree({
       treeEntries: [
         { path: `${NOTES}/metadata.json`, sha: metaSha },
@@ -599,12 +604,15 @@ describe('pullFromGitHub: error branches', () => {
 // ============================================================
 function stageArchiveRepoTree(opts: {
   branch?: string
+  commitSha?: string
   treeEntries?: TreeEntry[]
   truncated?: boolean
 }) {
   const branch = opts.branch ?? 'main'
+  const commitSha = opts.commitSha ?? 'archive-commit-sha'
   mock.on('GET', REPO, { json: { default_branch: branch } })
-  mock.on('GET', `/git/trees/${branch}?recursive=1`, {
+  mock.on('GET', `/git/ref/heads/${branch}`, { json: { object: { sha: commitSha } } })
+  mock.on('GET', `/git/trees/${commitSha}?recursive=1`, {
     json: {
       truncated: opts.truncated ?? false,
       tree: (opts.treeEntries ?? []).map((e) => ({
@@ -624,16 +632,19 @@ describe('pullArchive: validation and golden path', () => {
     expect(mock.calls).toHaveLength(0)
   })
 
-  it('does NOT fetch a ref (archive pull skips the HEAD sha step)', async () => {
+  it('reads ref then pins tree and contents to that commit, and returns commitSha (#332 A)', async () => {
     stageArchiveRepoTree({ treeEntries: [{ path: `${ARCHIVE}/N/L.md`, sha: 's' }] })
     stageLeafContent(`${ARCHIVE}/N/L.md`, 'archived')
-    await pullArchive(makeSettings())
-    // pull (Home) と違い ref は呼ばない
-    expect(mock.callsMatching('GET', '/git/ref/heads/')).toHaveLength(0)
+    const res = await pullArchive(makeSettings())
+    expect(res.commitSha).toBe('archive-commit-sha')
+    expect(mock.firstCall('GET', `/contents/${ARCHIVE}/N/L.md`)!.url).toMatch(
+      /&ref=archive-commit-sha$/
+    )
     const seq = mock.calls.map((c) => `${c.method} ${normalize(c.url)}`)
     expect(seq).toEqual([
       'GET https://api.github.com/repos/owner/repo',
-      'GET https://api.github.com/repos/owner/repo/git/trees/main',
+      'GET https://api.github.com/repos/owner/repo/git/ref/heads/main',
+      'GET https://api.github.com/repos/owner/repo/git/trees/archive-commit-sha',
       'GET https://api.github.com/repos/owner/repo/contents/.agasteer/archive/N/L.md',
     ])
   })
@@ -681,10 +692,10 @@ describe('pullArchive: validation and golden path', () => {
     expect(res.leaves).toEqual([])
   })
 
-  it('treats tree 409 (empty repo) as empty-success', async () => {
+  it('treats ref 409 (empty repo) as empty-success', async () => {
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/trees/main?recursive=1', { status: 409, json: {} })
+      .on('GET', '/git/ref/heads/main', { status: 409, json: {} })
     const res = await pullArchive(makeSettings())
     expect(res.success).toBe(true)
     expect(res.message).toBe('github.pullOk')
@@ -732,7 +743,8 @@ describe('pullArchive: error branches', () => {
   it('returns rateLimited E-4005 when the tree fetch is rate limited', async () => {
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/trees/main?recursive=1', {
+      .on('GET', '/git/ref/heads/main', { json: { object: { sha: 's' } } })
+      .on('GET', '/git/trees/s?recursive=1', {
         status: 403,
         json: {},
         headers: { 'X-RateLimit-Remaining': '0' },
@@ -745,7 +757,8 @@ describe('pullArchive: error branches', () => {
   it('returns treeFetchFailed E-4006 on a non-ok tree response', async () => {
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/trees/main?recursive=1', { status: 500, json: {} })
+      .on('GET', '/git/ref/heads/main', { json: { object: { sha: 's' } } })
+      .on('GET', '/git/trees/s?recursive=1', { status: 500, json: {} })
     const res = await pullArchive(makeSettings())
     expect(res.message).toBe('github.treeFetchFailed')
     expect(res.errorCode).toBe('E-4006')

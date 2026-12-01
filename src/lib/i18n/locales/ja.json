@@ -436,6 +436,7 @@
     "commitCreateFailed": "コミット作成に失敗しました",
     "branchUpdateFailed": "ブランチ更新に失敗しました",
     "metadataFetchFailed": "メタデータ取得に失敗しました（再試行してください）",
+    "metadataUnreadable": "metadata.json を正しく読み取れませんでした。再試行しても直らない場合は、リポジトリの .agasteer/ 内の metadata.json の内容を確認してください",
     "networkError": "ネットワークエラー",
     "connectionOk": "接続OK（認証・リポジトリ参照に成功）",
     "pullOk": "Pullしました",

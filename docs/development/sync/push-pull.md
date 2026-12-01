@@ -444,7 +444,7 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 
 - base は **`lastKnownCommitSha` のコミットそのもの**（最後に Pull / Push で同期した時点）。リモートは stale 判定で得た
   **リモート HEAD の SHA**。どちらも `src/lib/api/github/snapshot.ts` の `fetchCommitSnapshot()` で
-  commit → tree → metadata.json → 本文 blob を **SHA 指定**で読む（ブランチ名で読む通常の Pull と違い、読んでいる間に内容が動かない）
+  commit → tree → metadata.json → 本文 blob を **SHA 指定**で読む（通常の Pull も #332 A 以降は ref で得たコミットに固定して読む。ここは基準コミットを呼び出し側が指定する）
 - メモリ上のベースライン（`lastPushedNotes/Leaves`）は使わない。再起動・リポ切替の後は dirty なキャッシュから作られることがあり、base として信用できないため
 - 本文はローカルの本文から git blob SHA を計算して取得キャッシュに入れておき、変わっていない本文は取りに行かない。base とリモートで同じ blob も1回だけ取る
 - tree → ノート/リーフの組み立ては Pull と同じ `buildWorldStructure()`（`pull-map.ts`）
@@ -453,13 +453,14 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
     （例: 他端末が C2 で X を追加 → 自分が C2 の時点でアーカイブを開く → 他端末が C3 で X を削除）。そのまま比べると X を「ローカルで追加」と誤認して復活させる。
     そこで、アーカイブのベースライン（ロード時 / Push 時に `setArchiveBaseline` / `setLastPushedSnapshot` で控えた内容、`getArchiveBaseline()`）が
     base コミットのアーカイブと内容で一致しないときは `archiveOutOfDate`（判定不能）にする。ロード時の SHA を記録する方式は、
-    `pullArchive` が SHA を持たずに読むため記録と永続化を新たに足す必要があり、内容の一致を直接確かめる方が小さく確実なためこちらを採った
+    `pullArchive` は読んだコミットの SHA（#332 A 以降は `commitSha` を返す）を持つが、永続化と基準の揃え方は別の変更（#332 D）で扱うため、いまは内容の一致を直接確かめる方式のまま
 - 既知の限界: 通常の Pull はアーカイブのベースラインを、その時点のローカルのアーカイブで上書きする（`setLastPushedSnapshot(..., archiveNotes.value, archiveLeaves.value)`。既存挙動）。
   アーカイブをロードした後でリモートのアーカイブが変わり、その後に Pull すると、ベースラインと新しい base が一致しないまま残るため、
   アーカイブがロード済みの間は比較が `archiveOutOfDate`（判定不能・従来の選択肢）になり続ける。アプリを読み込み直すとアーカイブは未ロードに戻り解消する。
   直すには Pull 時にアーカイブも取り直す（または未ロードに戻す）変更が要り、アーカイブ表示中の状態の扱いを含めて影響が広いため、今回は直していない
-- 通常の Pull（`pullFromGitHub`）は従来どおり tree をブランチ名、本文を Contents API のパスで読むため、読んでいる間にリモートが進むと
-  別コミットの内容が混ざる窓が残る（既知の限界。tree だけ SHA 指定にしても本文側に同じ窓が残る）。3方向比較はすべて SHA 指定で読むので、この窓の影響を受けない
+- 通常の Pull（`pullFromGitHub` / `pullArchive`）は、#332 A 以降は ref で得たコミットを基準に tree と本文（Contents API の `?ref=`）を読むため、
+  読んでいる間にリモートが進んでも別コミットの内容は混ざらない。読めない部分があれば Pull は失敗し、空や既定値の成功にはならない
+  （詳細は [github-api.md](./github-api.md#pull-の読み込み規則332-a)）
 - 比較の通信には上限（`MERGE_COMPARE_TIMEOUT_MS` = 20 秒、`sync/constants.ts`）がある。超えたら `AbortController` で打ち切り、
   fetch が abort に応じない場合も race で必ず抜けて `timeout`（判定不能）になる。Push preflight の UI ロックが通信待ちで解けなくなる経路は無い
 
