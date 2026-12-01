@@ -226,7 +226,7 @@ agasteer/
 │   │   │   ├── sync-handlers.ts         # GitHub同期メッセージのi18n変換ヘルパー
 │   │   │   └── index.ts                 # API関連エクスポート
 │   │   ├── data/
-│   │   │   ├── storage.ts               # IndexedDB/LocalStorage汎用ヘルパー（1264行）
+│   │   │   ├── storage.ts               # IndexedDB/LocalStorage汎用ヘルパー（1271行）
 │   │   │   ├── metadata-storage.ts      # metadata DB専用の永続化層（#295）
 │   │   │   ├── importers.ts             # 他アプリ（Simplenote/Google Keep/Cosense）からのインポート（1216行）
 │   │   │   ├── notes.ts                 # ノートのCRUD操作（純粋ビジネスロジック）
@@ -495,7 +495,7 @@ CodeMirrorの拡張ロジックをDOM非依存の形に分離し、node環境の
 
 **データ永続化（data/）:**
 
-- `data/storage.ts`: IndexedDB/LocalStorageへの読み書き（汎用ヘルパー関数、1264行）。#131 でリポジトリ単位に名前空間化（per-repo DB + 共有DB + localStorage の `{ settings, globalState, byRepo }` 構造）
+- `data/storage.ts`: IndexedDB/LocalStorageへの読み書き（汎用ヘルパー関数、1271行）。#131 でリポジトリ単位に名前空間化（per-repo DB + 共有DB + localStorage の `{ settings, globalState, byRepo }` 構造）
 - `data/metadata-storage.ts`: metadata DB（`agasteer/metadata`）専用の永続化層。DB開閉・読み書き（`getPersistedMetadata`/`setPersistedMetadata`/`flushPersistedMetadata`）（#295。`data/storage.ts` が god-file 監視対象のため分離）
 - `data/notes.ts` / `data/leaves.ts`: ノート/リーフのCRUD操作（純粋ビジネスロジック本体）。`actions/crud.ts` から呼ばれる
 - `data/importers.ts`: 他アプリ（Simplenote、Google Keep、Cosense）からのインポート処理（1216行）

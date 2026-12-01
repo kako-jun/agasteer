@@ -54,8 +54,9 @@ describe('破損した localStorage', () => {
 
   it('既定値への置き換えが失敗しても loadSettings は完了する', async () => {
     backing.set('agasteer', '{ this is not valid json')
-    vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation(() => {
-      throw new DOMException('Write failed', 'QuotaExceededError')
+    vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === 'agasteer') throw new DOMException('Write failed', 'QuotaExceededError')
+      backing.set(key, value)
     })
     vi.resetModules()
     const storage = await import('./storage')
@@ -66,6 +67,62 @@ describe('破損した localStorage', () => {
       expect.anything()
     )
   })
+
+  it('退避に失敗した場合は本体の raw を残し、起動でき、次の通常保存で上書きされる', async () => {
+    const raw = '{ this is not valid json'
+    backing.set('agasteer', raw)
+    vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key.startsWith('agasteer-corrupt-')) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      backing.set(key, value)
+    })
+    vi.resetModules()
+    const storage = await import('./storage')
+
+    await expect(storage.loadSettings()).resolves.toMatchObject({ repoName: '' })
+    expect(storage.isTourShown()).toBe(false)
+    expect(storage.getPersistedDirtyFlag()).toBe(false)
+    expect(backing.get('agasteer')).toBe(raw)
+    expect([...backing.keys()]).toEqual(['agasteer'])
+    expect(console.error).toHaveBeenCalledWith(
+      'localStorage parse failed; raw backup failed, "agasteer" not replaced',
+      expect.anything()
+    )
+    expect(console.error).not.toHaveBeenCalledWith(
+      expect.stringContaining('raw saved as'),
+      expect.anything()
+    )
+
+    // 通常の保存は止めないので、ここで raw は失われる
+    expect(() => storage.setTourShown(true)).not.toThrow()
+    expect(storage.isTourShown()).toBe(true)
+    expect(JSON.parse(backing.get('agasteer')!).globalState.tourShown).toBe(true)
+  })
+})
+
+describe('初回起動（agasteer キーなし）', () => {
+  afterEach(() => {
+    vi.doUnmock('svelte-i18n')
+  })
+
+  it.each([
+    ['ja-JP', 'ja'],
+    ['fr-FR', 'en'],
+  ])(
+    'ブラウザの locale %s では locale=%s の既定値を返し、agasteer キーは作らない',
+    async (browserLocale, expected) => {
+      vi.doMock('svelte-i18n', () => ({ getLocaleFromNavigator: () => browserLocale }))
+      vi.resetModules()
+      const storage = await import('./storage')
+
+      await expect(storage.loadSettings()).resolves.toEqual({
+        ...storage.defaultSettings,
+        locale: expected,
+      })
+      expect(backing.has('agasteer')).toBe(false)
+    }
+  )
 })
 
 describe('getPersistedMetadata/setPersistedMetadata: 未設定・同値分割・競合・回復・分離', () => {

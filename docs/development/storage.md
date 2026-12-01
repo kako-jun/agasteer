@@ -88,8 +88,8 @@ Agasteerのデータ永続化スキーマについて説明します。
 #### JSON parse 失敗時の corrupt 退避
 
 `loadStorageData()` は `localStorage.getItem('agasteer')` の `JSON.parse` が失敗した場合、
-**raw 値を `agasteer-corrupt-<timestamp>-<random>` という別キーに退避してから** `agasteer` をデフォルト値で置き換えて起動する。
-置き換えるので、同じ破損値の退避が読み込みのたびに増えることはない。
+**raw 値を `agasteer-corrupt-<timestamp>-<random>` という別キーに退避してから** デフォルト値で起動する。
+退避に成功した場合は `agasteer` もデフォルト値で置き換えるので、同じ破損値の退避が読み込みのたびに増えることはない。
 従来は `catch {}` で握りつぶしていたため「初回起動と区別がつかない silent fallback」が発生し、
 ヒント再表示や token/repoName 消失のように見える現象の真因が追えなかった。
 
@@ -103,7 +103,8 @@ Agasteerのデータ永続化スキーマについて説明します。
 Object.keys(localStorage).filter((k) => k.startsWith('agasteer-corrupt-'))
 ```
 
-退避自体が quota 等で失敗した場合は諦める（無限肥大しない）。自動 GC は入れていないため、
+退避自体が quota 等で失敗した場合は、読み込み時には `agasteer` を置き換えず、退避に失敗したことをログに残す。
+ただし通常の保存は止めないため、次に何かが保存されると壊れた raw は上書きされる。自動 GC は入れていないため、
 症状解析後に手動でキーを削除してよい。
 
 #### token 暗号化中の race 解消

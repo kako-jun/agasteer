@@ -140,6 +140,7 @@ export function syncRepoNameCache(repoName: string | null | undefined): void {
  */
 function loadStorageData(): StorageData {
   const stored = localStorage.getItem(STORAGE_KEY)
+  let corruptBackedUp = false
   if (stored) {
     try {
       const parsed = JSON.parse(stored) as Partial<StorageData> & {
@@ -164,10 +165,16 @@ function loadStorageData(): StorageData {
       const backupKey = `${STORAGE_KEY}-corrupt-${Date.now()}-${randomSuffix}`
       try {
         localStorage.setItem(backupKey, stored)
+        corruptBackedUp = true
       } catch {
         // 退避すら失敗（quota 等）→ 諦める。少なくとも console.error は残る。
       }
-      console.error(`localStorage parse failed; raw saved as "${backupKey}"`, error)
+      console.error(
+        corruptBackedUp
+          ? `localStorage parse failed; raw saved as "${backupKey}"`
+          : `localStorage parse failed; raw backup failed, "${STORAGE_KEY}" not replaced`,
+        error
+      )
     }
   }
 
@@ -179,9 +186,9 @@ function loadStorageData(): StorageData {
     globalState: { ...defaultGlobalState },
     byRepo: {},
   }
-  if (stored) {
-    // ここに来るのは parse 失敗時だけ。壊れた値を既定値で置き換える
-    // （残すと読み込みのたびに退避キーが増える）。
+  if (corruptBackedUp) {
+    // 退避できた壊れた値は既定値で置き換える（残すと読み込みのたびに退避キーが増える）。
+    // 退避できなかった場合は、唯一の raw なのでここでは上書きしない。
     try {
       saveStorageData(fallback)
     } catch (error) {
