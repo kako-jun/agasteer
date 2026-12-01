@@ -28,7 +28,7 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
 `kind` は `'stale-push' | 'pull-dirty' | 'startup-dirty' | 'push-hang'` の4種で、
 ヘルパー内部で `fetchRemotePushCount` を呼びローカル/リモートの SHA + pushCount を
 本文末尾に常時付与する（#200 / #201 / #202）。#321 以降、4経路とも `resolveConflict()`
-（`src/lib/actions/conflict-resolve.ts`。3方向比較 → ダイアログ → マージ反映）から呼ばれる。
+（`src/lib/actions/conflict-resolve.ts`。3方向比較 → 自動マージ）を通り、ダイアログは自動マージしないときだけ呼ばれる。
 
 従来のコールバック版（`showConfirm`）では、ダイアログ表示中にロックを解放する必要がありましたが、Promise版では`await`で待機することでロックを保持したまま処理を継続できます。
 
@@ -116,8 +116,8 @@ flowchart TD
     Check2 -->|No| Push
     Rescue -->|Yes: 誤検出→続行| Push
     Rescue -->|No| Analyze[3方向比較 #321<br/>base・ローカル・リモート]
-    Analyze --> Confirm[3択ダイアログ<br/>マージ可能ならマージを先頭に<br/>ロック保持]
-    Confirm -->|マージ| MergeApply[マージ結果を反映→再Push]
+    Analyze -->|マージ可能| MergeApply[聞かずに反映して通知→再Push]
+    Analyze -->|競合・判定不能| Confirm[3択ダイアログ<br/>ロック保持]
     Confirm -->|Pull first| PullFirst[Pull実行→再Push]
     Confirm -->|Push上書き| Push[Push実行]
     Confirm -->|Cancel| Unlock
@@ -245,9 +245,9 @@ flowchart TD
     Check3 -->|No & 初回| Check2
     Check3 -->|Yes| Check2{ダーティ?}
     Check2 -->|Yes| Analyze[3方向比較 #321<br/>stale / check_failed 時のみ]
-    Analyze --> Confirm[確認ダイアログ<br/>マージ可能ならマージを先頭に<br/>ロック保持]
+    Analyze -->|競合・判定不能| Confirm[確認ダイアログ<br/>ロック保持]
     Check2 -->|No| Pull[Pull実行]
-    Confirm -->|マージ| MergeApply[マージ結果を反映<br/>Pull完了・ローカル変更はdirty]
+    Analyze -->|マージ可能| MergeApply[聞かずに反映して通知<br/>Pull完了・ローカル変更はdirty]
     MergeApply --> Unlock
     Confirm -->|OK/Pull overwrite| Pull
     Confirm -->|Push first| PushFirst[Push→再帰Pull]
@@ -311,19 +311,22 @@ Pull処理中（第一優先完了後）にユーザーが編集を行った場�
 
 ## 競合時の3方向マージ（#321）
 
-競合ダイアログが出る**全経路**（Push の stale `stale-push`・Pull の dirty `pull-dirty`・起動時の未 Push 確認 `startup-dirty`・
+競合の**全経路**（Push の stale `stale-push`・Pull の dirty `pull-dirty`・起動時の未 Push 確認 `startup-dirty`・
 Push ハング復旧 `push-hang`）で、共通の入口 `resolveConflict()`（`conflict-resolve.ts`）が同じ手順を通す:
-ダイアログを出す前に **共通の基準（base）**・ローカル・リモートを比較し、両方の変更を安全に取り込めるときは
-「両方の変更をマージして解決する」を先頭の主ボタンとして出す（従来の主ボタンは副に下がる）。選ばれたら反映する。
-判定できないときだけ理由を出して従来の選択肢になる。経路ごとの特例は持たず、続き（再 Push / Pull 完了 / やり直し）だけを呼び出し側が結果で決める。
+**共通の基準（base）**・ローカル・リモートを比較し、両方の変更を安全に取り込めるときは**聞かずに反映**して、
+完了後にトースト（`modal.mergeDone`）で知らせる。ダイアログは出さない。
+競合・判定不能のときだけ、ダイアログで従来の選択肢（理由または競合内容つき）から選んでもらう。
+経路ごとの特例は持たず、続き（再 Push / Pull 完了 / やり直し）だけを呼び出し側が結果で決める。
 手動 Push と auto-push は同じ preflight を通るので、どちらでも同じ比較が走る。
 
-| 経路            | 解決中のロック                                                                        | マージ以外の選択肢                                | マージ反映後                                                             |
-| --------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
-| `stale-push`    | `isPushing`（Push preflight のロック）                                                | Pull first / Push 上書き / キャンセル             | Push をやり直す                                                          |
-| `push-hang`     | `isPushing`（解決の間だけ立て、finally で落とす。他の同期中ならダイアログを出さない） | 同上                                              | ロックを解放してから Push をやり直す                                     |
-| `pull-dirty`    | `isPulling`（Pull のロック）                                                          | Pull 上書き / Push first / キャンセル             | Pull 完了（ローカル変更は dirty のまま）                                 |
-| `startup-dirty` | `isPulling`（起動時 Pull のロック）                                                   | Pull 上書き / キャンセル（Push first は出さない） | Pull 完了（Push はしない。ローカル変更は dirty のまま。Pull 経路と同じ） |
+トーストは Pull トーストの表示枠に出す。Push の枠は、反映直後に始まる再 Push の進捗トーストがすぐ上書きするため。
+
+| 経路            | 解決中のロック                                                              | ダイアログの選択肢（競合・判定不能のとき）        | 自動マージ後                                                             |
+| --------------- | --------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
+| `stale-push`    | `isPushing`（Push preflight のロック）                                      | Pull first / Push 上書き / キャンセル             | Push をやり直す（無人の自動 Push かどうかは引き継ぐ）                    |
+| `push-hang`     | `isPushing`（解決の間だけ立て、finally で落とす。他の同期中なら何もしない） | 同上                                              | ロックを解放してから Push をやり直す（状態を確認できなければ中止）       |
+| `pull-dirty`    | `isPulling`（Pull のロック）                                                | Pull 上書き / Push first / キャンセル             | Pull 完了（ローカル変更は dirty のまま）                                 |
+| `startup-dirty` | `isPulling`（起動時 Pull のロック）                                         | Pull 上書き / キャンセル（Push first は出さない） | Pull 完了（Push はしない。ローカル変更は dirty のまま。Pull 経路と同じ） |
 
 どの経路も、続きの Push / Pull を呼ぶ前に自分のロックを解放する（それぞれが自分でロックを取るため、二重ロック・相互待ちにならない）。
 解決中（比較・ダイアログ・マージ反映の間）は `isResolvingConflict()`（`conflict-resolve.ts`）が true になり、push-hang はロックを取ってから
@@ -331,6 +334,17 @@ Push ハング復旧 `push-hang`）で、共通の入口 `resolveConflict()`（`
 （解決中の経路が立てているロックを「ハング」と誤認して外から落とす・ダイアログを再入させて先の Promise を宙に浮かせる、を防ぐ）。
 マージ後の画面復元は、開いていたノート/リーフの差し替えと、それが消えたときの URL 復元を `applyConflictMerge` が全経路で行い、
 Pull 経路は起動時（先読み込みで URL 復元を省いた）だけ追加で復元する。
+
+### 比較後の変化と、自動の試行の上限
+
+- 反映の直前に変化が見つかった（`changed`）場合は、ロックを持ったまま `resolveConflict()` の中で stale 判定 → 比較 → 反映をやり直す
+- Push 経路は反映後に Push をやり直すので、その preflight がまた競合を見つけることもある。この回数は `autoMergeCount`（`pushToGitHub` のオプション）で引き継ぐ
+- 両方を合わせた自動の反映の試行は `MERGE_MAX_AUTO_ATTEMPTS`（3回、`sync/constants.ts`）まで。超えてなおマージ可能なら、
+  理由 `keepsChanging` つきのダイアログに戻る（Pull / Push / キャンセル）。キャンセルすれば何も失わず、次の同期でもう一度自動マージを試す
+- 反映の失敗（`mergeFailed`）はやり直さずに終える。無人の自動 Push は 42 秒ごとに再試行されるので、
+  同じ失敗（同じリモート SHA と理由）が続く間は通知を出し直さない。手動の操作では毎回知らせる。成功するかダイアログを出すと忘れる
+- `pane-actions-factory` の `pushToGitHub()` は `initApp` の deps と `appActions` に渡る入口なので、オプションをそのまま `actions` に渡す
+  （#321 までは引数を捨てていて、自動 Push の `abortIfStaleCheckFailed` が実アプリで効いていなかった）
 
 - **起動時**: `initApp` は dirty なキャッシュ（前回の未 Push の変更）があると、先にそれをストアへ読み込んでから起動時 Pull を始める
   （従来はキャンセル時に読み込んでいた。キャンセル時はすでに読み込み済みなので、そのまま操作可能）。これで起動時も他の経路と同じく
@@ -392,13 +406,14 @@ Pull 経路は起動時（先読み込みで URL 復元を省いた）だけ追�
 - 同名衝突は表示名でなく、Push が実際に書き込むパス（`getFolderPath` / `buildPath`。リーフ名の `\/:*?"<>|#` を `-` に、連続空白を1つにし、80文字で切る）で判定する。
   表示名が違っても実パスが重なれば片方が黙って失われるため（例: 「TODO: x」と「TODO- x」）
 - Priority（仮想リーフ）のバッジは metadata にだけある。片側だけの変更ならその側、双方が別の値に変えたら競合
-- ダイアログの件数（ローカル N 件・リモート M 件）は並び順だけの変更も数える
 
 ### 判定できないとき（従来の選択肢のみ・理由を表示）
 
 `remoteStateUnknown`（stale 判定が check_failed）、`localIncomplete`（Pull の途中でローカルが揃っていない。欠けたリーフを削除と誤認しないため）、
 `baseUnavailable`（base の SHA が無い・コミットが取れない）、`remoteUnavailable`、`metadataInvalid`（metadata.json が壊れている）、
 `untracked`（base に metadata.json の ID が無いファイルがあり、読むたびに ID が変わって対応づけられない）、`archiveOutOfDate`（上記）、
+`localEmpty`（手元のノートかリーフが空で、base にはある。起動時のキャッシュが読めなかった場合と区別できないので、
+全削除として自動で反映しない。本当に全部消した場合もダイアログになる）、`keepsChanging`（自動の試行が上限に達した）、
 `timeout`（比較の通信が上限内に終わらない）、`tooLarge`（tree が truncated）、`rateLimited`、`failed`（予期しない例外）。
 既知の限界: ノート名に `:` などサニタイズ対象の文字を含むリポでは、metadata のキー（Push 側の生の名前）と Pull 側の名前（サニタイズ後）が食い違い、
 base が `untracked` と判定されて毎回マージ不可になる（既存のパス処理の不一致による。結果は安全側）。
@@ -406,13 +421,17 @@ base が `untracked` と判定されて毎回マージ不可になる（既存�
 
 ### ダイアログの表示
 
-`showConflictDialog({ merge })`（`conflict-dialog.ts`）が本文に1行の要約（マージ可能な件数 / 競合の件数 / 判定できない理由）を足し、
+`showConflictDialog({ merge })`（`conflict-dialog.ts`）が本文に1行の要約（競合の件数 / 判定できない理由）を足し、
 競合があるときは一覧（対象のパス・種類・該当行・ローカル/リモート双方の抜粋）を `choiceAsync` の `detail`（スクロール枠・等幅・テキスト描画）に出す。
-一覧は 10 件・各抜粋 3 行 80 文字で打ち切る。本文やタイトルを含むが、診断ログには記録しない（`conflict-choice` の `choice` に `merge` が増えただけ）。
+一覧は 10 件・各抜粋 3 行 80 文字で打ち切る。本文やタイトルを含むが、診断ログには記録しない。
+自動マージは診断ログに `auto-merge`（経路と結果だけ）を残す。
 
-### マージを選んだ後（`applyConflictMerge`）
+### マージの反映（`applyConflictMerge`）
 
-1. リモート HEAD を読み直し（上限 `MERGE_HEAD_CHECK_TIMEOUT_MS` = 10 秒。超えたら `failed(remote)`）、比較時の SHA と違えば何も書き換えずに `changed`。ローカルが比較時の内容から変わっていても同様
+1. リモート HEAD を読み直し（上限 `MERGE_HEAD_CHECK_TIMEOUT_MS` = 10 秒。超えたら `failed(remote)`）、比較時の SHA と違えば何も書き換えずに `changed`。ローカルが比較時の内容（Priority のバッジを含む）から変わっていても同様。
+   IME 変換中の文字はストアに無く内容の比較では分からないので、反映で本文が変わる（消える）リーフを変換中のときも `changed` にする
+   （`getComposingLeafIds()`。そのまま反映すると、変換の確定が反映前の本文でマージ結果を上書きし、リモートの変更が失われる）。
+   この確認は保存の前と、保存の後でストアを書き換える直前の2回行う
 2. マージ結果を **先に IndexedDB へ保存して待つ**。失敗したら SHA・ベースライン・ストアを一切進めずに `failed(save)`（保存失敗の文言で知らせる）。
    SHA を先に進めると、保存失敗や強制終了で「SHA は新しいのに中身は古い」状態になり、次の比較で相手の変更を失うため。
    一部だけ保存できた場合や、保存の後でローカルが変わっていた（`changed(local)`）場合は IndexedDB がマージ結果のまま残るので、
@@ -423,13 +442,17 @@ base が `untracked` と判定されて毎回マージ不可になる（既存�
 
 経路ごとの続き:
 
-- **Push**: 反映後に Push をやり直す（stale 判定から通常どおり）。`changed` のときもやり直し、再帰した Push の stale 判定で比較とダイアログがもう一度出る。リモート確認自体に失敗したら何もせず終える
-- **Pull**: 反映で Pull を完了する（`isPullCompleted = true`。全件の取り直しはしない）。ローカル側の変更は未 Push のまま残り、通常の Push / auto-push で送られる。`changed` のときは最初からやり直す
+- **Push**: 反映後に Push をやり直す（stale 判定から通常どおり）。リモート確認や保存に失敗したら何もせず終える
+- **Pull**: 反映で Pull を完了する（`isPullCompleted = true`。全件の取り直しはしない）。ローカル側の変更は未 Push のまま残り、通常の Push / auto-push で送られる
+
+pull-dirty の比較中は UI をロックしないので編集できる。その間の編集は上記の確認で検出してやり直す。
+開いているエディタは本文を差し替えるだけで開き直さない。カーソルは文字位置のまま（新しい長さに収める）なので、
+カーソルより前にリモートの行が増減すると、見た目の位置はずれる。
 
 キャンセル・比較失敗・反映前のリモート確認失敗・保存失敗ではストア・ベースライン・SHA を書き換えない（IndexedDB は上記のとおりメモリの内容に戻す）。反映後の Push が失敗しても、マージ結果は dirty として手元に残る。
 
 テスト: `three-way-merge.test.ts`（diff3・ノート/リーフ単位）、`snapshot.test.ts`、`conflict-merge.test.ts`（比較・反映・比較後の変化）、
-`conflict-dialog.test.ts`（表示）、`conflict-resolve.test.ts`（4経路で同じ比較・マージ・判定不能の扱い）、`git.test.ts`（Push / Pull / 起動時の続き）。
+`conflict-dialog.test.ts`（表示）、`conflict-resolve.test.ts`（4経路で同じ自動マージ・ダイアログ・上限・通知の扱い）、`git.test.ts`（Push / Pull / 起動時の続き）。
 
 ## 自動Push処理
 

@@ -19,8 +19,8 @@ When there are unsaved changes, a **red dot** appears on the save button.
 
 ### Stale Warning
 
-If edits were made on another device, a warning appears before Push. You can choose to overwrite or Pull first.
-If the changes do not overlap, you can also merge both ([Merging Both Changes](#merging-both-changes)).
+If edits were made on another device but the changes do not overlap, both are merged automatically ([Automatic Merge](#automatic-merge)).
+When they cannot be merged automatically, a warning appears before Push and you can choose to overwrite or Pull first.
 
 ### Auto Push
 
@@ -39,7 +39,7 @@ If you tap Push on a phone and turn the screen off immediately, the Push respons
 - **30-second timeout**: If no response arrives within 30 seconds, a toast is shown and the UI lock is released. The app keeps watching the push result in the background; if it turns out to have succeeded later, sync state is recovered automatically and a toast is shown
 - **On screen resume**: When the device wakes, if a Push-in-flight flag is still set, the lock is released and the app re-checks the state with GitHub
   - If the Push had already arrived → the state returns to normal silently
-  - If the remote has moved on → a 3-way dialog appears (pull / overwrite with push / cancel)
+  - If the remote has moved on → non-overlapping changes are merged automatically and pushed; otherwise a 3-way dialog appears (pull / overwrite with push / cancel)
 
 In short, the syncing overlay will not stay forever even if you sleep your phone during a Push.
 
@@ -69,33 +69,36 @@ Remote changes are automatically checked every 5 minutes. If there are new chang
 
 ### Conflict Confirmation Dialog
 
-When local and remote states diverge, a unified dialog appears across all paths
+When local and remote states diverge and cannot be [merged automatically](#automatic-merge), a unified dialog appears across all paths
 (manual push / auto-push / pull / startup unsaved-change check):
 
 - The body always shows **local/remote commit SHAs and push numbers**
 - Buttons are a 3-way choice: "Pull to fetch", "Push to overwrite", "Cancel" (Push is disabled on startup)
 - The push numbers help you decide which side is newer
 
-### Merging Both Changes
+### Automatic Merge
 
-When Push or Pull hits a conflict, the app first compares what the local side and the remote side each changed
-since the last sync (the common base), before showing the dialog.
+When Push or Pull hits a conflict, the app compares what the local side and the remote side each changed
+since the last sync (the common base).
 
 - **If the changes do not overlap** (different lines of the same leaf, or different leaves edited, added, or deleted),
-  a "Merge both changes to resolve" button appears at the top. Choosing it keeps both sides' changes
+  both are merged without asking, and "Automatically merged both changes." is shown when it is done
   - On Push, the merged result is pushed right away
   - On Pull, the remote changes are brought in and your local changes stay unsaved (red dot). Push them afterwards
 - **If the changes overlap** (both sides edited the same or adjacent lines differently, one side deleted what the other edited,
   both renamed or moved the same item differently, or two items with the same name would end up in the same place),
-  nothing is merged automatically. The usual 3-way choice stays, and the dialog lists the affected leaf, the kind of conflict,
+  nothing is merged automatically. The confirmation dialog lists the affected leaf, the kind of conflict,
   the lines, and both sides' content so you can decide
 - If one side rewrote a leaf very heavily and the other side also edited it, it is treated as a conflict for safety, even when the edits are far apart
 - **If the comparison is not possible** (the last synced content cannot be fetched, the network failed or took too long,
-  there are files added outside the app, or the loaded archive is newer than the last sync), the reason is shown and only the usual choices remain
-- If another device pushed, or your local content changed, after the comparison, nothing is merged and the comparison runs again.
-  Cancelling or a failed comparison never drops your local changes
-- This comparison and merge work the same way wherever the conflict dialog appears (manual push, auto-push, pull, the startup unsaved-change check,
+  there are files added outside the app, the loaded archive is newer than the last sync, or the local notes or leaves are empty),
+  the reason is shown and you choose in the confirmation dialog
+- If another device pushed, or your local content changed, after the comparison, it compares again.
+  If the content keeps changing, the confirmation dialog appears. Choose "Cancel" to compare again on the next sync
+- If the check or the save after the comparison fails, nothing is merged and you are told. Your local changes stay
+- This works the same way wherever a conflict happens (manual push, auto-push, pull, the startup unsaved-change check,
   and after a Push stopped responding). Merging in the startup check brings in the remote changes and keeps your local changes unsaved (same as Pull)
+- The merged result also appears in the leaf you are editing. If lines above the cursor are added or removed, the cursor position may shift
 
 ---
 

@@ -62,7 +62,7 @@
 
 **A:** Yes, you can sync by Pull/Push to the same GitHub repository.
 
-**Note**: When edits on multiple devices conflict, "Merge both changes to resolve" keeps both sides as long as the changes do not overlap. Overlapping changes (for example, the same line edited on both sides) are not merged automatically, so you choose one side to overwrite with ([Merging Both Changes](./basics/sync.md#merging-both-changes)).
+**Note**: When edits on multiple devices conflict, both sides are merged automatically as long as the changes do not overlap. Overlapping changes (for example, the same line edited on both sides) are not merged automatically, so you choose one side to overwrite with ([Automatic Merge](./basics/sync.md#automatic-merge)).
 
 ### Q: How much does it cost?
 
