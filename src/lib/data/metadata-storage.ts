@@ -7,24 +7,12 @@
  * storage.ts が定義する per-repo DB（`agasteer/db/<sanitized>`）とは別系統。
  *
  * storage.ts が god-file 化していたため（#295 S4）、metadata DB の開閉・読み書き
- * （openMetadataDb/readMetadata/writeMetadata/flushPersistedMetadata）と、旧
- * localStorage `byRepo[].metadata` からの一回限りの移行
- * （migrateMetadataFromLocalStorage）をこのファイルに分離している。
- *
- * 循環 import 回避: このファイルは storage.ts の loadStorageData/saveStorageData/
- * currentRepoKey/getPerRepoState/StorageError を静的 import するが、storage.ts
- * 側はこのファイルを静的 import しない。storage.ts の loadSettings() は
- * migrateMetadataFromLocalStorage を動的 import 経由で1箇所だけ呼ぶ。
+ * （openMetadataDb/readMetadata/writeMetadata/flushPersistedMetadata）を
+ * このファイルに分離している。
  */
 
 import type { Metadata } from '../types'
-import {
-  StorageError,
-  loadStorageData,
-  saveStorageData,
-  currentRepoKey,
-  getPerRepoState,
-} from './storage'
+import { StorageError, currentRepoKey } from './storage'
 
 const METADATA_DB_NAME = 'agasteer/metadata'
 const METADATA_STORE = 'byRepo'
@@ -109,40 +97,6 @@ export async function flushPersistedMetadata(): Promise<void> {
   await Promise.all(metadataWrites.values())
 }
 
-export async function migrateMetadataFromLocalStorage(): Promise<void> {
-  const data = loadStorageData()
-  const legacy = Object.entries(data.byRepo).filter(([, state]) => state.metadata)
-  if (!legacy.length) {
-    if (data.storageVersion !== 2) {
-      data.storageVersion = 2
-      saveStorageData(data)
-    }
-    return
-  }
-  for (const [repoKey, state] of legacy) {
-    // 途中で失敗した場合は旧データをすべて保持し、次回再試行する。
-    // IndexedDB を正とする: 既に値があれば（新しいかどうかは比較せず）
-    // localStorage 側の値では上書きしない。
-    if (!(await readMetadata(repoKey))) {
-      await writeMetadata(repoKey, state.metadata!)
-      const copied = await readMetadata(repoKey)
-      if (JSON.stringify(copied) !== JSON.stringify(state.metadata)) {
-        throw new StorageError(
-          'db_operation',
-          `Metadata migration verification failed for ${repoKey}`
-        )
-      }
-    }
-  }
-  // 非同期処理中の他の localStorage 更新を消さないよう、保存直前に読み直す。
-  const latest = loadStorageData()
-  for (const [repoKey] of legacy) {
-    if (latest.byRepo[repoKey]) delete latest.byRepo[repoKey].metadata
-  }
-  latest.storageVersion = 2
-  saveStorageData(latest)
-}
-
 /**
  * home metadata を取得（現在リポ。起動時の復元用）
  */
@@ -151,15 +105,14 @@ export async function getPersistedMetadata(): Promise<Metadata | null> {
   if (!key) return null
   try {
     // #295 S1: 直前の書き込みが reject 済み（例: 前回の DB 障害）だと、素の
-    // await はその reject をそのままここへ伝播させ、catch 節で legacy
-    // フォールバック（移行後は基本 undefined）に落ちてしまい、IndexedDB に
-    // 既にある直近の正常値を読み損なう。書き込みの成否はここでは関心事では
-    // ないため、reject を握りつぶしてから readMetadata で最新値を読む。
+    // await はその reject をそのままここへ伝播させ、catch 節に落ちて null を
+    // 返してしまい、IndexedDB に既にある直近の正常値を読み損なう。
+    // 書き込みの成否はここでは関心事ではないため、reject を握りつぶしてから readMetadata で最新値を読む。
     await metadataWrites.get(key)?.catch(() => {})
-    return (await readMetadata(key)) ?? getPerRepoState(key).metadata ?? null
+    return await readMetadata(key)
   } catch (error) {
     console.error('Failed to read persisted metadata:', error)
-    return getPerRepoState(key).metadata ?? null
+    return null
   }
 }
 

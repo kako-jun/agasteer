@@ -26,7 +26,6 @@ function seedLocalStorage(): void {
       settings: { token: '', repoName: 'owner/repo' },
       globalState: { tourShown: true, saveGuideShown: true },
       byRepo: {},
-      v131Migrated: true,
     })
   )
 }

@@ -12,7 +12,7 @@ import { IDBFactory } from 'fake-indexeddb'
 const REPO_KEY = 'owner/repo'
 const DB_NAME = 'agasteer/db/owner__repo'
 
-// storage.ts はモジュール読み込み時に localStorage を触る（#131 移行チェック）ため、
+// storage.ts は localStorage から設定中のリポを読むため、
 // 既存 characterization テストに倣ってスタブする。
 const storageBacking = new Map<string, string>()
 ;(globalThis as any).localStorage = {
@@ -26,7 +26,7 @@ const storageBacking = new Map<string, string>()
   },
 }
 
-/** localStorage に「設定済み・#131 移行済み」の状態を仕込む */
+/** localStorage に「設定済み」の状態を仕込む */
 function seedLocalStorage(): void {
   storageBacking.clear()
   storageBacking.set(
@@ -35,7 +35,6 @@ function seedLocalStorage(): void {
       settings: { token: '', repoName: REPO_KEY },
       globalState: { tourShown: true, saveGuideShown: true },
       byRepo: {},
-      v131Migrated: true,
     })
   )
 }

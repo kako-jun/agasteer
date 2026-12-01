@@ -3,25 +3,35 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import type { Metadata } from '../types'
 
 const backing = new Map<string, string>()
-const quota = 6000
+let quota = Number.POSITIVE_INFINITY
 
-function seed(metadata: Metadata): void {
+const legacy: Metadata = {
+  version: 1,
+  notes: {},
+  leaves: Object.fromEntries(
+    Array.from({ length: 100 }, (_, i) => [
+      `note/leaf-${i}.md`,
+      { id: `leaf-${i}`, updatedAt: 100 + i, order: i },
+    ])
+  ),
+  pushCount: 5,
+}
+
+/** 削除した移行処理を一度も通っていない端末の localStorage */
+function seedLegacy(): void {
   backing.set(
     'agasteer',
     JSON.stringify({
       settings: { token: '', repoName: 'owner/repo' },
       globalState: { tourShown: true },
-      byRepo: {
-        'owner/repo': { isDirty: true, metadata },
-        'owner/other': { isDirty: false, metadata: { ...metadata, pushCount: 9 } },
-      },
-      v131Migrated: true,
+      byRepo: { 'owner/repo': { isDirty: true, lastKnownCommitSha: 'old', metadata: legacy } },
     })
   )
 }
 
 beforeEach(() => {
   backing.clear()
+  quota = Number.POSITIVE_INFINITY
   vi.stubGlobal('indexedDB', new IDBFactory())
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => backing.get(key) ?? null,
@@ -39,91 +49,71 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('large metadata migration', () => {
-  it('moves every repo into IndexedDB before shrinking localStorage, and survives reload', async () => {
-    const leaves = Object.fromEntries(
-      Array.from({ length: 30_000 }, (_, i) => [
-        `note/leaf-${i}.md`,
-        { id: `leaf-${i}`, updatedAt: 100 + i, order: i },
-      ])
-    )
-    const original: Metadata = { version: 1, notes: {}, leaves, pushCount: 5 }
-    seed(original)
-    expect(backing.get('agasteer')!.length).toBeGreaterThan(quota)
-
+describe('旧形式の metadata が localStorage に残っている場合', () => {
+  it('起動・保存・再読み込みができ、metadata は IndexedDB だけを読み書きする', async () => {
+    seedLegacy()
     vi.resetModules()
     const storage = await import('./storage')
     const metadataStorage = await import('./metadata-storage')
-    await storage.loadSettings()
-    const compact = JSON.parse(backing.get('agasteer')!)
-    expect(compact.storageVersion).toBe(2)
-    expect(compact.byRepo['owner/repo']).toEqual({ isDirty: true })
-    expect(compact.byRepo['owner/other']).toEqual({ isDirty: false })
-    expect(await metadataStorage.getPersistedMetadata()).toEqual(original)
+
+    await expect(storage.loadSettings()).resolves.toMatchObject({ repoName: 'owner/repo' })
+    expect(await metadataStorage.getPersistedMetadata()).toBeNull()
     expect(storage.getPersistedDirtyFlag()).toBe(true)
+    expect(storage.getPersistedCommitSha()).toBe('old')
 
     storage.setPersistedDirtyFlag(false)
-    expect(storage.getPersistedDirtyFlag()).toBe(false)
-    const replacement: Metadata = { ...original, pushCount: 6 }
-    await metadataStorage.setPersistedMetadata(replacement)
-    await metadataStorage.flushPersistedMetadata()
+    storage.setPersistedCommitSha('new')
+    const saved: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 6 }
+    await metadataStorage.setPersistedMetadata(saved)
 
     vi.resetModules()
     const reloaded = await import('./storage')
     const reloadedMetadataStorage = await import('./metadata-storage')
     await reloaded.loadSettings()
-    expect(await reloadedMetadataStorage.getPersistedMetadata()).toEqual(replacement)
-    reloaded.syncRepoNameCache('owner/other')
-    expect((await reloadedMetadataStorage.getPersistedMetadata())?.pushCount).toBe(9)
+    expect(await reloadedMetadataStorage.getPersistedMetadata()).toEqual(saved)
+    expect(reloaded.getPersistedDirtyFlag()).toBe(false)
+    expect(reloaded.getPersistedCommitSha()).toBe('new')
+    expect(console.error).not.toHaveBeenCalled()
   })
 
-  it('keeps legacy metadata when IndexedDB migration cannot open', async () => {
-    const original: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 4 }
-    seed(original)
+  it('旧データが容量の大半を占めていても、増分が上限内なら保存でき、metadata の更新は localStorage を増やさない', async () => {
+    seedLegacy()
+    const seededLength = backing.get('agasteer')!.length
+    // 起動後の再直列化で加わる既定の設定値などの分だけ余裕を持たせる
+    quota = seededLength + 1000
+    vi.resetModules()
+    const storage = await import('./storage')
+    const metadataStorage = await import('./metadata-storage')
+    await storage.loadSettings()
+
+    expect(() => storage.setPersistedDirtyFlag(false)).not.toThrow()
+    expect(() => storage.setPersistedCommitSha('a'.repeat(40))).not.toThrow()
+    const lengthBefore = backing.get('agasteer')!.length
+
+    await metadataStorage.setPersistedMetadata({ ...legacy, pushCount: 6 })
+    expect(backing.get('agasteer')!.length).toBe(lengthBefore)
+    expect((await metadataStorage.getPersistedMetadata())?.pushCount).toBe(6)
+  })
+
+  it('IndexedDB が開けない場合、旧データは読まず null を返す', async () => {
+    seedLegacy()
     vi.stubGlobal('indexedDB', {
       open: () => {
         throw new Error('unavailable')
       },
     })
     vi.resetModules()
-    const storage = await import('./storage')
     const metadataStorage = await import('./metadata-storage')
-    await storage.loadSettings()
-    expect(JSON.parse(backing.get('agasteer')!).byRepo['owner/repo'].metadata).toEqual(original)
-    expect(await metadataStorage.getPersistedMetadata()).toEqual(original)
-  })
 
-  it('retries safely if shrinking localStorage fails after the IndexedDB copy', async () => {
-    const original: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 7 }
-    seed(original)
-    const localStorage = globalThis.localStorage
-    let failCompactWrite = true
-    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-      if (failCompactWrite) throw new DOMException('Write failed', 'QuotaExceededError')
-      backing.set(key, value)
-    })
-
-    vi.resetModules()
-    const storage = await import('./storage')
-    const metadataStorage = await import('./metadata-storage')
-    await storage.loadSettings()
-    expect(JSON.parse(backing.get('agasteer')!).byRepo['owner/repo'].metadata).toEqual(original)
-    expect(await metadataStorage.getPersistedMetadata()).toEqual(original)
-
-    failCompactWrite = false
-    await storage.loadSettings()
-    expect(JSON.parse(backing.get('agasteer')!).byRepo['owner/repo'].metadata).toBeUndefined()
-    expect(await metadataStorage.getPersistedMetadata()).toEqual(original)
+    expect(await metadataStorage.getPersistedMetadata()).toBeNull()
   })
 })
 
 describe('#295 S1: getPersistedMetadata resilience to a rejected pending write', () => {
   it('still returns the last committed value while a newer write is pending and later rejects', async () => {
-    // 移行不要な状態を用意する（legacy byRepo[].metadata なし）。
     backing.set(
       'agasteer',
       JSON.stringify({
-        storageVersion: 2,
         settings: { token: '', repoName: 'owner/repo' },
         globalState: { tourShown: true },
         byRepo: { 'owner/repo': { isDirty: false } },
@@ -148,7 +138,7 @@ describe('#295 S1: getPersistedMetadata resilience to a rejected pending write',
     const pendingWrite = metadataStorage.setPersistedMetadata(failing)
 
     // #295 S1修正前: ここで metadataWrites.get(key) の reject がそのまま伝播し、
-    // catch節のlegacyフォールバック（移行済みなのでundefined）→ null になっていた。
+    // catch節に落ちて null になっていた。
     // 修正後は pending write の reject を握りつぶしてから readMetadata するため、
     // IndexedDB に既にコミット済みの値を正しく返す。
     await expect(metadataStorage.getPersistedMetadata()).resolves.toEqual(committed)
