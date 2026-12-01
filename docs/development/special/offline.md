@@ -36,12 +36,36 @@
 
 `offlineLeafStore`でオフラインリーフの状態（content, badgeIcon, badgeColor）を管理。
 
-### IndexedDB保存
+### IndexedDB保存（#325）
 
-| 関数名          | 説明                  |
-| --------------- | --------------------- |
-| saveOfflineLeaf | IndexedDBに保存       |
-| loadOfflineLeaf | IndexedDBから読み込み |
+保存先は per-repo DB の `offline` ストア。GitHub から復元できないため、**本文もバッジも変更のたびに保存する**（デバウンスしない）。
+
+| 関数名             | 説明                                                                      |
+| ------------------ | ------------------------------------------------------------------------- |
+| writeOfflineLeaf   | 指定したリポの DB に保存                                                  |
+| readOfflineLeaf    | 指定したリポの DB から読み込み（読めない場合は例外。レコードなしは null） |
+| flushOfflineWrites | 書き込み完了を確認できていない内容（失敗分を含む）を書き直す              |
+
+- **書き込み順**: 各 transaction は、作る時点でそのリポに渡された最新の内容を書く。DB を開くのを待った古い呼び出しが、新しい内容を上書きすることはない
+- **失敗**: 失敗した内容はメモリに残り、次の書き込みか背景化・離脱時に書き直す。ページを閉じると失われる
+- **保存の限界**: 保存は非同期。背景化の直後にプロセスが強制終了された場合、完了は保証できない
+- **IME**: 変換中の文字は、確定するか、背景化・離脱・リポ切替で flush されるまで保存されない
+
+### 左右ペインの同期
+
+左右の両ペインでオフラインリーフを開いた場合、通常リーフと同じく `syncLeafEditors()` で入力を反対ペインのエディタへ反映する（`MarkdownEditor` は `content` prop の変化を追従しないため、明示的な反映が必要）。
+
+### リポ切替（#325）
+
+内容がどのリポのものかは `stores/offline-leaf-session.ts` が保持し、保存はそのリポの DB に向かう（`settings.repoName` はリポ切替の操作と同時に変わるので、保存先の判定に使わない）。
+
+1. `rehydrateForRepo()` が `flushAllEditors()` で IME の未確定分を切替前のリポへ保存する
+2. `detachOfflineLeaf()` でストアを空にし、開いているオフラインリーフを閉じて、利用不可にする
+3. `attachOfflineLeaf()` で切替先を読み込む。レコードがなければ空（初期文言の表示）になる
+
+利用不可の間は、オフラインリーフを開くこともバッジを変えることもできない（トースト `toast.offlineLeafUnavailable` を表示する）。読み込みに失敗した場合も利用不可のままにして切替先を上書きせず、次に開こうとした時に読み直す。
+
+リポ未設定の状態で入力した内容はどこにも保存されない（コンソールにエラーを出す）。その内容は、レコードのないリポへ切り替えた場合はメモリに残り、次の編集でそのリポに保存される。レコードのあるリポへ切り替えた場合は、そのリポの内容に置き換わる。
 
 ## Pull中の編集保護除外
 
@@ -73,8 +97,9 @@ fetch が pending のまま戻らないと、本来 `finally` で `isPushing.val
 
 ## ファイル構成
 
-| ファイル                              | 内容                                               |
-| ------------------------------------- | -------------------------------------------------- |
-| `src/lib/utils/offline.ts`            | 定数、ファクトリ関数、判定関数                     |
-| `src/lib/stores/core-state.svelte.ts` | offlineLeafStore（#300でstores.svelte.tsから分割） |
-| `src/lib/data/storage.ts`             | saveOfflineLeaf, loadOfflineLeaf                   |
+| ファイル                                 | 内容                                               |
+| ---------------------------------------- | -------------------------------------------------- |
+| `src/lib/utils/offline.ts`               | 定数、ファクトリ関数、判定関数                     |
+| `src/lib/stores/core-state.svelte.ts`    | offlineLeafStore（#300でstores.svelte.tsから分割） |
+| `src/lib/data/offline-storage.ts`        | IndexedDB の読み書きと書き込み順の保証             |
+| `src/lib/stores/offline-leaf-session.ts` | 内容と保存先リポの対応、リポ切替時の読み直し       |

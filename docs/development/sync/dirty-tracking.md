@@ -315,7 +315,7 @@ stores/dirty-tracking.tsにモジュールレベルの変数として、Home用�
 | -------------------- | --------------------------------------------------------------------------------------- |
 | 状態ストア           | 専用ストア `offlineLeafStore`（`leaves.value` には含めない）                            |
 | 編集エントリポイント | `updateLeafContent` 先頭で `isOfflineLeaf` 判定し `updateOfflineContent` に早期リターン |
-| 自動保存             | `scheduleOfflineSave` → `saveOfflineLeaf`（IndexedDB永続化のみ、`leaves` は触らない）   |
+| 自動保存             | `persistOfflineLeaf` で変更のたびに IndexedDB へ保存（`leaves` は触らない）             |
 | ダーティ追跡         | `dirtyLeafIds`・`lastPushedLeaves` の対象外（`leaves.value` に含まれないため自動的に）  |
 | Push対象             | `isLeafSaveable` のフィルタで除外（`leaves.value` に含まれないため実質的に到達しない）  |
 | ガラス効果           | `!isOfflineLeaf(currentLeaf)` 条件で、Pull/Push 中でもオフラインリーフは編集可能        |
