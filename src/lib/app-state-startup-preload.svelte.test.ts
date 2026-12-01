@@ -334,14 +334,14 @@ describe('#321 欠けうるキャッシュの起動', () => {
     expect(getLocalCompleteness()).toBe('unknown')
   })
 
-  it('記録の無い clean なキャッシュは、従来どおり full pull を省ける', async () => {
+  it('記録の無い clean なキャッシュは、起動時に Pull し直す（#332 B）', async () => {
     cleanCache(false, false)
     const { initApp } = await import('./app-state.svelte')
     const { initStoreEffects } = await import('./stores')
     const deps = makeDeps(async () => {})
     track(initApp(deps))
     await vi.waitFor(() => expect(initStoreEffects).toHaveBeenCalled())
-    expect(deps.pullFromGitHub).not.toHaveBeenCalled()
+    expect(deps.pullFromGitHub).toHaveBeenCalled()
   })
 })
 

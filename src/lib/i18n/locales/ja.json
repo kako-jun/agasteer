@@ -331,6 +331,7 @@
   "modal": {
     "longBackground": "長時間バックグラウンドでした。現在の状態を確認します。",
     "staleEdit": "リモートに新しい変更があります。\nこのまま保存すると上書きされます。",
+    "pushLocalMaybeIncomplete": "この端末の内容が、リモートの内容をすべて読み込めたものかどうか確認できません。\nこのまま Push すると、この端末に無いものはリモートから消えます。",
     "staleEditDiagnostic": "\n\nローカル: {localSha} (push #{localCount})\nリモート: {remoteSha} (push #{remoteCount})",
     "unsavedChanges": "未保存の変更があります。Pullすると上書きされます。続行しますか？",
     "unsavedChangesOnStartup": "前回の編集内容がGitHubに保存されていません。\nPullすると失われます。Pullしますか？\n\n「キャンセル」を選ぶとローカルの変更を保持します。",
@@ -357,7 +358,7 @@
       "metadataInvalid": "metadata.json が壊れているため比較できません。",
       "archiveOutOfDate": "読み込み済みのアーカイブが、最後に同期した時点と別の時点の内容です（アーカイブを開き直すか、従来の方法で解決してください）。",
       "timeout": "比較に時間がかかりすぎたため打ち切りました。",
-      "completenessUnknown": "この端末の内容がそろっているかの記録がまだありません（アプリの更新前から使っている内容です）。リモートの内容を取り込む Pull が一度成功すると、自動マージを使えるようになります（変更が無くて何も取り込まなかった Pull では変わりません）。",
+      "completenessUnknown": "この端末の内容がそろっているかの記録がまだありません（アプリの更新前から使っている内容です）。リモートの内容を取り込む Pull が一度成功すると、自動マージを使えるようになります。",
       "localEmpty": "手元のノートやリーフが空のため、削除した結果か、読み込めなかったのかを判断できません。"
     },
     "mergeKind": {

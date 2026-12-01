@@ -204,6 +204,7 @@ vi.mock('svelte', () => ({
 }))
 
 const { pushToGitHub, pullFromGitHub } = await import('./git')
+const { resetLocalCompleteness } = await import('../stores/local-completeness')
 
 const SUCCESS = {
   success: true,
@@ -216,6 +217,8 @@ const SUCCESS = {
 const diagCalls = (kind: string) => diag.recordDiag.mock.calls.filter((c) => c[0] === kind)
 
 beforeEach(() => {
+  // #332 B: 手動 Push は端末の内容が完全でないと確認が出る。ここでは完全な端末を前提にする
+  resetLocalCompleteness({ pulledOnce: true, cacheBroken: false })
   vi.clearAllMocks()
   diag.recordDiag.mockReset()
   diag.recordStaleExtras.mockReset()

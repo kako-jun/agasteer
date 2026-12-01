@@ -61,6 +61,7 @@ describe('shouldUseStartupCache', () => {
         staleResult: makeStaleResult('up_to_date'),
         cache: {
           wasDirty: false,
+          pulledOnce: true,
           notes: [],
           leaves: [],
           metadata,
@@ -75,6 +76,7 @@ describe('shouldUseStartupCache', () => {
         staleResult: makeStaleResult('up_to_date'),
         cache: {
           wasDirty: false,
+          pulledOnce: true,
           notes: [],
           leaves: [],
           metadata: null,
@@ -89,6 +91,7 @@ describe('shouldUseStartupCache', () => {
         staleResult: makeStaleResult('up_to_date'),
         cache: {
           wasDirty: false,
+          pulledOnce: true,
           notes: [],
           leaves: [],
           metadata,
@@ -105,6 +108,7 @@ describe('Pull が完了していないキャッシュ (#321)', () => {
     staleResult: makeStaleResult('up_to_date'),
     cache: {
       wasDirty: false,
+      pulledOnce: true,
       cacheBroken: incomplete,
       notes: [],
       leaves: [],
@@ -116,5 +120,33 @@ describe('Pull が完了していないキャッシュ (#321)', () => {
   it('同期済みとして full pull を省かない', () => {
     expect(shouldUseStartupCache(input(true))).toBe(false)
     expect(shouldUseStartupCache(input(false))).toBe(true)
+  })
+})
+
+describe('Pull で全件がそろった記録の無いキャッシュ (#332 B)', () => {
+  const input = (cache: { pulledOnce?: boolean; cacheBroken?: boolean }) => ({
+    lastKnownCommitSha: 'same-sha',
+    staleResult: makeStaleResult('up_to_date'),
+    cache: {
+      wasDirty: false,
+      ...cache,
+      notes: [],
+      leaves: [],
+      metadata,
+      lastPulledPushCount: 42,
+    },
+  })
+
+  it('記録が無い（pulledOnce でない）キャッシュは Pull し直す', () => {
+    expect(shouldUseStartupCache(input({ pulledOnce: false, cacheBroken: false }))).toBe(false)
+    expect(shouldUseStartupCache(input({}))).toBe(false)
+  })
+
+  it('Pull で全件がそろった記録があり、欠けていなければ Pull を省く', () => {
+    expect(shouldUseStartupCache(input({ pulledOnce: true, cacheBroken: false }))).toBe(true)
+  })
+
+  it('記録があっても欠けうるキャッシュは Pull し直す', () => {
+    expect(shouldUseStartupCache(input({ pulledOnce: true, cacheBroken: true }))).toBe(false)
   })
 })

@@ -206,6 +206,7 @@ vi.mock('svelte', () => ({
 }))
 
 const { pushToGitHub, pullFromGitHub } = await import('../actions/git')
+const { resetLocalCompleteness } = await import('../stores/local-completeness')
 
 const SECRET_TOKEN = 'ghp_SECRET'
 const SECRET_REPO = 'secret/repo'
@@ -335,6 +336,8 @@ const SUCCESS = {
 }
 
 beforeEach(async () => {
+  // #332 B: 手動 Push は端末の内容が完全でないと確認が出る。ここでは完全な端末を前提にする
+  resetLocalCompleteness({ pulledOnce: true, cacheBroken: false })
   vi.clearAllMocks()
   vi.stubGlobal('indexedDB', new IDBFactory())
   // storage.ts の共有 DB ハンドルはモジュール変数に残るため、前テストの記録を消して独立させる
