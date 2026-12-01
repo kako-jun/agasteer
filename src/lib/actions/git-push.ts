@@ -14,6 +14,7 @@ import {
   getLocalCompleteness,
   takeAutoPushPauseNotice,
   markLocalPushed,
+  markLocalPulled,
 } from '../stores/local-completeness'
 import {
   settings,
@@ -46,6 +47,7 @@ import {
   setPushInFlightAt,
   getPersistedCacheState,
   setPersistedCacheBroken,
+  setPersistedPulledOnce,
   saveNotes,
   saveLeaves,
   saveArchiveNotes,
@@ -529,6 +531,13 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         // 固定 snapshot との差分を再計算するので、Push 中の追記は dirty として残り、
         // Push 開始前から残っていた変更だけが clean になる。
         refreshDirtyState()
+        // #332 B: Push が成功し、Push 中に内容が変わってもいない（固定 snapshot との差が無い）なら、
+        // リモートは端末の内容そのもの。記録のない端末も完全扱いにする（次の手動 Push は聞かない）。
+        // 変更なしで終わった場合（この分岐の外）や、Push 中に編集があった場合は立てない
+        if (!isDirty.value) {
+          markLocalPulled()
+          setPersistedPulledOnce(pushRepoName)
+        }
         lastPushTime.value = Date.now() // 自動Push用に最終Push時刻を記録
         // Push成功後にリモートから最新のpushCountを取得して更新（統計表示用）
         const remoteResult = await fetchRemotePushCount(settings.value)

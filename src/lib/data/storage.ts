@@ -81,7 +81,7 @@ const defaultGlobalState: GlobalState = {
 
 /**
  * キャッシュの状態（#321）。独立した2つの真偽値で、記録が無ければどちらも false。
- * - pulledOnce: Pull で全件がそろったことがある。Pull の成功だけで立つ
+ * - pulledOnce: Pull で全件がそろったことがある。Pull の成功と、変更なしでない Push の成功（#332 B）で立つ
  * - cacheBroken: 欠けうる。Pull がキャッシュを消す直前と、キャッシュの保存の失敗で立ち、
  *   全件を保存し直せたら下ろす
  */

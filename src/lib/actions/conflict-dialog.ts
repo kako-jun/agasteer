@@ -311,6 +311,10 @@ export async function showConflictDialog(
   const body =
     (mergeInfo ? mergeInfo.summary + '\n\n' : '') +
     $_(bodyKey(kind, staleResult)) +
+    // #332 B: 判定不能（check_failed）のときは、どの選択もネットワークが要ることを添える
+    (kind === 'stale-push' && staleResult?.status === 'check_failed'
+      ? '\n\n' + $_('modal.pushNeedsNetwork')
+      : '') +
     diagnostic +
     '\n\n' +
     $_('modal.conflictBugReportHint')

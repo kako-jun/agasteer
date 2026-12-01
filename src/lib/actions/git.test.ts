@@ -2417,7 +2417,7 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
   })
 
   // 更新前から使っているキャッシュ。マージはしないが、これまで動いていた自動 Push は止めない
-  it('そろっている記録の無いキャッシュは自動 Push を止めず、Push の成功では記録を作らない', async () => {
+  it('そろっている記録の無いキャッシュは自動 Push を止めず、Push の成功で complete になる (#332 B)', async () => {
     load(UNKNOWN)
 
     await pushToGitHub({ unattended: true })
@@ -2425,12 +2425,13 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     expect(pushed()).toBe(1)
     expect(pausedToasts()).toBe(0)
     expect(records()).toEqual([])
-    expect(pulled()).toBe(0)
-    expect(getLocalCompleteness()).toBe('unknown')
+    // リモートは端末の内容そのものになったので、永続の記録も立てる
+    expect(pulled()).toBe(1)
+    expect(getLocalCompleteness()).toBe('complete')
   })
 
   // 記録の無い端末が欠けうる状態になった（保存の失敗・metadata の無い起動）後の Push の成功
-  it('記録の無い欠けうるキャッシュは止め、Push で保存し直せても complete にしない', async () => {
+  it('記録の無い欠けうるキャッシュは止め、手動 Push で上書きして成功すれば complete になる (#332 B)', async () => {
     load(BROKEN_NEVER_PULLED)
     await pushToGitHub({ unattended: true })
     expect(pushed()).toBe(0)
@@ -2440,8 +2441,8 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     await pushToGitHub()
 
     expect(records()).toEqual([false])
-    expect(pulled()).toBe(0)
-    expect(getLocalCompleteness()).toBe('unknown')
+    expect(pulled()).toBe(1)
+    expect(getLocalCompleteness()).toBe('complete')
   })
 
   it.each([
@@ -2824,5 +2825,184 @@ describe('Pull の「変更なし」早期終了は complete のときだけ (#3
 
     expect(mocks.executePull).toHaveBeenCalledTimes(1)
     expect(getLocalCompleteness()).toBe('complete')
+  })
+})
+
+// #332 B (S1): 成功した Push の後は、記録のない端末も完全扱いにする（次の手動 Push は聞かない）
+describe('Push の成功で完全扱いにする条件 (#332 B)', () => {
+  const UP = { status: 'up_to_date' as const }
+  const pushOk = {
+    success: true,
+    message: 'github.pushSuccess',
+    variant: 'success',
+    commitSha: 'pushed-sha',
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stores.isPulling.value = false
+    stores.isPushing.value = false
+    stores.isPushingBackground.value = false
+    stores.isDirty.value = true
+    stores.lastKnownCommitSha.value = 'local-sha'
+    appState.isArchiveLoading = false
+    appState.isFirstPriorityFetched = true
+    appState.pendingRepoSync = false
+    mocks.getPersistedDirtyFlag.mockReturnValue(false)
+    mocks.flushPendingSaves.mockResolvedValue(undefined)
+    mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 2 })
+    mocks.tryRescueStalePush.mockReturnValue(false)
+    mocks.executeStaleCheck.mockResolvedValue(UP)
+    mocks.executePush.mockResolvedValue(pushOk)
+    mocks.choiceAsync.mockResolvedValue('push')
+    mergeMocks.analyzeConflictMerge.mockResolvedValue({
+      status: 'unavailable',
+      reason: 'localIncomplete',
+    })
+    // 実物は Push 中の編集を再検出する。既定は「Push 中の編集なし」
+    mocks.refreshDirtyState.mockImplementation(() => {
+      stores.isDirty.value = false
+    })
+  })
+
+  it.each([
+    ['記録なし', UNKNOWN],
+    ['欠けうる', BROKEN],
+    ['欠けうる（Pull の記録なし）', BROKEN_NEVER_PULLED],
+  ])('%s: 上書きして成功すると、2 回目以降は聞かれない', async (_l, state) => {
+    resetLocalCompleteness(state)
+
+    await pushToGitHub()
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    expect(getLocalCompleteness()).toBe('complete')
+    expect(mocks.setPersistedPulledOnce).toHaveBeenCalledWith('owner/repo')
+
+    stores.isDirty.value = true
+    await pushToGitHub()
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.executePush).toHaveBeenCalledTimes(2)
+  })
+
+  it('Push が失敗したら立てない', async () => {
+    resetLocalCompleteness(UNKNOWN)
+    mocks.executePush.mockResolvedValue({
+      success: false,
+      message: 'github.networkError',
+      variant: 'error',
+    })
+
+    await pushToGitHub()
+
+    expect(getLocalCompleteness()).toBe('unknown')
+    expect(mocks.setPersistedPulledOnce).not.toHaveBeenCalled()
+  })
+
+  it('変更なしで終わったら立てない', async () => {
+    resetLocalCompleteness(UNKNOWN)
+    mocks.executePush.mockResolvedValue({ ...pushOk, message: 'github.noChanges' })
+
+    await pushToGitHub()
+
+    expect(getLocalCompleteness()).toBe('unknown')
+    expect(mocks.setPersistedPulledOnce).not.toHaveBeenCalled()
+  })
+
+  it('Push 中に端末の内容が変わったら（固定 snapshot との差が残る）立てない', async () => {
+    resetLocalCompleteness(UNKNOWN)
+    mocks.refreshDirtyState.mockImplementation(() => {
+      stores.isDirty.value = true
+    })
+
+    await pushToGitHub()
+
+    expect(getLocalCompleteness()).toBe('unknown')
+    expect(mocks.setPersistedPulledOnce).not.toHaveBeenCalled()
+  })
+
+  it('無人の自動 Push が unknown で成功しても立てる', async () => {
+    resetLocalCompleteness(UNKNOWN)
+
+    await pushToGitHub({ unattended: true })
+
+    expect(getLocalCompleteness()).toBe('complete')
+    expect(mocks.setPersistedPulledOnce).toHaveBeenCalledTimes(1)
+  })
+})
+
+// #332 B (S2): 編集がある端末で「Pull を先に」を選ぶと、続けて pull-dirty の確認が出る（編集を黙って失わない）
+describe('編集がある端末で Pull を先に選んだ流れ (#332 B)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stores.isPulling.value = false
+    stores.isPushing.value = false
+    stores.isPushingBackground.value = false
+    stores.isDirty.value = true
+    appState.isArchiveLoading = false
+    appState.isFirstPriorityFetched = true
+    appState.isPullCompleted = true
+    appState.pendingRepoSync = false
+    mocks.getPersistedDirtyFlag.mockReturnValue(false)
+    mocks.flushPendingSaves.mockResolvedValue(undefined)
+    mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 2 })
+    mocks.tryRescueStalePush.mockReturnValue(false)
+    mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
+    mergeMocks.analyzeConflictMerge.mockResolvedValue({
+      status: 'unavailable',
+      reason: 'localIncomplete',
+    })
+    resetLocalCompleteness(UNKNOWN)
+  })
+
+  it('Pull を先に → pull-dirty の確認（Pull 上書き / Push / キャンセル）が出る。キャンセルなら編集は残る', async () => {
+    mocks.choiceAsync.mockResolvedValueOnce('pull').mockResolvedValueOnce('cancel')
+
+    await pushToGitHub()
+
+    // 1 回目: Push の確認。2 回目: pullFromGitHub が出す、手元の変更の扱いの確認
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(2)
+    const [body2, options2] = mocks.choiceAsync.mock.calls[1]
+    expect(body2).toContain('modal.unsavedChangesChoice')
+    expect(options2.map((o: { value: string }) => o.value)).toEqual(['pull', 'push', 'cancel'])
+    expect(mocks.executePull).not.toHaveBeenCalled()
+    expect(stores.isDirty.value).toBe(true)
+  })
+
+  it('1 回目の確認の本文は、編集がある場合の流れと「Push で上書きすれば編集は残る」ことを伝える', async () => {
+    mocks.choiceAsync.mockResolvedValue('cancel')
+
+    await pushToGitHub()
+
+    expect(mocks.choiceAsync.mock.calls[0][0]).toContain('modal.pushLocalMaybeIncomplete')
+  })
+})
+
+describe('判定不能（check_failed）の確認の本文 (#332 B)', () => {
+  it('Pull も Push の上書きもネットワークが要ることを添える。それ以外では添えない', async () => {
+    vi.clearAllMocks()
+    stores.isPulling.value = false
+    stores.isPushing.value = false
+    stores.isPushingBackground.value = false
+    appState.isArchiveLoading = false
+    appState.isFirstPriorityFetched = true
+    mocks.flushPendingSaves.mockResolvedValue(undefined)
+    mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 2 })
+    mergeMocks.analyzeConflictMerge.mockResolvedValue({
+      status: 'unavailable',
+      reason: 'remoteStateUnknown',
+    })
+    mocks.choiceAsync.mockResolvedValue('cancel')
+    resetLocalCompleteness(BROKEN)
+
+    mocks.executeStaleCheck.mockResolvedValue({
+      status: 'check_failed',
+      reason: { status: 'network_error' },
+    })
+    await pushToGitHub()
+    expect(mocks.choiceAsync.mock.calls[0][0]).toContain('modal.pushNeedsNetwork')
+
+    mocks.choiceAsync.mockClear()
+    mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
+    await pushToGitHub()
+    expect(mocks.choiceAsync.mock.calls[0][0]).not.toContain('modal.pushNeedsNetwork')
   })
 })

@@ -106,7 +106,7 @@ since the last sync (the common base).
 
 On a device you used before this update, there is no record yet that its content is complete. Until one Pull that loads the remote content
 succeeds, nothing is merged automatically, and you choose in the confirmation dialog as before. Every choice lets you move on. If you choose Pull
-in that dialog and it succeeds, automatic merge is available from then on. If you overwrite with Push, the next conflict shows the dialog again.
+in that dialog and it succeeds, automatic merge is available from then on. If you overwrite with Push and it succeeds, later Pushes no longer ask.
 When you have no unsaved changes and a change from another device is found, the app pulls automatically, which also enables it. While it is not
 known whether the content is complete, the Pull button reloads the remote content even if nothing has changed elsewhere. A manual Push also shows
 the same confirmation dialog even without a conflict (see "When the Previous Pull Did Not Complete" below). Auto-push keeps working as before.
@@ -117,7 +117,7 @@ On the first launch after the update, a device without the record pulls everythi
 If a Pull failed partway, the app was closed during it, or it was reopened after saving to the device failed, some local content may be missing or outdated. Automatic merge and auto-push are
 paused meanwhile, and you are told once. They resume after a successful Pull (local changes are lost). When it is not known whether the local content is
 complete (this state, and the one described above after an app update), a manual Push shows the confirmation dialog even without a conflict. "Pull from remote"
-pulls first and then pushes. "Overwrite remote with Push" makes the local content the remote content, so whatever is missing is also removed from the remote.
+pulls first and then pushes (if you have unsaved edits, you are then asked what to do with them; there is currently no way to load the remote while keeping your edits, so choose "Overwrite remote with Push" to keep them). "Overwrite remote with Push" makes the local content the remote content, so whatever is missing is also removed from the remote.
 "Cancel" changes nothing. On a device whose content is complete, Push works without asking as before
 
 ---
