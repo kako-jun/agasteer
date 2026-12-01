@@ -94,7 +94,13 @@ vi.mock('../utils', () => ({
 
 vi.mock('../app-state.svelte', () => ({
   appState,
-  appActions: { pullFromGitHub: vi.fn() },
+  appActions: {
+    pullFromGitHub: vi.fn(),
+    refreshBreadcrumbs: vi.fn(),
+    rebuildLeafStats: vi.fn(),
+    resetLeafStats: vi.fn(),
+    updateUrlFromState: vi.fn(),
+  },
   getWorldForPane: vi.fn(() => 'home'),
 }))
 
@@ -261,5 +267,60 @@ describe('moveLeafToWorld の rehydrate 待機 (#297 T12 / should5)', () => {
     await movePromise
 
     expect(mocks.pullArchive).not.toHaveBeenCalled()
+  })
+})
+
+// 未 Push のアーカイブ移動は、再起動後に「アーカイブのキャッシュにある」ことで見分けて
+// 自動マージしない (#321)。home から消える保存が先に終わると、その間の終了で移動先がどこにも残らない
+describe('アーカイブへの移動は、アーカイブのキャッシュを保存してから home を保存する (#321)', () => {
+  const note = { id: 'n1', name: 'Work', order: 0 }
+  const leaf = { id: 'a', noteId: 'n1', title: 'Todo', content: 'x', updatedAt: 1, order: 0 }
+
+  async function setup() {
+    const s = await import('../stores')
+    const data = await import('../data')
+    stores.isArchiveLoaded.value = true
+    stores.notes.value = [note]
+    stores.leaves.value = [leaf]
+    stores.archiveNotes.value = []
+    stores.archiveLeaves.value = []
+    Object.assign(appState, { leafSkeletonMap: new Map(), loadingLeafIds: new Set() })
+    vi.mocked(s.updateNotes).mockImplementation((v) => void (stores.notes.value = v))
+    vi.mocked(s.updateLeaves).mockImplementation((v) => void (stores.leaves.value = v))
+    vi.mocked(s.updateArchiveNotes).mockImplementation((v) => void (stores.archiveNotes.value = v))
+    vi.mocked(s.updateArchiveLeaves).mockImplementation(
+      (v) => void (stores.archiveLeaves.value = v)
+    )
+    let finishArchive: () => void = () => {}
+    const archiveSaved = new Promise<void>((resolve) => {
+      finishArchive = resolve
+    })
+    vi.mocked(data.saveArchiveNotes).mockImplementation(() => archiveSaved)
+    vi.mocked(data.saveArchiveLeaves).mockImplementation(() => archiveSaved)
+    return { data, finishArchive }
+  }
+
+  it.each([
+    ['ノート', () => moveNoteToWorld(note, 'archive', 'left')],
+    ['リーフ', () => moveLeafToWorld(leaf, 'archive', 'left')],
+  ])('%sの移動', async (_label, move) => {
+    const { data, finishArchive } = await setup()
+
+    const moving = move()
+    await vi.waitFor(() => expect(data.saveArchiveLeaves).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(data.saveArchiveNotes).toHaveBeenCalled()
+    expect(vi.mocked(data.saveArchiveLeaves).mock.calls[0][0]).toEqual([
+      expect.objectContaining({ id: 'a' }),
+    ])
+    // アーカイブ側の保存が終わるまで、home から消える内容を保存しない
+    expect(data.saveNotes).not.toHaveBeenCalled()
+    expect(data.saveLeaves).not.toHaveBeenCalled()
+
+    finishArchive()
+    await moving
+
+    expect(data.saveLeaves).toHaveBeenCalledWith([])
   })
 })

@@ -49,6 +49,11 @@ import { _ } from '../i18n'
 // （git-push.ts / pane-navigation.svelte.ts と同じ import 形）。
 import { runPendingRepoSyncIfIdle } from './git-pull'
 
+/** アーカイブのキャッシュ（IndexedDB）を現在の内容で保存し終える */
+async function saveArchiveCache(): Promise<void> {
+  await Promise.all([saveArchiveNotes(archiveNotes.value), saveArchiveLeaves(archiveLeaves.value)])
+}
+
 /**
  * ノートをワールド間で移動する（Home ⇔ Archive）
  */
@@ -293,6 +298,9 @@ export async function moveNoteToWorld(
   }
 
   // IndexedDBとdirtyフラグを更新
+  // #321: アーカイブへの移動は、移動先のキャッシュを保存し終えてから home を保存する。逆順だと、
+  // 間でアプリが終了すると移動先がどこにも残らず、次の起動で「手元で削除」と区別できない
+  if (targetWorld === 'archive') await saveArchiveCache()
   await saveNotes(sourceWorld === 'home' ? newSourceNotes : $notes)
   await saveLeaves(sourceWorld === 'home' ? newSourceLeaves : $leaves)
   isStructureDirty.value = true
@@ -547,13 +555,10 @@ export async function moveLeafToWorld(
   }
 
   // IndexedDBに保存
-  await saveLeaves(sourceWorld === 'home' ? newSourceLeaves : leaves.value)
   // ターゲットがアーカイブなら archive 側も必ず永続化（表示の state は更新済みだが
-  // IndexedDB が古いと再起動後に不整合が残るため）
-  if (targetWorld === 'archive') {
-    await saveArchiveNotes(archiveNotes.value)
-    await saveArchiveLeaves(archiveLeaves.value)
-  }
+  // IndexedDB が古いと再起動後に不整合が残るため）。#321: home より先に保存する（ノートの移動と同じ）
+  if (targetWorld === 'archive') await saveArchiveCache()
+  await saveLeaves(sourceWorld === 'home' ? newSourceLeaves : leaves.value)
 
   // スケルトンマップ / ロード中IDから移動したリーフを無条件で除去し、
   // 常に新しい Map/Set を再代入してリアクティブ更新を保証する
