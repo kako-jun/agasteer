@@ -223,7 +223,7 @@ Push処理は単一のトランザクション的処理であり、「一部だ�
 
 ### pullFromGitHub() - 統合関数
 
-**起動時の例外（#158）**: アプリ起動時は原則として、リモート HEAD SHA と `lastKnownCommitSha` を `initApp` 内で比較し、一致し、かつローカルキャッシュが clean（未Push変更なし）で `metadata` / `pushCount` も復元できるなら `pullFromGitHub` を呼ばずに IndexedDB + per-repo localStorage から直接復元する（アプリのバンドルハッシュが変わっただけのリロードで全リーフ再取得を避けるため）。一致しない / SHA が `null`（初回接続）/ stale-check 失敗 / dirty cache / メタ情報欠落、またはユーザー操作由来の Pull はこの関数を通る。詳細は [`data-model.md` の「状態の初期化フロー」](../data-model.md) を参照。
+**起動時の例外（#158）**: アプリ起動時は原則として、リモート HEAD SHA と `lastKnownCommitSha` を `initApp` 内で比較し、一致し、かつローカルキャッシュが clean（未Push変更なし）で `metadata` / `pushCount` も復元できるなら `pullFromGitHub` を呼ばずに IndexedDB + per-repo localStorage から直接復元する（アプリのバンドルハッシュが変わっただけのリロードで全リーフ再取得を避けるため）。一致しない / SHA が `null`（初回接続）/ stale-check 失敗 / dirty cache / Pull で全件がそろった記録が無いキャッシュ（#332 B）/ メタ情報欠落、またはユーザー操作由来の Pull はこの関数を通る。詳細は [`data-model.md` の「状態の初期化フロー」](../data-model.md) を参照。
 
 通常ルートで `pullFromGitHub` を通るケース: Pull ボタン、設定画面閉じる、定期 stale-pull、起動時の SHA 不一致/失敗時フォールバック。
 
@@ -404,16 +404,39 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
   足す書き込みは長くなるので失敗しうる（その場合も `pulledOnce` が無いので自動マージはしないが、再起動後の無人の自動 Push は止まらない）。
   localStorage 自体が書けない環境では、どの記録も残せない
 - 保存に失敗しただけの Pull は、メモリは完全なので、そのタブでは何も止めない。次の起動では記録が残っているので、欠けうる扱いになる
-- `cacheBroken` の clean なキャッシュは、起動時の「同期済みなら full pull を省く」経路（`shouldUseStartupCache`）を使わず、Pull し直して解く。
-  記録の無いキャッシュは従来どおり省く
+- `cacheBroken` か、`pulledOnce` の記録の無い clean なキャッシュは、起動時の「同期済みなら full pull を省く」経路（`shouldUseStartupCache`）を
+  使わず、Pull し直して解く（#332 B。記録を始める前からのキャッシュは欠けていないと言えない）。更新直後は、各端末が各リポで 1 回だけ全件を
+  Pull し直す。stale 判定が失敗する起動（オフライン）は、元から `up_to_date` でなく full pull の経路で、Pull も失敗するので、従来どおり
+  IndexedDB のキャッシュで開く（`pulledOnce` は変わらず、オンライン復帰の再試行で解ける）
 - `pulledOnce` が立つのは、**リモートの内容を取り込む Pull** が成功したとき（clean なときにリモートの変更が見つかった自動 Pull、競合の
-  ダイアログで選んだ Pull など）。リモートに変更が無い手動の Pull は「変更なし」を知らせて早期終了し、何も取り込まないので立たない。
+  ダイアログで選んだ Pull など）。端末の内容が `complete` で、リモートに変更が無い Pull は「変更なし」を知らせて早期終了し、何も取り込まない
+  （`complete` でないときは早期終了せず取り直す。#332 B。取り直さないと、手動 Push の確認で「Pull を先に」を選んでも内容が変わらない）。
   ダイアログで Push（上書き）を選んでも先へ進めるが、`pulledOnce` は立たないので、次の競合も同じダイアログになる
 - 無人の自動 Push を止めるのは `incomplete` だけ。止めたときは一度だけトースト（`toast.autoPushPaused`）で知らせ、診断ログ
   `auto-push-paused` に残す。**手動の Push か Pull の成功で再開する**
 - Pull と Push の結果を記録するリポは、操作を始めた時点のもの（同期中のリポ切替は保留になり、その間は設定のリポ名とストア・現在の DB が食い違う）
-- 既知の限界: 手動の Push は、競合（stale）が無ければ確認なしで手元の内容を送る。欠けうる内容を開いた状態で手動 Push すると、手元に無いものは
-  リモートから消える（#321 以前からの挙動）
+
+#### 手動 Push の確認（#332 B）
+
+`complete` でない（`incomplete` と `unknown`）端末の手動 Push は、stale 判定の結果にかかわらず、stale のときと同じ `resolveConflict()`
+（`kind: 'stale-push'`）を通し、自動マージできないので既存の選択のダイアログ（Pull でリモートを取得 / Push でリモートを上書き / キャンセル）を出す。
+新しいダイアログは無い。`complete` ならこれまでどおり聞かずに送る。本文は、stale のときは `modal.staleEdit`、stale でないときは
+`modal.pushLocalMaybeIncomplete`（端末の内容がそろっているか確認できない）。先頭の理由は `localIncomplete` / `completenessUnknown`（check_failed の
+ときは `remoteStateUnknown`）。
+
+| 完全性 / stale 判定      | `up_to_date`                       | `stale`                               | `check_failed`                     |
+| ------------------------ | ---------------------------------- | ------------------------------------- | ---------------------------------- |
+| `complete`               | 聞かずに送る                       | 確認（従来どおり。自動マージあり）    | 聞かずに送る（従来どおり）         |
+| `incomplete` / `unknown` | 確認（`pushLocalMaybeIncomplete`） | 確認 1 回（従来の文言、二重にしない） | 確認（`pushLocalMaybeIncomplete`） |
+
+- 確認の選択: Pull でリモートを取得 → Pull の完了後に Push をやり直す（成功すれば `complete` になり聞かれない）。Pull が失敗・キャンセルなら
+  やり直した Push がまた確認を出す。Push で上書き → そのまま送る。キャンセル（モーダル外クリックも）→ 何も変わらない
+- 自動マージは `incomplete` / `unknown` を許さない（`localIncomplete` / `completenessUnknown`）ので、この経路でマージ反映にはならない
+- stale の救済（`tryRescueStalePush`）で stale を打ち消した後も、`complete` でなければ確認する
+- 無人の自動 Push は変えない: `incomplete` は止める、`unknown` は今までどおり送る、`check_failed` は中止する
+- `complete` でなければ Pull は「変更なし」で早期終了しない（上記）
+- Push の成功で下ろすのは `cacheBroken` だけで `pulledOnce` は立たないので、`unknown` の端末で Push で上書きしても、次の手動 Push も確認が出る
+  （Pull が成功するまで）
 
 ### 比較後の変化と、自動の試行の上限
 

@@ -62,7 +62,7 @@ Pullボタンと初回Pullは同じhandlePull関数を使用します。ダー�
 
 1. 交通整理: Pull/Push中またはアーカイブロード中は不可
 2. ロック取得（isPulling = true）
-3. Staleチェック（up_to_date かつ Pull完了済みなら「変更なし」通知で早期リターン、#152）
+3. Staleチェック（up_to_date かつ Pull完了済みかつ端末の内容が complete なら「変更なし」通知で早期リターン、#152・#332 B）
 4. 未保存の変更がある場合は確認ダイアログ（実Pullが走るパスのみ）
 5. Pull実行
 

@@ -286,7 +286,7 @@ Agasteerは、データを2つの異なるストレージに保存します。
 1. 初回Pull（アプリ起動時）
    - 処理フロー: 「Pullします」→ Pull実行 → **IndexedDB全削除** → **IndexedDB全作成** → 画面表示 → 結果表示
    - **初回Pull成功まで、画面にノート・リーフは表示されない**
-   - **#158 以降**: 起動時にまず `executeStaleCheck()` を実行し、リモート HEAD SHA が `lastKnownCommitSha` と一致し、かつローカルキャッシュが clean（未Push変更なし）で `metadata` / `pushCount` も永続化済みなら、full pull を省略して IndexedDB + per-repo localStorage から復元する。SHA が異なる / `null`（初回接続）/ チェック失敗 / dirty cache / 復元に必要なメタ情報欠落の場合は従来通り full pull。これにより Cloudflare Pages デプロイでアプリのバージョンバンドルだけ変わった場合に、GitHub への全リーフ再取得が発生しなくなる。
+   - **#158 以降**: 起動時にまず `executeStaleCheck()` を実行し、リモート HEAD SHA が `lastKnownCommitSha` と一致し、かつローカルキャッシュが clean（未Push変更なし）で `metadata` / `pushCount` も永続化済みなら、full pull を省略して IndexedDB + per-repo localStorage から復元する。SHA が異なる / `null`（初回接続）/ チェック失敗 / dirty cache / Pull で全件がそろった記録（`pulledOnce`）の無いキャッシュ（#332 B）/ 復元に必要なメタ情報欠落の場合は従来通り full pull。これにより Cloudflare Pages デプロイでアプリのバージョンバンドルだけ変わった場合に、GitHub への全リーフ再取得が発生しなくなる。
 2. Pullテストボタンを押したとき
    - 処理フロー: 「Pullします」→ Pull実行 → **IndexedDB全削除** → **IndexedDB全作成** → 結果表示
 3. 設定画面を閉じたとき
