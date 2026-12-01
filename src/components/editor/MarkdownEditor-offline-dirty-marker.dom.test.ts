@@ -6,7 +6,7 @@
  * 拡張を付けると全行が新規扱いになる。通常リーフの表示は変わらないことも併せて縛る。
  * CodeMirror は実物をマウントし、ストアは差し替える。
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { OFFLINE_LEAF_ID } from '../../lib/utils/offline'
 
 // vitest は svelte を server 条件で解決するため、クライアント実装を差し込む。
@@ -58,9 +58,7 @@ async function openEditor(leafId: string, content: string, pane: 'left' | 'right
   }) as Record<string, any>
   mounted.push({ app, target })
   flushSync()
-  await vi.waitFor(() => expect(target.querySelector('.cm-content')).not.toBeNull(), {
-    timeout: 10000,
-  })
+  await vi.waitFor(() => expect(target.querySelector('.cm-content')).not.toBeNull())
   return { app, target }
 }
 
@@ -68,6 +66,21 @@ const markers = (target: HTMLElement) => target.querySelectorAll('.cm-dirty-line
 
 // 行マーカーの再計算は 200ms デバウンス
 const waitForRecalc = () => new Promise((r) => setTimeout(r, 400))
+
+// コンポーネントが動的 import する CodeMirror を先読みする。初回の読み込み時間を
+// 各テストの制限時間（既定 5000ms）に含めると、高負荷時に不安定になるため。
+beforeAll(async () => {
+  await Promise.all([
+    import('@codemirror/state'),
+    import('@codemirror/view'),
+    import('@codemirror/commands'),
+    import('@codemirror/lang-markdown'),
+    import('codemirror'),
+    import('@replit/codemirror-vim'),
+    import('@codemirror/language'),
+    import('@lezer/highlight'),
+  ])
+}, 60000)
 
 afterEach(() => {
   for (const { app, target } of mounted.splice(0)) {
