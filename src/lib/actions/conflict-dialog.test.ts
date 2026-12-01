@@ -347,6 +347,39 @@ describe('#321: 3方向比較の結果の表示', () => {
     localCommitSha: 'aaaaaaaabb',
     remoteCommitSha: 'ccccccccdd',
   }
+
+  it.each([
+    ['stale-push', 'modal.staleEdit'],
+    ['pull-dirty', 'modal.unsavedChangesChoice'],
+    ['startup-dirty', 'modal.unsavedChangesOnStartup'],
+    ['push-hang', 'modal.pushHangRecovery'],
+  ] as const)(
+    '%s: 自動マージできない理由を本文の先頭に出し、経路の説明はその後ろ',
+    async (kind, explanation) => {
+      for (const [merge, summary] of [
+        [{ status: 'conflicts', conflicts: [] }, 'modal.mergeConflicts{count=0}'],
+        [
+          { status: 'unavailable', reason: 'timeout' },
+          'modal.mergeUnavailable{reason=modal.mergeReason.timeout}',
+        ],
+      ] as const) {
+        mocks.choiceAsync.mockClear()
+        await showConflictDialog({
+          kind,
+          staleResult,
+          localPushCount: 1,
+          settings,
+          merge: merge as never,
+          disablePush: kind === 'startup-dirty',
+        } as Parameters<typeof showConflictDialog>[0] as never)
+        const body = mocks.choiceAsync.mock.calls[0][0] as string
+        expect(body.startsWith(`${summary}\n\n${explanation}`)).toBe(true)
+        expect(body.endsWith('\n\nmodal.conflictBugReportHint')).toBe(true)
+        expect(body.indexOf('modal.staleEditDiagnostic')).toBeGreaterThan(body.indexOf(explanation))
+      }
+    }
+  )
+
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 7 })

@@ -305,9 +305,11 @@ export async function showConflictDialog(
   const diagnostic = await buildDiagnostic(staleResult, settings, localPushCount, $_)
   // #321: 3方向比較の結果（マージ可能 / 競合の一覧 / 判定できない理由）
   const mergeInfo = params.merge ? describeMergeAnalysis(params.merge, $_) : undefined
+  // 自動マージできない理由を先頭に置く。経路ごとの説明（Pull で失われる等）より先に、
+  // なぜ聞かれているのかが分かるようにする（#321）
   const body =
+    (mergeInfo ? mergeInfo.summary + '\n\n' : '') +
     $_(bodyKey(kind)) +
-    (mergeInfo ? '\n\n' + mergeInfo.summary : '') +
     diagnostic +
     '\n\n' +
     $_('modal.conflictBugReportHint')

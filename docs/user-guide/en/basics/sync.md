@@ -85,6 +85,7 @@ since the last sync (the common base).
   both are merged without asking, and "Automatically merged both changes." is shown when it is done
   - On Push, the merged result is pushed right away
   - On Pull, the remote changes are brought in and your local changes stay unsaved (red dot). Push them afterwards
+- In the confirmation dialog, the reason it cannot be merged automatically is shown first
 - **If the changes overlap** (both sides edited the same or adjacent lines differently, one side deleted what the other edited,
   both renamed or moved the same item differently, or two items with the same name would end up in the same place),
   nothing is merged automatically. The confirmation dialog lists the affected leaf, the kind of conflict,
