@@ -48,6 +48,7 @@ vi.mock('../data/storage', async (importOriginal) => {
     loadLeaves: mocks.loadLeaves,
     getPersistedCommitSha: mocks.getPersistedCommitSha,
     getPersistedLastPulledPushCount: mocks.getPersistedLastPulledPushCount,
+    getPersistedCacheIncomplete: (repo: string) => repo === 'repoIncomplete',
   }
 })
 
@@ -92,6 +93,25 @@ function deferred<T = void>() {
   })
   return { promise, resolve }
 }
+
+describe('rehydrate で読み込んだキャッシュの状態 (#321)', () => {
+  it('切替先のキャッシュの記録を、このタブのメモリの状態にする（前のリポの状態は持ち越さない）', async () => {
+    const { isLocalIncomplete, autoPushPauseReason, declineDeletions } =
+      await import('./local-completeness')
+    mocks.setCurrentRepo.mockImplementation(async () => {})
+    mocks.loadNotes.mockResolvedValue([])
+    mocks.loadLeaves.mockResolvedValue([])
+    mocks.getPersistedMetadata.mockResolvedValue(null)
+
+    await rehydrateForRepo('repoIncomplete')
+    expect(isLocalIncomplete()).toBe(true)
+
+    declineDeletions()
+    await rehydrateForRepo('repoComplete')
+    expect(isLocalIncomplete()).toBe(false)
+    expect(autoPushPauseReason()).toBeNull()
+  })
+})
 
 describe('rehydrateForRepo の直列化 (#297)', () => {
   // #297: rehydrateInFlight / nextRehydrateKey は rehydrate.svelte.ts のモジュール

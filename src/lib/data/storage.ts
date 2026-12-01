@@ -87,10 +87,10 @@ export interface PerRepoState {
   lastKnownCommitSha?: string | null // 最後に同期したリモートHEAD commit SHA（stale検出用）
   pushInFlightAt?: number // Push API呼び出し中のタイムスタンプ（スリープによるレスポンス消失検出用）
   /**
-   * IndexedDB の home のノート/リーフに欠けが無いか（#321）。false=Pull が消去を始めてから全件の保存が
-   * 終わっていない / true=全件を保存できた / 無し=この記録を始める前からのキャッシュ（分からない）
+   * IndexedDB の home のノート/リーフが、Pull の途中の内容でありうる（#321）。Pull がキャッシュを
+   * 消す直前に true にし、全件を保存し直せたら false にする
    */
-  cacheComplete?: boolean
+  cacheIncomplete?: boolean
   lastPulledPushCount?: number // 直近同期済みの pushCount（skip 起動時の統計復元用）
 }
 
@@ -461,17 +461,17 @@ export function setPersistedDirtyFlag(isDirty: boolean): void {
 }
 
 /**
- * 手元のキャッシュの完全性（#321。値の意味は PerRepoState.cacheComplete）。
+ * キャッシュが Pull の途中の内容でありうるか（#321。PerRepoState.cacheIncomplete）。
  * Pull の途中で設定上のリポが切り替わっても別のリポに記録しないよう、リポ名を明示して渡す。
  */
-export function getPersistedCacheComplete(repoName: string): boolean | undefined {
-  if (!repoName) return undefined
-  return getPerRepoState(repoName).cacheComplete
+export function getPersistedCacheIncomplete(repoName: string): boolean {
+  if (!repoName) return false
+  return getPerRepoState(repoName).cacheIncomplete === true
 }
 
-export function setPersistedCacheComplete(repoName: string, value: boolean | undefined): void {
+export function setPersistedCacheIncomplete(repoName: string, value: boolean): void {
   if (!repoName) return
-  setPerRepoState(repoName, { cacheComplete: value })
+  setPerRepoState(repoName, { cacheIncomplete: value })
 }
 
 /**

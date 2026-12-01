@@ -120,7 +120,15 @@ export const DIAG_SCHEMA = {
     dialogKind: ['stale-push', 'pull-dirty', 'startup-dirty', 'push-hang'],
     choice: ['pull', 'push', 'cancel'],
   },
-  /** 安全にマージできる場合の、聞かずに行う反映の結果（#321） */
+  /** 手元の削除を含むマージの確認の結果（#321。件数だけ。名前は記録しない） */
+  'delete-confirm': {
+    dialogKind: ['stale-push', 'pull-dirty', 'startup-dirty', 'push-hang'],
+    count: 'int',
+    result: ['confirmed', 'cancel'],
+  },
+  /** 無人の自動 Push を止めたことを最初に知らせた（#321） */
+  'auto-push-paused': { reason: ['localIncomplete', 'deletionDeclined'] },
+  /** 安全にマージできる場合の反映の結果（#321） */
   'auto-merge': {
     dialogKind: ['stale-push', 'pull-dirty', 'startup-dirty', 'push-hang'],
     result: ['applied', 'changed', 'failed'],

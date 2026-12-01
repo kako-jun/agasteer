@@ -41,9 +41,8 @@ import {
   saveArchiveLeaves,
   loadArchiveNotes,
   loadArchiveLeaves,
-  getPersistedCacheComplete,
-  setPersistedCacheComplete,
 } from '../data'
+import { isLocalIncomplete } from '../stores/local-completeness'
 import { fetchRemoteHeadSha, fetchCommitSnapshot, type WorldData } from '../api'
 import { calculateGitBlobSha } from '../api/github/sha'
 import { isLeafSaveable, isNoteSaveable, PRIORITY_LEAF_ID, PRIORITY_LEAF_NAME } from '../utils'
@@ -61,12 +60,10 @@ export type MergeUnavailableReason =
   /** リモートの状態を確認できなかった（stale 判定が check_failed 等） */
   | 'remoteStateUnknown'
   /**
-   * ローカルの読み込み（Pull）が終わっていない（欠けた分を削除と誤認しないため）。読み込み中と、
-   * Pull が完了しないままアプリが終了してキャッシュに欠けがありうる場合の両方
+   * ローカルの読み込み（Pull）が終わっていない。読み込み中と、Pull が完了していない内容
+   * （欠けや、基準と別の時点の本文が混ざりうる）の両方
    */
   | 'localIncomplete'
-  /** 手元のキャッシュが完全だという記録が無いのに、手元で消えたものがある */
-  | 'deletionUnverified'
   /** 手元で消えた項目が未ロードのアーカイブのキャッシュにある（未 Push のアーカイブ移動） */
   | 'archiveNotLoaded'
   /** 共通の基準（最後に同期したコミット）が無い・取得できない */
@@ -83,11 +80,6 @@ export type MergeUnavailableReason =
    * 他の端末が消したものを「ローカルにある」と誤認して復活させるおそれがある
    */
   | 'archiveOutOfDate'
-  /**
-   * 手元のノート/リーフが空で、共通の基準にはある。ローカルキャッシュが読めなかった場合と
-   * 区別できないので、全削除として自動で反映しない
-   */
-  | 'localEmpty'
   /** 自動の試行が上限に達した（比較のたびに内容が変わる）。resolveConflict が使う */
   | 'keepsChanging'
   /** 比較の通信が時間内に終わらなかった */
@@ -108,7 +100,20 @@ interface WorldPlan {
   remote: WorldData
 }
 
+/** 手元で消えていて、反映して Push するとリモートからも消える項目 */
+export interface MergeDeletion {
+  id: string
+  world: 'home' | 'archive'
+  kind: 'note' | 'leaf'
+  /** 表示用のパス（リモートの名前） */
+  path: string
+}
+
 export interface MergePlan {
+  /** 空でなければ、利用者の確認なしに反映しない */
+  deletions: MergeDeletion[]
+  /** 反映で手元の内容が変わる（リモートから取り込むものがある） */
+  changesLocal: boolean
   baseSha: string
   remoteSha: string
   /** 比較に使ったローカルの内容（適用直前の変化検出用） */
@@ -176,8 +181,6 @@ function snapshotReason(reason: string, side: 'base' | 'remote'): MergeUnavailab
   }
 }
 
-const NO_BADGE = '|'
-
 function priorityBadgeKey(meta: Metadata | undefined): string {
   const p = meta?.leaves?.[PRIORITY_LEAF_ID]
   return `${p?.badgeIcon ?? ''}|${p?.badgeColor ?? ''}`
@@ -208,6 +211,45 @@ function mergeMetadata(
     }
   }
   return { metadata: result, priorityBadgeConflict: false }
+}
+
+/**
+ * リモートにあってマージ結果のどちらのワールドにも無い項目。home と archive の間の移動
+ * （同じ ID が反対側にある）は削除ではない。
+ */
+function findDeletions(
+  remote: { home: WorldSnapshot; archive?: WorldSnapshot },
+  merged: { home: WorldSnapshot; archive?: WorldSnapshot }
+): MergeDeletion[] {
+  const kept = new Set(
+    [merged.home, merged.archive].flatMap((w) =>
+      w ? [...w.notes, ...w.leaves].map((x) => x.id) : []
+    )
+  )
+  return (['home', 'archive'] as const).flatMap((world) => {
+    const w = remote[world]
+    if (!w) return []
+    const noteMap = new Map(w.notes.map((n) => [n.id, n]))
+    const notePath = (id: string | undefined): string => {
+      const note = id ? noteMap.get(id) : undefined
+      if (!note) return ''
+      const parent = notePath(note.parentId)
+      return parent ? `${parent}/${note.name}` : note.name
+    }
+    return [
+      ...w.notes
+        .filter((n) => !kept.has(n.id))
+        .map((n) => ({ id: n.id, world, kind: 'note' as const, path: notePath(n.id) })),
+      ...w.leaves
+        .filter((l) => !kept.has(l.id))
+        .map((l) => ({
+          id: l.id,
+          world,
+          kind: 'leaf' as const,
+          path: [notePath(l.noteId), l.title].filter(Boolean).join('/'),
+        })),
+    ]
+  })
 }
 
 /**
@@ -251,11 +293,12 @@ async function analyze(
   const remoteSha = staleResult.status === 'stale' ? staleResult.remoteCommitSha : baseSha
 
   try {
-    const cacheComplete = getPersistedCacheComplete(settings.repoName)
+    // 欠けは削除として確認できるが、途中の Pull の内容には基準より新しい本文が混ざる。
+    // それは「手元の編集」に見え、削除が無くてもリモートを黙って巻き戻すので、マージしない
     if (
       !appState.isFirstPriorityFetched ||
       appState.loadingLeafIds.size > 0 ||
-      cacheComplete === false
+      isLocalIncomplete()
     ) {
       return { status: 'unavailable', reason: 'localIncomplete' }
     }
@@ -278,32 +321,6 @@ async function analyze(
       return { status: 'unavailable', reason: snapshotReason(base.reason, 'base') }
     }
     if (base.hasUntrackedEntries) return { status: 'unavailable', reason: 'untracked' }
-    if (
-      (local.home.notes.length === 0 && base.home.notes.length > 0) ||
-      (local.home.leaves.length === 0 && base.home.leaves.length > 0)
-    ) {
-      return { status: 'unavailable', reason: 'localEmpty' }
-    }
-    // キャッシュの欠けは「手元で削除」として現れる。確認なしで削除を Push しないための2つの条件
-    const localIds = new Set([...local.home.notes, ...local.home.leaves].map((x) => x.id))
-    const deletedIds = new Set(
-      [...base.home.notes, ...base.home.leaves].map((x) => x.id).filter((id) => !localIds.has(id))
-    )
-    const badgeRemoved =
-      priorityBadgeKey(base.home.metadata) !== NO_BADGE &&
-      priorityBadgeKey(metadata.value) === NO_BADGE
-    // (1) 削除を自動で反映するのは、キャッシュが完全だと記録されている場合だけ
-    if (cacheComplete !== true && (deletedIds.size > 0 || badgeRemoved)) {
-      return { status: 'unavailable', reason: 'deletionUnverified' }
-    }
-    // (2) 未 Push のアーカイブ移動の後に再起動すると、アーカイブは未ロードに戻る。そのまま反映して
-    // Push すると、home からは消え、リモートのアーカイブには入らない
-    if (!includeArchive && deletedIds.size > 0) {
-      const cached = (await Promise.all([loadArchiveNotes(), loadArchiveLeaves()])).flat()
-      if (cached.some((x) => deletedIds.has(x.id))) {
-        return { status: 'unavailable', reason: 'archiveNotLoaded' }
-      }
-    }
     // ロード済みアーカイブの出どころが base コミットかを確かめる。アーカイブはブランチの
     // 最新を読み込むため、ロード時のベースラインが base のアーカイブと違うなら、
     // ローカルのアーカイブを base からの変更として比べられない（判定不能にする）
@@ -350,9 +367,30 @@ async function analyze(
       return { status: 'conflicts', conflicts }
     }
 
+    const archiveMerged = archiveResult?.merged
+    const deletions = findDeletions(
+      { home: remote.home, archive: archiveMerged ? remote.archive : undefined },
+      { home: homeResult.merged, archive: archiveMerged ?? undefined }
+    )
+    // 未 Push のアーカイブ移動の後に再起動すると、アーカイブは未ロードに戻り、移動が削除に見える。
+    // 反映して Push すると home から消えたままリモートのアーカイブに入らないので、確認も出さない
+    if (!includeArchive && deletions.length > 0) {
+      const cached = (await Promise.all([loadArchiveNotes(), loadArchiveLeaves()])).flat()
+      const cachedIds = new Set(cached.map((x) => x.id))
+      if (deletions.some((d) => cachedIds.has(d.id))) {
+        return { status: 'unavailable', reason: 'archiveNotLoaded' }
+      }
+    }
+    const changesLocal =
+      !sameWorldContent(local.home, homeResult.merged) ||
+      (!!local.archive && !!archiveMerged && !sameWorldContent(local.archive, archiveMerged)) ||
+      priorityBadgeKey(metadata.value) !== priorityBadgeKey(mergedMetadata.metadata)
+
     return {
       status: 'mergeable',
       plan: {
+        deletions,
+        changesLocal,
         baseSha,
         remoteSha,
         localFingerprint: local.fingerprint,
@@ -453,7 +491,6 @@ export async function applyConflictMerge(
   const headSha = await fetchHeadWithTimeout(settings)
   if (headSha === null) return { status: 'failed', reason: 'remote' }
   if (headSha !== plan.remoteSha) return { status: 'changed', side: 'remote' }
-  const repoName = settings.repoName
   const home = withUnsaveable(plan.home.merged)
   const localChanged = () =>
     readLocal().fingerprint !== plan.localFingerprint || isComposingOnMergedLeaf(plan, home.leaves)
@@ -502,8 +539,6 @@ export async function applyConflictMerge(
     plan.archive?.remote.leaves
   )
   lastKnownCommitSha.value = plan.remoteSha
-  // 比較を通った（欠けが無い）内容にリモートの全件を合わせて保存できた
-  setPersistedCacheComplete(repoName, true)
   lastPulledPushCount.value = plan.home.remote.metadata.pushCount
   isStale.value = false
   refreshDirtyState()

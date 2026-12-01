@@ -2,7 +2,8 @@ import { type Leaf, type StaleCheckResult, buildBlobShaCache } from '../types'
 import type { PullOptions } from '../api'
 import { showPullToast } from '../ui'
 // #321: 競合は全経路共通の resolveConflict（比較 → 自動マージ、できなければダイアログ）を通す
-import { resolveConflict } from './conflict-resolve'
+import { resolveConflict, forgetNotifiedMergeFailure } from './conflict-resolve'
+import { setLocalIncomplete, markLocalSynced } from '../stores/local-completeness'
 import {
   settings,
   notes,
@@ -39,8 +40,8 @@ import {
   restoreFromBackup,
   saveNotes,
   saveLeaves,
-  getPersistedCacheComplete,
-  setPersistedCacheComplete,
+  getPersistedCacheIncomplete,
+  setPersistedCacheIncomplete,
 } from '../data'
 import { executePull, translateGitHubMessage, canSync } from '../api'
 // #254: 添付フローの挿入フェーズ待ち（詳細は insert-phase.ts のモジュールコメント）
@@ -272,11 +273,12 @@ export async function pullFromGitHub(
     // dirtyな状態ではキャッシュを使わない（編集後contentがリモート由来として扱われるのを防止）
     const cachedLeafMap = isDirty.value ? new Map<string, Leaf>() : buildBlobShaCache(backup.leaves)
 
-    // #321: ここから全件の保存が終わるまで、キャッシュは欠けうる。アプリが終了しても次の起動で
-    // 区別できるよう、消す前に記録する（欠けた分を「ローカルで削除」として自動マージしないため）
+    // #321: ここから取得が終わるまで手元は欠けうる。このタブの状態と、アプリが終了しても次の起動で
+    // 区別できる永続の記録を、消す前に残す
     const pullRepoName = settings.value.repoName
-    const cacheCompleteBefore = getPersistedCacheComplete(pullRepoName)
-    setPersistedCacheComplete(pullRepoName, false)
+    const cacheIncompleteBefore = getPersistedCacheIncomplete(pullRepoName)
+    setPersistedCacheIncomplete(pullRepoName, true)
+    setLocalIncomplete(true)
 
     // 重要: GitHubが唯一の真実の情報源（Single Source of Truth）
     await clearAllData()
@@ -355,6 +357,9 @@ export async function pullFromGitHub(
     })
 
     if (result.success) {
+      // #321: 手元は全件そろった（下の保存が失敗しても、メモリは完全）
+      markLocalSynced()
+      forgetNotifiedMergeFailure()
       appState.isPullCompleted = true
       appState.selectedIndexLeft = 0
       appState.selectedIndexRight = 0
@@ -412,7 +417,7 @@ export async function pullFromGitHub(
         console.error('Failed to persist leaves:', leavesResult.reason)
       }
       if (notesResult.status === 'fulfilled' && leavesResult.status === 'fulfilled') {
-        setPersistedCacheComplete(pullRepoName, true)
+        setPersistedCacheIncomplete(pullRepoName, false)
       }
 
       await tick()
@@ -458,7 +463,9 @@ export async function pullFromGitHub(
         console.log('Pull failed, restoring from backup...')
         try {
           await restoreFromBackup(backup)
-          setPersistedCacheComplete(pullRepoName, cacheCompleteBefore)
+          setPersistedCacheIncomplete(pullRepoName, cacheIncompleteBefore)
+          // 手元もバックアップ（＝Pull 前のキャッシュ）に戻すので、状態も同じに戻る
+          setLocalIncomplete(cacheIncompleteBefore)
           notes.value = backup.notes
           leaves.value = backup.leaves
           appActions.rebuildLeafStats(backup.leaves, backup.notes)
@@ -472,13 +479,14 @@ export async function pullFromGitHub(
         }
       } else if (hasBackupData && isInitialStartup) {
         // 初回Pull失敗: メモリにはリストアしない（UIはガラス状を維持）が、
-        // IndexedDBにはバックアップを書き戻す（次回PullのblobSHAキャッシュを保全）
+        // IndexedDBにはバックアップを書き戻す（次回PullのblobSHAキャッシュを保全）。
+        // #321: メモリは取得できた分のままで、編集があれば自動保存が IndexedDB を部分的な内容で
+        // 上書きするので、「欠けうる」の状態と記録は戻さない（次に Pull が成功するまで）
         console.log(
           `Initial pull failed, restoring IndexedDB for cache (${backup.notes.length} notes, ${backup.leaves.length} leaves, UI remains locked)`
         )
         try {
           await restoreFromBackup(backup)
-          setPersistedCacheComplete(pullRepoName, cacheCompleteBefore)
         } catch (err) {
           console.error('Failed to restore IndexedDB for cache:', err)
         }

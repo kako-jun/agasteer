@@ -7,7 +7,13 @@ import {
   setPushToastCountdown,
 } from '../ui'
 // #321: 競合は全経路共通の resolveConflict（比較 → 自動マージ、できなければダイアログ）を通す
-import { resolveConflict } from './conflict-resolve'
+import { resolveConflict, forgetNotifiedMergeFailure } from './conflict-resolve'
+// #321: 聞かずに送ってよい内容かの状態と、自動 Push の停止
+import {
+  autoPushPauseReason,
+  takeAutoPushPauseNotice,
+  markLocalSynced,
+} from '../stores/local-completeness'
 import {
   settings,
   notes,
@@ -35,7 +41,13 @@ import {
   tryRescueStalePush,
   waitForRehydrate,
 } from '../stores'
-import { setPushInFlightAt, getPersistedCacheComplete } from '../data'
+import {
+  setPushInFlightAt,
+  getPersistedCacheIncomplete,
+  setPersistedCacheIncomplete,
+  saveNotes,
+  saveLeaves,
+} from '../data'
 // fetchRemotePushCount は Push 成功後の lastPulledPushCount 更新（統計表示用）で
 // 直接使うため残す。衝突ダイアログ内での pushCount/SHA 表示は showConflictDialog に集約済み。
 import { executePush, translateGitHubMessage, canSync, fetchRemotePushCount } from '../api'
@@ -76,20 +88,31 @@ class PushTimeoutError extends Error {
  */
 let pushProgressGeneration = 0
 
+/** #321: Push 成功後、キャッシュが欠けうるという記録が残っていれば、保存し直して解く */
+async function recoverPersistedCache(): Promise<void> {
+  const repoName = settings.value.repoName
+  if (!getPersistedCacheIncomplete(repoName)) return
+  try {
+    await Promise.all([saveNotes(notes.value), saveLeaves(leaves.value)])
+    setPersistedCacheIncomplete(repoName, false)
+  } catch (e) {
+    console.error('Failed to persist cache after push:', e)
+  }
+}
+
 /**
  * pushToGitHub のオプション（#235）
  */
 export interface PushToGitHubOptions {
   /**
-   * stale check が check_failed（ネットワーク断・認証エラー等で判定不能）の
-   * とき Push を中止する。
-   *
-   * 手動 Push（既定 false）は「ユーザーが押した」意思を尊重してそのまま
-   * 続行するが、auto-push は無人発火なので中止し、オフライン中に 42 秒ごとの
-   * エラートースト連発になるのを防ぐ（自前 stale check を preflight に
-   * 一本化した後も、旧来の「check_failed は静かにスキップ」挙動を維持する）。
+   * 誰も操作していない Push（auto-push と、その中の再実行）。次の3つを行う:
+   * - stale check が check_failed（ネットワーク断・認証エラー等で判定不能）なら中止する。
+   *   手動 Push は「ユーザーが押した」意思を尊重してそのまま続行するが、auto-push は無人発火なので
+   *   中止し、オフライン中に 42 秒ごとのエラートースト連発になるのを防ぐ（#235）
+   * - 聞かずに送ってはいけない状態（local-completeness.ts）なら中止し、一度だけ知らせる（#321）
+   * - 同じ反映失敗の通知を繰り返さない（#321）
    */
-  abortIfStaleCheckFailed?: boolean
+  unattended?: boolean
   /** #321: 自動マージして Push をやり直した回数。内部の再実行でだけ渡す */
   autoMergeCount?: number
 }
@@ -131,13 +154,15 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
   )
     return
 
-  // #321: Pull が完了していないキャッシュ（再起動後に部分的な内容を開いた状態）は、Push すると
-  // 欠けたファイルがリモートから消える。無人の自動 Push はしない
-  if (
-    options?.abortIfStaleCheckFailed &&
-    getPersistedCacheComplete(settings.value.repoName) === false
-  )
+  // #321: 欠けうる内容や、利用者が反映をキャンセルした削除を、無人で送らない
+  const pauseReason = options?.unattended ? autoPushPauseReason() : null
+  if (pauseReason) {
+    if (takeAutoPushPauseNotice(pauseReason)) {
+      showPushCompletionToast($_(`toast.autoPushPaused.${pauseReason}`), 'error')
+      recordDiag('auto-push-paused', { reason: pauseReason })
+    }
     return
+  }
 
   // 即座にロック取得（この後の非同期処理中にPullが開始されるのを防止）
   // 不変条件: ロック取得は canSync 直後・全 await の前に行う。
@@ -148,7 +173,7 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
   // #317: Push の開始（件数は整数のみ。タイトル・パス等は記録しない）
   recordDiag('push-start', {
     dirty: isDirty.value,
-    auto: options?.abortIfStaleCheckFailed === true,
+    auto: options?.unattended === true,
     noteCount: notes.value.length,
     leafCount: leaves.value.length,
   })
@@ -193,7 +218,7 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
     const staleResult = await executeStaleCheck(settings.value, lastKnownCommitSha.value)
 
     // #235: 無人発火（auto-push）経路では、判定不能のまま Push を強行しない
-    if (staleResult.status === 'check_failed' && options?.abortIfStaleCheckFailed) {
+    if (staleResult.status === 'check_failed' && options?.unattended) {
       console.warn('Push aborted: stale check failed', staleResult.reason)
       return
     }
@@ -219,14 +244,14 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         )
         // #321: 比較 → 自動マージ（できなければダイアログ）を全経路共通の resolveConflict で
         // 行う。診断情報（ローカル/リモートのpushCount・SHA）はダイアログ側で付与される
-        const autoMergeCount = options?.autoMergeCount ?? 0
+        const attempts = { used: options?.autoMergeCount ?? 0 }
         const resolution = await resolveConflict({
           kind: 'stale-push',
           staleResult,
           localPushCount: metadata.value.pushCount,
           settings: settings.value,
-          autoMergeCount,
-          unattended: options?.abortIfStaleCheckFailed === true,
+          attempts,
+          unattended: options?.unattended === true,
         })
 
         if (resolution === 'merged') {
@@ -234,15 +259,15 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
           // 誰も操作していないので、無人発火かどうか（options）は引き継ぐ
           isPushing.value = false
           return appActions.pushToGitHub({
-            abortIfStaleCheckFailed: options?.abortIfStaleCheckFailed,
-            autoMergeCount: autoMergeCount + 1,
+            unattended: options?.unattended,
+            autoMergeCount: attempts.used,
           })
         } else if (resolution === 'pull') {
           // Pull first: isPushingロックを解放してPull→Push
           isPushing.value = false
           await pullFromGitHub(false)
           // Pull後に再度Push（再帰呼び出し）
-          // options（abortIfStaleCheckFailed）を引き継がないのは意図的: ダイアログを操作した時点で有人操作なので、再Pushは手動Push相当の既定値で続行する（#235）
+          // options（unattended）を引き継がないのは意図的: ダイアログを操作した時点で有人操作なので、再Pushは手動Push相当の既定値で続行する（#235）
           return appActions.pushToGitHub()
         } else if (resolution !== 'push') {
           // cancel / null（モーダル外クリック等）/ マージ反映の失敗（何も進めていない）
@@ -430,6 +455,12 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
 
     // Push成功時の後処理
     if (result.variant === 'success') {
+      // #321: リモートと手元が揃った。停止を解き、キャッシュの記録が残っていれば今の内容を
+      // 保存し直してから解く（保存できなければ残し、次の起動で Pull し直す）
+      forgetNotifiedMergeFailure()
+      markLocalSynced()
+      await recoverPersistedCache()
+
       recordDiag('push-success', {
         commitSha: result.commitSha ?? null,
         parentSha: result.parentSha ?? null,

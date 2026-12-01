@@ -25,6 +25,9 @@ const h = vi.hoisted(() => {
     isPushingBackground: s(false),
     isStructureDirty: s(false),
     getPersistedDirtyFlag: vi.fn(() => true),
+    getPersistedCacheIncomplete: vi.fn((): boolean | undefined => false),
+    getPersistedLastPulledPushCount: vi.fn((): number | null => null),
+    getPersistedMetadata: vi.fn(async (): Promise<unknown> => null),
     rebuild: vi.fn(),
     getPushInFlightAt: vi.fn((): number | undefined => undefined),
     executeStaleCheck: vi.fn(async (): Promise<unknown> => ({ status: 'up_to_date' })),
@@ -75,8 +78,8 @@ vi.mock('./ui', () => ({
 
 // data 層: リポ設定済み（token/repoName あり）で起動し、full pull 経路に入らせる。
 vi.mock('./data', () => ({
-  getPersistedCacheComplete: vi.fn(() => true),
-  setPersistedCacheComplete: vi.fn(),
+  getPersistedCacheIncomplete: h.getPersistedCacheIncomplete,
+  setPersistedCacheIncomplete: vi.fn(),
   loadSettings: vi.fn(async () => ({
     locale: 'en',
     theme: 'dark',
@@ -90,8 +93,8 @@ vi.mock('./data', () => ({
   loadNotes: vi.fn(async () => CACHED_NOTES),
   loadLeaves: vi.fn(async () => CACHED_LEAVES),
   loadOfflineLeaf: vi.fn(async () => null),
-  getPersistedLastPulledPushCount: vi.fn(() => null),
-  getPersistedMetadata: vi.fn(async () => PERSISTED_METADATA),
+  getPersistedLastPulledPushCount: h.getPersistedLastPulledPushCount,
+  getPersistedMetadata: h.getPersistedMetadata,
   shouldShowPwaInstallBanner: vi.fn(() => false),
   setCurrentRepo: vi.fn(async () => {}),
   syncRepoNameCache: vi.fn(),
@@ -171,7 +174,6 @@ vi.mock('./utils', () => ({
   PRIORITY_LEAF_ID: 'priority',
   OFFLINE_LEAF_ID: 'offline',
 }))
-vi.mock('./startup-cache', () => ({ shouldUseStartupCache: vi.fn(() => false) }))
 vi.mock('./actions/conflict-dialog', () => ({ showConflictDialog: vi.fn() }))
 vi.mock('./actions/conflict-resolve', () => ({
   resolveConflict: h.resolveConflict,
@@ -236,6 +238,9 @@ beforeEach(() => {
   h.getPersistedDirtyFlag.mockReturnValue(true)
   h.rebuild.mockImplementation(() => {})
   h.getPushInFlightAt.mockReturnValue(undefined)
+  h.getPersistedCacheIncomplete.mockReturnValue(false)
+  h.getPersistedLastPulledPushCount.mockReturnValue(null)
+  h.getPersistedMetadata.mockResolvedValue(PERSISTED_METADATA)
   h.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
   h.applyStaleResult.mockReturnValue('up-to-date')
   h.resolveConflict.mockResolvedValue('cancel')
@@ -262,6 +267,61 @@ afterEach(() => {
   delete (document as { visibilityState?: unknown }).visibilityState
   vi.unstubAllGlobals()
   vi.resetModules()
+})
+
+describe('#321 欠けうるキャッシュの起動', () => {
+  /** 同期済みとして full pull を省ける条件（clean・up_to_date・metadata と pushCount あり） */
+  function cleanCache(incomplete: boolean) {
+    h.getPersistedDirtyFlag.mockReturnValue(false)
+    h.getPersistedLastPulledPushCount.mockReturnValue(7)
+    h.getPersistedCacheIncomplete.mockReturnValue(incomplete)
+  }
+
+  it('完全なキャッシュは full pull を省く', async () => {
+    cleanCache(false)
+    const { initApp } = await import('./app-state.svelte')
+    const { initStoreEffects } = await import('./stores')
+    const deps = makeDeps(async () => {})
+    track(initApp(deps))
+    await vi.waitFor(() => expect(initStoreEffects).toHaveBeenCalled())
+    expect(deps.pullFromGitHub).not.toHaveBeenCalled()
+  })
+
+  it('未完了の記録があるキャッシュは full pull を省かない', async () => {
+    cleanCache(true)
+    const { initApp } = await import('./app-state.svelte')
+    const deps = makeDeps(async () => {})
+    track(initApp(deps))
+    await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
+  })
+
+  it.each([
+    [true, true],
+    [false, false],
+  ])(
+    '先読み込みしたキャッシュの記録(%s)を、このタブのメモリの状態にする',
+    async (record, expected) => {
+      h.getPersistedCacheIncomplete.mockReturnValue(record)
+      const { initApp } = await import('./app-state.svelte')
+      const { isLocalIncomplete } = await import('./stores/local-completeness')
+      const deps = makeDeps(async () => {})
+      track(initApp(deps))
+      await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
+      expect(isLocalIncomplete()).toBe(expected)
+    }
+  )
+})
+
+describe('#321 metadata の無いキャッシュ', () => {
+  it('リーフがあるのに metadata が無ければ欠けうる扱い（既定の metadata で Priority バッジを消さない）', async () => {
+    h.getPersistedMetadata.mockResolvedValue(null)
+    const { initApp } = await import('./app-state.svelte')
+    const { isLocalIncomplete } = await import('./stores/local-completeness')
+    const deps = makeDeps(async () => {})
+    track(initApp(deps))
+    await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
+    expect(isLocalIncomplete()).toBe(true)
+  })
 })
 
 describe('#321 起動時の先読み込み', () => {
@@ -332,10 +392,12 @@ describe('#321 push-hang の競合解決中のロック', () => {
     h.getPersistedDirtyFlag.mockReturnValue(false)
     const { initApp } = await import('./app-state.svelte')
     let pushingDuringResolve: boolean | undefined
-    h.resolveConflict.mockImplementation(async () => {
+    h.resolveConflict.mockImplementation((async (params: { attempts?: { used: number } }) => {
       pushingDuringResolve = h.isPushing.value
+      // 実物は反映を試すたびに回数を増やす。2回試して反映した想定
+      if (params.attempts && resolution === 'merged') params.attempts.used += 2
       return resolution
-    })
+    }) as never)
     const deps = makeDeps(async () => {})
     track(initApp(deps))
     await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
@@ -365,8 +427,8 @@ describe('#321 push-hang の競合解決中のロック', () => {
 
     // 自動マージ後の Push は誰も操作していないので、状態不明なら強行しない
     expect(deps.pushToGitHub).toHaveBeenCalledWith({
-      abortIfStaleCheckFailed: true,
-      autoMergeCount: 1,
+      unattended: true,
+      autoMergeCount: 2,
     })
     expect(h.resolveConflict).toHaveBeenCalledWith(expect.objectContaining({ kind: 'push-hang' }))
     expect(pushingDuringResolve()).toBe(true)

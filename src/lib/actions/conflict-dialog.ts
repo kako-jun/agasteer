@@ -8,7 +8,7 @@ import { _ } from '../i18n'
 // #317: バグレポート用診断ログ（記録専用）
 import { recordDiag } from '../diagnostics/record'
 // #321: 3方向マージの比較結果
-import type { MergeAnalysis, WorldConflict } from './conflict-merge'
+import type { MergeAnalysis, MergeDeletion, WorldConflict } from './conflict-merge'
 
 /**
  * 衝突ダイアログの種別
@@ -333,4 +333,46 @@ export async function showConflictDialog(
     choice: choice === 'pull' || choice === 'push' ? choice : 'cancel',
   })
   return choice
+}
+
+/** 削除されるものの一覧（全件。省略しない。詳細欄はスクロールできる） */
+function formatDeletions(deletions: readonly MergeDeletion[], $_: Translate): string {
+  return deletions
+    .map((d) => {
+      const name =
+        d.kind === 'note' ? $_('modal.deleteMergeNote', { values: { path: d.path } }) : d.path
+      return d.world === 'archive' ? `${$_('modal.mergeArchive')}: ${name}` : name
+    })
+    .join('\n')
+}
+
+/**
+ * #321: 手元の削除がリモートに反映されるマージの確認。全経路と自動 Push で同じ。
+ * 確認ボタンを押した場合だけ true（キャンセル・外側クリックは false＝何も変更しない）。
+ */
+export async function showDeletionConfirm(
+  kind: ConflictDialogKind,
+  deletions: readonly MergeDeletion[]
+): Promise<boolean> {
+  const $_ = get(_) as Translate
+  const body =
+    $_('modal.deleteMergeBody', { values: { count: deletions.length } }) +
+    '\n\n' +
+    $_('modal.deleteMergeCancelNote')
+  const choice = await choiceAsync(
+    body,
+    [
+      { label: $_('modal.deleteMergeButton'), value: 'merge-delete', variant: 'primary' },
+      { label: $_('modal.cancel'), value: 'cancel', variant: 'cancel' },
+    ],
+    'center',
+    formatDeletions(deletions, $_)
+  )
+  const confirmed = choice === 'merge-delete'
+  recordDiag('delete-confirm', {
+    dialogKind: kind,
+    count: deletions.length,
+    result: confirmed ? 'confirmed' : 'cancel',
+  })
+  return confirmed
 }

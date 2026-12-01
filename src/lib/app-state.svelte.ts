@@ -84,8 +84,9 @@ import {
   setCurrentRepo,
   syncRepoNameCache,
   getPushInFlightAt,
-  getPersistedCacheComplete,
+  getPersistedCacheIncomplete,
 } from './data'
+import { resetLocalCompleteness } from './stores/local-completeness'
 import { shouldUseStartupCache, type PersistedStartupCache } from './startup-cache'
 import {
   applyTheme,
@@ -846,7 +847,7 @@ export function initApp(deps: InitAppDeps): () => void {
         await flushPendingSaves()
         return {
           wasDirty: getPersistedDirtyFlag(),
-          incomplete: getPersistedCacheComplete(settings.value.repoName) === false,
+          incomplete: getPersistedCacheIncomplete(settings.value.repoName),
           notes: await loadNotes(),
           leaves: await loadLeaves(),
           metadata: await getPersistedMetadata(),
@@ -866,6 +867,11 @@ export function initApp(deps: InitAppDeps): () => void {
       ): Promise<number> => {
         notes.value = cache.notes
         leaves.value = cache.leaves
+        // #321: このタブのメモリの状態を、読み込んだキャッシュに合わせる。metadata が無いのに
+        // リーフがある場合も欠けとして扱う（既定の metadata でマージすると Priority バッジが消える）
+        resetLocalCompleteness(
+          cache.incomplete === true || (cache.metadata === null && cache.leaves.length > 0)
+        )
         // #168: pull スキップ経路でホーム右下のリーフ数・文字数が 0 のままに
         // ならないよう、pull 完了経路と同じ集計をここで通す。
         leafStatsStore.rebuild(cache.leaves, cache.notes)
@@ -1121,12 +1127,14 @@ export function initApp(deps: InitAppDeps): () => void {
     isPushing.value = true
     resolvingPushHang = true
     let resolution: Awaited<ReturnType<typeof resolveConflict>>
+    const attempts = { used: 0 }
     try {
       resolution = await resolveConflict({
         kind: 'push-hang',
         staleResult,
         localPushCount: metadata.value.pushCount,
         settings: settings.value,
+        attempts,
       })
     } finally {
       // Push / Pull を呼ぶ前に必ず解放する（それぞれが自分でロックを取る）
@@ -1139,7 +1147,7 @@ export function initApp(deps: InitAppDeps): () => void {
       await deps.pushToGitHub()
     } else if (resolution === 'merged') {
       // 誰も操作していないので、状態を確認できないときは Push を強行しない
-      await deps.pushToGitHub({ abortIfStaleCheckFailed: true, autoMergeCount: 1 })
+      await deps.pushToGitHub({ unattended: true, autoMergeCount: attempts.used })
     }
   }
 
@@ -1350,7 +1358,7 @@ export function initApp(deps: InitAppDeps): () => void {
         try {
           // 無人発火なので check_failed（オフライン等）では Push を強行しない
           // （旧実装の「静かにスキップ」を明示オプションで維持）
-          await deps.pushToGitHub({ abortIfStaleCheckFailed: true })
+          await deps.pushToGitHub({ unattended: true })
         } catch (e) {
           // pushToGitHub は想定外エラーを rethrow する設計（actions/git.ts）。
           // auto-push は fire-and-forget のため unhandledrejection にしない。

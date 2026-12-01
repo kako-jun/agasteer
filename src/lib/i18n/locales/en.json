@@ -269,7 +269,11 @@
     "pushTimeout": "Push response timed out. Watching for the result in the background; sync will recover automatically if it succeeded.",
     "pushLateSuccess": "The delayed push turned out to have succeeded. Sync state recovered.",
     "pushInProgress": "Pushing… don't close or switch apps yet.",
-    "archiveOpenBlocked": "Couldn't open the archive because a sync is in progress"
+    "archiveOpenBlocked": "Couldn't open the archive because a sync is in progress",
+    "autoPushPaused": {
+      "localIncomplete": "Auto-push is paused because the previous Pull did not complete. It resumes after a successful Pull or manual Push.",
+      "deletionDeclined": "Auto-push is paused because you cancelled applying deletions. It resumes after a successful manual Push or Pull."
+    }
   },
   "media": {
     "uploading": "Uploading {name}...",
@@ -338,16 +342,14 @@
     "mergeUnavailable": "Automatic merge is not available: {reason}",
     "mergeReason": {
       "remoteStateUnknown": "Could not check the remote state.",
-      "localIncomplete": "Loading (Pull) has not completed, so some local content may be missing. Overwriting with Push would also remove the missing content from the remote.",
-      "deletionUnverified": "Something was removed locally, but it cannot be confirmed that the local content is complete. Overwriting with Push would also remove it from the remote.",
-      "archiveNotLoaded": "There is an unsaved move to the archive (the archive is not loaded).",
+      "localIncomplete": "The previous load (Pull) did not complete, so some local content may be missing or outdated. Automatic merge and auto-push are paused. They resume after a successful Pull (local changes are lost). A manual Push makes the local content the remote content, removing whatever is missing.",
+      "archiveNotLoaded": "There is an unsaved move to the archive (the archive is not loaded). Overwriting with Push now removes the moved items from the remote.",
       "baseUnavailable": "Could not get the common base (the last synced commit).",
       "remoteUnavailable": "Could not get the latest remote content.",
       "untracked": "The common base has files without a recorded ID (for example, files added outside the app).",
       "tooLarge": "The repository is too large to compare.",
       "rateLimited": "The GitHub API rate limit has been reached.",
       "failed": "An error occurred while comparing.",
-      "localEmpty": "The local notes or leaves are empty, so it cannot be told whether they were deleted on purpose.",
       "keepsChanging": "The content kept changing during comparison. Choose Cancel to compare again on the next sync.",
       "metadataInvalid": "metadata.json is broken, so the comparison is not possible.",
       "archiveOutOfDate": "The loaded archive is from a different point than the last sync (reopen the archive, or resolve it the usual way).",
@@ -373,7 +375,11 @@
     "mergeMoreConflicts": "{count} more",
     "mergeArchive": "Archive",
     "mergeRoot": "(root)",
-    "mergeDone": "Automatically merged both changes.",
+    "mergeDone": "Automatically merged the remote changes.",
+    "deleteMergeBody": "Some items were deleted locally ({count}). Merging also deletes the notes and leaves below from the remote.",
+    "deleteMergeCancelNote": "Choosing \"Cancel\" changes nothing.",
+    "deleteMergeButton": "Merge, including deletions",
+    "deleteMergeNote": "{path} (note)",
     "mergeApplyFailed": "Could not check the remote state, so nothing was merged.",
     "mergeSaveFailed": "Could not save the merged result, so nothing was merged.",
     "cancel": "Cancel",

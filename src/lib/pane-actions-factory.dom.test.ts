@@ -379,11 +379,11 @@ describe('handleCloseSettings はフラグを冒頭で退避してクリアす�
 })
 
 // initApp の deps と appActions に渡るのはこの pushToGitHub。引数を落とすと、自動 Push の
-// abortIfStaleCheckFailed と自動マージの回数上限が実アプリでだけ効かなくなる（#321）
+// unattended と自動マージの回数上限が実アプリでだけ効かなくなる（#321）
 describe('pushToGitHub はオプションを actions へ渡す (#321)', () => {
-  it('abortIfStaleCheckFailed と autoMergeCount がそのまま届く', async () => {
+  it('unattended と autoMergeCount がそのまま届く', async () => {
     const { pushToGitHub } = await import('./pane-actions-factory.svelte')
-    const options = { abortIfStaleCheckFailed: true, autoMergeCount: 2 }
+    const options = { unattended: true, autoMergeCount: 2 }
     await pushToGitHub(options)
     expect(mocks.pushToGitHub).toHaveBeenCalledWith(options)
   })

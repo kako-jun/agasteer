@@ -270,7 +270,11 @@
     "pushTimeout": "Pushの応答が途切れました。裏で結果を見届け、成功していれば自動で回復します",
     "pushLateSuccess": "遅れていたPushの成功を確認しました。同期状態を回復しました",
     "pushInProgress": "Push中。アプリの切り替えや終了はしないでください",
-    "archiveOpenBlocked": "同期中のためアーカイブを開けませんでした"
+    "archiveOpenBlocked": "同期中のためアーカイブを開けませんでした",
+    "autoPushPaused": {
+      "localIncomplete": "前回の Pull が完了していないため、自動 Push を止めています。Pull か手動の Push が成功すると再開します。",
+      "deletionDeclined": "削除の反映をキャンセルしたため、自動 Push を止めています。手動の Push か Pull が成功すると再開します。"
+    }
   },
   "media": {
     "uploading": "{name} をアップロード中...",
@@ -339,16 +343,14 @@
     "mergeUnavailable": "自動マージは使えません: {reason}",
     "mergeReason": {
       "remoteStateUnknown": "リモートの状態を確認できませんでした。",
-      "localIncomplete": "ローカルの読み込み（Pull）が完了していないため、手元の内容が欠けている可能性があります。Pushで上書きすると、欠けた分はリモートからも消えます。",
-      "deletionUnverified": "手元で削除されたものがありますが、手元の内容がそろっていると確認できません。Pushで上書きするとリモートからも消えます。",
-      "archiveNotLoaded": "未保存のアーカイブ移動があります（アーカイブが読み込まれていません）。",
+      "localIncomplete": "前回の読み込み（Pull）が完了していないため、手元の内容が欠けていたり古かったりする可能性があります。この状態では自動マージと自動 Push を止めています。Pull が成功すると元に戻ります（手元の変更は失われます）。手動で Push すると手元の内容がそのままリモートになり、欠けた分は消えます。",
+      "archiveNotLoaded": "未保存のアーカイブ移動があります（アーカイブが読み込まれていません）。このまま Push で上書きすると、移動したものはリモートから消えます。",
       "baseUnavailable": "共通の基準（最後に同期したコミット）を取得できませんでした。",
       "remoteUnavailable": "リモートの最新の内容を取得できませんでした。",
       "untracked": "共通の基準に、IDの記録がないファイルがあります（アプリの外で追加したファイルなど）。",
       "tooLarge": "リポジトリが大きすぎて比較できません。",
       "rateLimited": "GitHub APIの利用上限に達しています。",
       "failed": "比較中にエラーが発生しました。",
-      "localEmpty": "手元のノートやリーフが空のため、削除した結果かどうかを判断できません。",
       "keepsChanging": "比較のたびに内容が変わりました。キャンセルすると、次の同期でもう一度比較します。",
       "metadataInvalid": "metadata.json が壊れているため比較できません。",
       "archiveOutOfDate": "読み込み済みのアーカイブが、最後に同期した時点と別の時点の内容です（アーカイブを開き直すか、従来の方法で解決してください）。",
@@ -374,7 +376,11 @@
     "mergeMoreConflicts": "ほか{count}件",
     "mergeArchive": "アーカイブ",
     "mergeRoot": "（ルート）",
-    "mergeDone": "両方の変更を自動でマージしました。",
+    "mergeDone": "リモートの変更を自動でマージしました。",
+    "deleteMergeBody": "手元で削除したものがあります（{count}件）。マージすると、下のノートやリーフはリモートからも削除されます。",
+    "deleteMergeCancelNote": "「キャンセル」を選ぶと何も変更しません。",
+    "deleteMergeButton": "削除も反映してマージ",
+    "deleteMergeNote": "{path}（ノート）",
     "mergeApplyFailed": "リモートの状態を確認できなかったため、マージしませんでした。",
     "mergeSaveFailed": "マージ結果を保存できなかったため、マージしませんでした。",
     "cancel": "キャンセル",
