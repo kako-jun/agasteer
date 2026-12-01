@@ -102,7 +102,8 @@ since the last sync (the common base).
 - If the check or the save after the comparison fails, nothing is merged and you are told. Your local changes stay
 - This works the same way wherever a conflict happens (manual push, auto-push, pull, the startup unsaved-change check,
   and after a Push stopped responding). Merging in the startup check brings in the remote changes and keeps your local changes unsaved (same as Pull)
-- The merged result also appears in the leaf you are editing. If lines above the cursor are added or removed, the cursor position may shift
+- The merged result also appears in the leaf you are editing. If lines above the cursor are added or removed, the cursor position may shift.
+  Undo (Ctrl+Z) does not revert a merge. In a leaf whose text was changed by a merge, earlier typing can no longer be undone either
 
 ---
 
