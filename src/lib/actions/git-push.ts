@@ -99,7 +99,8 @@ let pushProgressGeneration = 0
  * rehydrate まで同じリポ）
  */
 async function recoverPersistedCache(repoName: string): Promise<void> {
-  // 下ろすのは cacheBroken だけ。pulledOnce は Pull の成功でしか立たない
+  // ここで下ろすのは cacheBroken だけ。pulledOnce は Pull の成功と、dirty でない Push の成功（下の
+  // 成功時の後処理）で立つ
   if (!getPersistedCacheState(repoName).cacheBroken) return
   try {
     await Promise.all([
@@ -534,6 +535,9 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         // #332 B: Push が成功し、Push 中に内容が変わってもいない（固定 snapshot との差が無い）なら、
         // リモートは端末の内容そのもの。記録のない端末も完全扱いにする（次の手動 Push は聞かない）。
         // 変更なしで終わった場合（この分岐の外）や、Push 中に編集があった場合は立てない
+        // markLocalPulled は名前こそ Pull だが、「pulledOnce を立て cacheBroken を下ろす（＝端末の内容が
+        // リモートと同じで完全）」という状態の遷移そのものを使っている。Push の成功後は、リモートは
+        // 端末の固定 snapshot そのものなので、同じ状態になる
         if (!isDirty.value) {
           markLocalPulled()
           setPersistedPulledOnce(pushRepoName)

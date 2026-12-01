@@ -432,9 +432,10 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
   やり直した Push がまた確認を出す。Push で上書き → そのまま送る。キャンセル（モーダル外クリックも）→ 何も変わらない
 - 自動マージは `incomplete` / `unknown` を許さない（`localIncomplete` / `completenessUnknown`）ので、この経路でマージ反映にはならない
 - stale の救済（`tryRescueStalePush`）で stale を打ち消した後も、`complete` でなければ確認する
-- 無人の自動 Push は変えない: `incomplete` は止める、`unknown` は今までどおり送る、`check_failed` は中止する
+- 無人の自動 Push の送る・止める判定は変えない: `incomplete` は止める、`unknown` は今までどおり送る、`check_failed` は中止する。ただし、`unknown` の端末で無人の自動 Push が成功すると、手動 Push と同じく `complete` になる（下の項。成功した Push の後、リモートは端末の固定 snapshot そのものになるため）
 - `complete` でなければ Pull は「変更なし」で早期終了しない（上記）
 - Push の成功（手動・無人の自動とも）の後は、リモートが端末の内容そのものなので `pulledOnce`（永続の記録も）を立てて `complete` にする。次の手動 Push は聞かない。
+  安全面の根拠は、成功した Push の後、リモートは端末の固定 snapshot そのものになること。実装では `markLocalPulled()` を、Pull 専用でなく「完全な状態への遷移」として使う。
   立てないのは、失敗した Push・変更なしで終わった Push（`github.noChanges`）・Push 中に端末の内容が変わった Push（固定 snapshot との差が残り dirty）
 - 編集（未 Push の変更）がある端末で「Pull でリモートを取得」を選ぶと、`pullFromGitHub` が `pull-dirty` の確認（Pull でローカルを上書き / Push / キャンセル）を
   続けて出す（編集を黙って失わないため飛ばさない。編集を残したままリモートを取り込む道は今は無い）。そのキャンセルでも Pull 後の Push のやり直しは走るので、
