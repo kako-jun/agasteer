@@ -93,7 +93,7 @@ since the last sync (the common base).
 - If one side rewrote a leaf very heavily and the other side also edited it, it is treated as a conflict for safety, even when the edits are far apart
 - **If the comparison is not possible** (the last synced content cannot be fetched, the network failed or took too long,
   there are files added outside the app, the loaded archive is newer than the last sync, the previous Pull did not complete,
-  no Pull has succeeded yet since the app update, the local notes or leaves are empty, or the app was reopened after an unsaved move to the archive), the reason is shown and you choose in the confirmation dialog
+  no Pull has loaded the remote content since the app update, the local notes or leaves are empty, or the app was reopened after an unsaved move to the archive), the reason is shown and you choose in the confirmation dialog
 - If another device pushed, or your local content changed, after the comparison, it compares again.
   If the content keeps changing, the confirmation dialog appears. Choose "Cancel" to compare again on the next sync
 - If the check or the save after the comparison fails, nothing is merged and you are told. Your local changes stay
@@ -102,12 +102,14 @@ since the last sync (the common base).
 - The merged result also appears in the leaf you are editing. If lines above the cursor are added or removed, the cursor position may shift.
   Undo (Ctrl+Z) does not revert a merge. In a leaf whose text was changed by a merge, earlier typing can no longer be undone or redone
 
-#### After an App Update, Before the First Pull
+#### After an App Update, Before a Pull Has Loaded the Remote Content
 
-On a device you used before this update, there is no record yet that its content is complete. Until one Pull succeeds, nothing is merged
-automatically, and you choose in the confirmation dialog as before. Every choice lets you move on. If you choose Pull and it succeeds,
-automatic merge is available from then on. If you overwrite with Push, the next conflict shows the dialog again. When you have no unsaved
-changes and a change from another device is found, the app pulls automatically, which also enables it. Auto-push keeps working as before
+On a device you used before this update, there is no record yet that its content is complete. Until one Pull that loads the remote content
+succeeds, nothing is merged automatically, and you choose in the confirmation dialog as before. Every choice lets you move on. If you choose Pull
+in that dialog and it succeeds, automatic merge is available from then on. If you overwrite with Push, the next conflict shows the dialog again.
+When you have no unsaved changes and a change from another device is found, the app pulls automatically, which also enables it. Pressing the Pull
+button when nothing has changed elsewhere only shows that there are no changes and loads nothing, so it does not count. Auto-push keeps working
+as before
 
 #### When the Previous Pull Did Not Complete
 

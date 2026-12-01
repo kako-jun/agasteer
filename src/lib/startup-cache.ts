@@ -1,4 +1,3 @@
-import type { CacheRecord } from './data/storage'
 import type { Leaf, Metadata, Note, StaleCheckResult } from './types'
 
 export interface PersistedStartupCache {
@@ -7,8 +6,9 @@ export interface PersistedStartupCache {
   metadata: Metadata | null
   lastPulledPushCount: number | null
   wasDirty: boolean
-  /** PerRepoState.cacheIncomplete（CacheRecord。無し=分からない。#321） */
-  cacheRecord?: CacheRecord
+  /** 内容を読む前の時点の PerRepoState.pulledOnce / cacheBroken（#321） */
+  pulledOnce?: boolean
+  cacheBroken?: boolean
 }
 
 export interface StartupCacheDecisionInput {
@@ -32,7 +32,7 @@ export function shouldUseStartupCache(input: StartupCacheDecisionInput): boolean
     input.lastKnownCommitSha !== null &&
     input.staleResult?.status === 'up_to_date' &&
     !input.cache.wasDirty &&
-    !input.cache.cacheRecord &&
+    !input.cache.cacheBroken &&
     input.cache.metadata !== null &&
     input.cache.lastPulledPushCount !== null
   )

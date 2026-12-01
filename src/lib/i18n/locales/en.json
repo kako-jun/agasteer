@@ -356,7 +356,7 @@
       "metadataInvalid": "metadata.json is broken, so the comparison is not possible.",
       "archiveOutOfDate": "The loaded archive is from a different point than the last sync (reopen the archive, or resolve it the usual way).",
       "timeout": "The comparison took too long and was stopped.",
-      "completenessUnknown": "There is no record yet that the content on this device is complete (it dates from before the app update). Automatic merge becomes available after one successful Pull.",
+      "completenessUnknown": "There is no record yet that the content on this device is complete (it dates from before the app update). Automatic merge becomes available after one successful Pull that loads the remote content (a Pull that finds no changes and loads nothing does not count).",
       "localEmpty": "The local notes or leaves are empty, so it cannot be told whether they were deleted or failed to load."
     },
     "mergeKind": {

@@ -21,15 +21,21 @@ const SAVES: [string, string, (s: Storage) => Promise<void>][] = [
 
 let storage: Storage
 
-function seed(record?: unknown, repoName = REPO): void {
+/** このタブ・永続の状態の組（pulledOnce, cacheBroken） */
+const COMPLETE = { pulledOnce: true, cacheBroken: false }
+const UNKNOWN = { pulledOnce: false, cacheBroken: false }
+const BROKEN = { pulledOnce: true, cacheBroken: true }
+const BROKEN_NEVER_PULLED = { pulledOnce: false, cacheBroken: true }
+
+type Seed = { pulledOnce?: boolean; cacheBroken?: boolean }
+
+function seed(record: Seed = {}, repoName = REPO): void {
   localStorage.setItem(
     'agasteer',
     JSON.stringify({
       settings: { repoName },
       globalState: {},
-      byRepo: {
-        [REPO]: { isDirty: true, ...(record === undefined ? {} : { cacheIncomplete: record }) },
-      },
+      byRepo: { [REPO]: { isDirty: true, ...record } },
     })
   )
 }
@@ -46,7 +52,7 @@ function failWrites(storeName: string): void {
   })
 }
 
-const record = () => storage.getPersistedCacheIncomplete(REPO)
+const record = () => storage.getPersistedCacheState(REPO)
 
 beforeEach(async () => {
   localStorage.clear()
@@ -64,34 +70,37 @@ afterEach(() => {
 
 describe.each(SAVES)('%sの保存の失敗', (_label, storeName, save) => {
   it.each([
-    [false, true],
-    [true, true],
-    [undefined, 'noRecord'],
-    ['noRecord', 'noRecord'],
-  ])('記録が %s なら %s にし、失敗は呼び出し元へ返す', async (before, after) => {
-    seed(before)
-    await storage.setCurrentRepo(REPO)
-    failWrites(storeName)
-    await expect(save(storage)).rejects.toBeTruthy()
-    expect(record()).toBe(after)
-  })
+    ['そろっている', COMPLETE, BROKEN],
+    ['欠けうる', BROKEN, BROKEN],
+    ['記録なし', {}, BROKEN_NEVER_PULLED],
+    ['記録なしで欠けうる', BROKEN_NEVER_PULLED, BROKEN_NEVER_PULLED],
+  ])(
+    '%sキャッシュは cacheBroken を立て、pulledOnce は変えず、失敗は呼び出し元へ返す',
+    async (_l, before, after) => {
+      seed(before)
+      await storage.setCurrentRepo(REPO)
+      failWrites(storeName)
+      await expect(save(storage)).rejects.toBeTruthy()
+      expect(record()).toEqual(after)
+    }
+  )
 
-  it('成功した保存は記録に触れない（解くのは全件を保存し直せたとき）', async () => {
-    seed(true)
+  it('成功した保存は記録に触れない（下ろすのは全件を保存し直せたとき）', async () => {
+    seed(BROKEN)
     await storage.setCurrentRepo(REPO)
     await save(storage)
-    expect(record()).toBe(true)
+    expect(record()).toEqual(BROKEN)
   })
 })
 
 describe('記録するリポと、記録の書き込みの失敗', () => {
   it('設定のリポ名が先に切り替わっていても、開いている DB のリポに記録する', async () => {
-    seed(false, 'o/other')
+    seed(COMPLETE, 'o/other')
     await storage.setCurrentRepo(REPO)
     failWrites('leaves')
     await expect(storage.saveLeaves([leaf])).rejects.toBeTruthy()
-    expect(record()).toBe(true)
-    expect(storage.getPersistedCacheIncomplete('o/other')).toBeUndefined()
+    expect(record()).toEqual(BROKEN)
+    expect(storage.getPersistedCacheState('o/other')).toEqual(UNKNOWN)
   })
 
   /** localStorage が満杯: 保存済みより長い値は書けず、同じか短い値は書ける */
@@ -109,24 +118,30 @@ describe('記録するリポと、記録の書き込みの失敗', () => {
     })
   }
 
-  it('localStorage が満杯でも、そろっている記録は「欠けうる」にできる（値が短くなる）', async () => {
-    seed(false)
-    // アプリが一度書いた形（既定値を含む）にしてから満杯にする
-    storage.setPersistedCacheIncomplete(REPO, false)
-    await storage.setCurrentRepo(REPO)
-    failWrites('leaves')
-    fillLocalStorage()
-    await expect(storage.saveLeaves([leaf])).rejects.toBeTruthy()
-    expect(record()).toBe(true)
-  })
+  it.each([
+    ['そろっているキャッシュ', COMPLETE, BROKEN],
+    ['Push で保存し直した記録なしのキャッシュ', UNKNOWN, BROKEN_NEVER_PULLED],
+  ])(
+    'localStorage が満杯でも、%sは欠けうるにできる（false が true になり値が短くなる）',
+    async (_label, before, after) => {
+      seed(before)
+      // アプリが一度書いた形（既定値を含む）にしてから満杯にする
+      storage.setPersistedCacheBroken(REPO, false)
+      await storage.setCurrentRepo(REPO)
+      failWrites('leaves')
+      fillLocalStorage()
+      await expect(storage.saveLeaves([leaf])).rejects.toBeTruthy()
+      expect(record()).toEqual(after)
+    }
+  )
 
-  it('記録を書けなくても、保存の失敗はそのまま返り、記録なしは記録なしのまま', async () => {
-    seed(undefined)
+  it('キーがまだ無いキャッシュは満杯だと書けないが、保存の失敗はそのまま返り、記録なしのまま', async () => {
+    seed()
     storage.setPersistedDirtyFlag(true)
     await storage.setCurrentRepo(REPO)
     failWrites('leaves')
     fillLocalStorage()
     await expect(storage.saveLeaves([leaf])).rejects.toBeTruthy()
-    expect(record()).toBeUndefined()
+    expect(record()).toEqual(UNKNOWN)
   })
 })

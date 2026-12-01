@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 /**
- * #321: キャッシュがそろっているかの記録は3値。「記録が無い」を「そろっている」と読まないこと。
+ * #321: キャッシュの状態は独立した2つの真偽値。記録が無いのは「Pull がまだ無い・欠けていない」。
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import { getPersistedCacheIncomplete, setPersistedCacheIncomplete } from './storage'
+import { getPersistedCacheState, setPersistedCacheBroken, setPersistedPulledOnce } from './storage'
 
-describe('cacheIncomplete の記録', () => {
+const state = (pulledOnce: boolean, cacheBroken: boolean) => ({ pulledOnce, cacheBroken })
+
+describe('pulledOnce / cacheBroken の記録', () => {
   beforeEach(() => localStorage.clear())
 
-  it('更新前から使っているリポ（他の状態だけがある）は、記録なし', () => {
+  it('更新前から使っているリポ（他の状態だけがある）は、どちらも false', () => {
     localStorage.setItem(
       'agasteer',
       JSON.stringify({
@@ -16,14 +18,16 @@ describe('cacheIncomplete の記録', () => {
         byRepo: { 'o/r': { isDirty: true, lastKnownCommitSha: 'x' } },
       })
     )
-    expect(getPersistedCacheIncomplete('o/r')).toBeUndefined()
+    expect(getPersistedCacheState('o/r')).toEqual(state(false, false))
   })
 
-  it('true / false を保存でき、記録なしに戻せる。他のリポに影響しない', () => {
-    for (const value of [true, false, undefined]) {
-      setPersistedCacheIncomplete('o/r', value)
-      expect(getPersistedCacheIncomplete('o/r')).toBe(value)
-    }
-    expect(getPersistedCacheIncomplete('o/other')).toBeUndefined()
+  it('2つは独立に保存でき、他のリポに影響しない', () => {
+    setPersistedCacheBroken('o/r', true)
+    expect(getPersistedCacheState('o/r')).toEqual(state(false, true))
+    setPersistedPulledOnce('o/r')
+    expect(getPersistedCacheState('o/r')).toEqual(state(true, true))
+    setPersistedCacheBroken('o/r', false)
+    expect(getPersistedCacheState('o/r')).toEqual(state(true, false))
+    expect(getPersistedCacheState('o/other')).toEqual(state(false, false))
   })
 })

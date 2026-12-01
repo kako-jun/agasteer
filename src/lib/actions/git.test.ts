@@ -103,8 +103,9 @@ const mocks = vi.hoisted(() => ({
   // #297 S-c: 同期中にリポ切替された場合、予約 pull 開始前に呼ばれる
   rehydrateForRepo: vi.fn(async () => {}),
   restoreStateFromUrl: vi.fn(async () => {}),
-  getPersistedCacheIncomplete: vi.fn((_repo: string): boolean | undefined => false),
-  setPersistedCacheIncomplete: vi.fn(),
+  getPersistedCacheState: vi.fn((_repo: string) => ({ pulledOnce: true, cacheBroken: false })),
+  setPersistedCacheBroken: vi.fn((_repo: string, _value: boolean) => {}),
+  setPersistedPulledOnce: vi.fn((_repo: string) => {}),
   saveArchiveNotes: vi.fn(),
   saveArchiveLeaves: vi.fn(),
 }))
@@ -156,8 +157,9 @@ vi.mock('../data', () => ({
   saveLeaves: mocks.saveLeaves,
   getPushInFlightAt: mocks.getPushInFlightAt,
   setPushInFlightAt: mocks.setPushInFlightAt,
-  getPersistedCacheIncomplete: mocks.getPersistedCacheIncomplete,
-  setPersistedCacheIncomplete: mocks.setPersistedCacheIncomplete,
+  getPersistedCacheState: mocks.getPersistedCacheState,
+  setPersistedCacheBroken: mocks.setPersistedCacheBroken,
+  setPersistedPulledOnce: mocks.setPersistedPulledOnce,
   saveArchiveNotes: mocks.saveArchiveNotes,
   saveArchiveLeaves: mocks.saveArchiveLeaves,
 }))
@@ -1919,8 +1921,14 @@ describe('runPendingRepoSyncIfIdle は保留中の rehydrate を先に行って�
   })
 })
 
-const { resetLocalCompleteness, getLocalCompleteness, isLocalIncomplete, markLocalIncomplete } =
+const { resetLocalCompleteness, getLocalCompleteness, isLocalIncomplete, setLocalCacheBroken } =
   await import('../stores/local-completeness')
+
+/** このタブ・永続の状態の組（pulledOnce, cacheBroken） */
+const COMPLETE = { pulledOnce: true, cacheBroken: false }
+const UNKNOWN = { pulledOnce: false, cacheBroken: false }
+const BROKEN = { pulledOnce: true, cacheBroken: true }
+const BROKEN_NEVER_PULLED = { pulledOnce: false, cacheBroken: true }
 
 describe('競合時の自動マージ (#321)', () => {
   const stale = {
@@ -1946,7 +1954,7 @@ describe('競合時の自動マージ (#321)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    resetLocalCompleteness(false)
+    resetLocalCompleteness(COMPLETE)
     stores.isPulling.value = false
     stores.isPushing.value = false
     stores.isPushingBackground.value = false
@@ -2244,7 +2252,13 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     leaves: [],
     metadata: meta,
   })
-  const records = () => mocks.setPersistedCacheIncomplete.mock.calls.map((c) => c[1])
+  const records = () => mocks.setPersistedCacheBroken.mock.calls.map((c) => c[1])
+  const pulled = () => mocks.setPersistedPulledOnce.mock.calls.length
+  /** 永続の状態とこのタブの状態を同じにする */
+  function load(state: { pulledOnce: boolean; cacheBroken: boolean }) {
+    mocks.getPersistedCacheState.mockReturnValue(state)
+    resetLocalCompleteness(state)
+  }
   const pushed = () => mocks.executePush.mock.calls.length
   const pausedToasts = () =>
     mocks.showPushCompletionToast.mock.calls.filter((c) =>
@@ -2253,7 +2267,6 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    resetLocalCompleteness(false)
     stores.isPulling.value = false
     stores.isPushing.value = false
     stores.isPushingBackground.value = false
@@ -2263,8 +2276,7 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     appState.isPullCompleted = false
     appState.pendingRepoSync = false
     mocks.getPersistedDirtyFlag.mockReturnValue(false)
-    mocks.getPersistedCacheIncomplete.mockReturnValue(false)
-    mocks.setPersistedCacheIncomplete.mockReset()
+    load(COMPLETE)
     mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
     mocks.createBackup.mockResolvedValue({
       notes: [{ id: 'n' }] as never[],
@@ -2292,10 +2304,10 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     await pullFromGitHub(false)
     expect(records()).toEqual([true, false])
     expect(isLocalIncomplete()).toBe(false)
-    expect(mocks.setPersistedCacheIncomplete.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(mocks.setPersistedCacheBroken.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.clearAllData.mock.invocationCallOrder[0]
     )
-    expect(mocks.setPersistedCacheIncomplete.mock.invocationCallOrder[1]).toBeGreaterThan(
+    expect(mocks.setPersistedCacheBroken.mock.invocationCallOrder[1]).toBeGreaterThan(
       mocks.saveLeaves.mock.invocationCallOrder[0]
     )
   })
@@ -2324,17 +2336,41 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     expect(isLocalIncomplete()).toBe(true)
   })
 
+  it('Pull の成功だけが pulledOnce を立てる（保存に失敗しても全件はそろっている）', async () => {
+    load(UNKNOWN)
+    mocks.executePull.mockResolvedValue(ok)
+    mocks.saveLeaves.mockRejectedValue(new Error('quota'))
+    await pullFromGitHub(false)
+    expect(pulled()).toBe(1)
+    expect(getLocalCompleteness()).toBe('complete')
+  })
+
+  it.each(['github.pullIncomplete', 'github.networkError'])(
+    '失敗した Pull（%s）は pulledOnce を立てない',
+    async (message) => {
+      load(UNKNOWN)
+      mocks.executePull.mockResolvedValue(failed(message))
+      await pullFromGitHub(false)
+      expect(pulled()).toBe(0)
+    }
+  )
+
+  // 書き戻した内容は、Pull 前の IndexedDB のキャッシュ。このタブか永続のどちらかが
+  // 欠けうるとしていたら、欠けうるのまま（片方の値で上書きして解かない）
   it.each([
-    [true, 'incomplete'],
-    [false, 'complete'],
-    [undefined, 'unknown'],
+    ['どちらも欠けていない', COMPLETE, COMPLETE, false, 'complete'],
+    ['記録なし', UNKNOWN, UNKNOWN, false, 'unknown'],
+    ['保存の失敗が永続にだけ残る', BROKEN, COMPLETE, true, 'incomplete'],
+    ['このタブだけが欠けうる（metadata が無かった起動）', COMPLETE, BROKEN, true, 'incomplete'],
+    ['記録なしで、このタブだけが欠けうる', UNKNOWN, BROKEN_NEVER_PULLED, true, 'incomplete'],
   ])(
-    '非初回の失敗でバックアップを手元に戻せたら、Pull 前のキャッシュの状態に戻す (%s)',
-    async (before, state) => {
-      mocks.getPersistedCacheIncomplete.mockReturnValue(before)
+    '非初回の失敗でバックアップを手元に戻したら: %s',
+    async (_label, persisted, memory, broken, state) => {
+      mocks.getPersistedCacheState.mockReturnValue(persisted)
+      resetLocalCompleteness(memory)
       mocks.executePull.mockResolvedValue(failed('github.networkError'))
       await pullFromGitHub(false)
-      expect(records()).toEqual([true, before])
+      expect(records()).toEqual([true, broken])
       expect(getLocalCompleteness()).toBe(state)
     }
   )
@@ -2358,7 +2394,7 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
   })
 
   it('欠けうる内容では無人の自動 Push をせず、画面と診断ログに一度だけ知らせる', async () => {
-    markLocalIncomplete()
+    setLocalCacheBroken(true)
     for (let i = 0; i < 3; i++) await pushToGitHub({ unattended: true })
 
     expect(mocks.executeStaleCheck).not.toHaveBeenCalled()
@@ -2372,27 +2408,27 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
 
   // 更新前から使っているキャッシュ。マージはしないが、これまで動いていた自動 Push は止めない
   it('そろっている記録の無いキャッシュは自動 Push を止めず、Push の成功では記録を作らない', async () => {
-    mocks.getPersistedCacheIncomplete.mockReturnValue(undefined)
-    resetLocalCompleteness(undefined)
+    load(UNKNOWN)
 
     await pushToGitHub({ unattended: true })
 
     expect(pushed()).toBe(1)
     expect(pausedToasts()).toBe(0)
     expect(records()).toEqual([])
+    expect(pulled()).toBe(0)
     expect(getLocalCompleteness()).toBe('unknown')
   })
 
-  // 保存の失敗は、記録なしのキャッシュでは 'noRecord' として残る
-  it('記録の無いキャッシュで保存に失敗していたら止め、Push で保存し直せたら記録なしに戻す', async () => {
-    mocks.getPersistedCacheIncomplete.mockReturnValue('noRecord' as never)
-    resetLocalCompleteness('noRecord')
+  // 記録の無い端末が欠けうる状態になった（保存の失敗・metadata の無い起動）後の Push の成功
+  it('記録の無い欠けうるキャッシュは止め、Push で保存し直せても complete にしない', async () => {
+    load(BROKEN_NEVER_PULLED)
     await pushToGitHub({ unattended: true })
     expect(pushed()).toBe(0)
 
     await pushToGitHub()
 
-    expect(records()).toEqual([undefined])
+    expect(records()).toEqual([false])
+    expect(pulled()).toBe(0)
     expect(getLocalCompleteness()).toBe('unknown')
   })
 
@@ -2400,7 +2436,7 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     ['保存し直せたら解く', false, [false]],
     ['アーカイブの保存に失敗したら解かない', true, []],
   ])('Push の後の保存し直しは読み込み済みのアーカイブも含み、%s', async (_l, fails, expected) => {
-    mocks.getPersistedCacheIncomplete.mockReturnValue(true)
+    load(BROKEN)
     stores.isArchiveLoaded.value = true
     mocks.saveArchiveNotes.mockResolvedValue(undefined)
     mocks.saveArchiveLeaves.mockImplementation(async () => {
@@ -2434,20 +2470,20 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
   })
 
   it('記録の無いキャッシュは、Pull が成功すると記録ができる', async () => {
-    mocks.getPersistedCacheIncomplete.mockReturnValue(undefined)
-    resetLocalCompleteness(undefined)
+    load(UNKNOWN)
     mocks.executePull.mockResolvedValue(ok)
 
     await pullFromGitHub(false)
 
     expect(records()).toEqual([true, false])
+    expect(mocks.setPersistedPulledOnce).toHaveBeenCalledExactlyOnceWith('owner/repo')
     expect(getLocalCompleteness()).toBe('complete')
   })
 
   it('背景の Push 中にリポ切替が保留になっても、記録は Push を始めたリポに行う', async () => {
     const original = stores.settings.value
-    mocks.getPersistedCacheIncomplete.mockImplementation(
-      (repo: string) => repo === original.repoName
+    mocks.getPersistedCacheState.mockImplementation((repo: string) =>
+      repo === original.repoName ? BROKEN : COMPLETE
     )
     mocks.executePush.mockImplementation(async () => {
       // 設定のリポ名だけが先に切り替わる（ストアと現在の DB は rehydrate まで元のリポ）
@@ -2458,7 +2494,7 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     await pushToGitHub()
     stores.settings.value = original
 
-    expect(mocks.setPersistedCacheIncomplete.mock.calls).toEqual([[original.repoName, false]])
+    expect(mocks.setPersistedCacheBroken.mock.calls).toEqual([[original.repoName, false]])
   })
 
   it.each([
@@ -2471,8 +2507,7 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
       },
     ],
   ])('%sで自動 Push の停止が解ける', async (_label, recover) => {
-    mocks.getPersistedCacheIncomplete.mockReturnValue(true)
-    markLocalIncomplete()
+    load(BROKEN)
 
     await recover()
 

@@ -72,8 +72,9 @@ vi.mock('./ui', () => ({
 
 // data 層: リポ設定済み（token/repoName あり）で起動し、full pull 経路に入らせる。
 vi.mock('./data', () => ({
-  getPersistedCacheIncomplete: vi.fn(() => false),
-  setPersistedCacheIncomplete: vi.fn(),
+  getPersistedCacheState: vi.fn(() => ({ pulledOnce: true, cacheBroken: false })),
+  setPersistedCacheBroken: vi.fn(),
+  setPersistedPulledOnce: vi.fn(),
   loadSettings: vi.fn(async () => ({
     locale: 'en',
     theme: 'dark',

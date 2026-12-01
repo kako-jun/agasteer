@@ -48,8 +48,10 @@ vi.mock('../data/storage', async (importOriginal) => {
     loadLeaves: mocks.loadLeaves,
     getPersistedCommitSha: mocks.getPersistedCommitSha,
     getPersistedLastPulledPushCount: mocks.getPersistedLastPulledPushCount,
-    getPersistedCacheIncomplete: (repo: string) =>
-      repo === 'repoUnknown' ? undefined : repo === 'repoIncomplete',
+    getPersistedCacheState: (repo: string) => ({
+      pulledOnce: repo !== 'repoUnknown',
+      cacheBroken: repo === 'repoIncomplete',
+    }),
   }
 })
 

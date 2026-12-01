@@ -105,7 +105,7 @@ describe('Pull が完了していないキャッシュ (#321)', () => {
     staleResult: makeStaleResult('up_to_date'),
     cache: {
       wasDirty: false,
-      cacheRecord: incomplete,
+      cacheBroken: incomplete,
       notes: [],
       leaves: [],
       metadata,
@@ -116,24 +116,5 @@ describe('Pull が完了していないキャッシュ (#321)', () => {
   it('同期済みとして full pull を省かない', () => {
     expect(shouldUseStartupCache(input(true))).toBe(false)
     expect(shouldUseStartupCache(input(false))).toBe(true)
-  })
-})
-
-describe('記録なしのキャッシュで保存に失敗していた場合 (#321)', () => {
-  it('同期済みとして full pull を省かない', () => {
-    expect(
-      shouldUseStartupCache({
-        lastKnownCommitSha: 'same-sha',
-        staleResult: makeStaleResult('up_to_date'),
-        cache: {
-          wasDirty: false,
-          cacheRecord: 'noRecord',
-          notes: [],
-          leaves: [],
-          metadata,
-          lastPulledPushCount: 42,
-        },
-      })
-    ).toBe(false)
   })
 })

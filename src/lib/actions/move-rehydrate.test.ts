@@ -122,7 +122,11 @@ vi.mock('../ui', () => ({
   alertAsync: mocks.alertAsync,
 }))
 
-vi.mock('svelte/store', () => ({ get: vi.fn(() => (k: string) => k) }))
+// get だけを差し替える（実際の保存層のテストが svelte-i18n を読むので、他は本物）
+vi.mock('svelte/store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('svelte/store')>()),
+  get: vi.fn(() => (k: string) => k),
+}))
 
 const { moveNoteToWorld, moveLeafToWorld } = await import('./move')
 
@@ -322,5 +326,104 @@ describe('アーカイブへの移動は、アーカイブのキャッシュを�
     await moving
 
     expect(data.saveLeaves).toHaveBeenCalledWith([])
+  })
+})
+
+// アーカイブ側のキャッシュの保存の失敗で、移動の後処理が飛ばないこと (#321)
+describe('アーカイブのキャッシュの保存に失敗した移動 (#321)', () => {
+  const note = { id: 'n1', name: 'Work', order: 0 }
+  const leaf = { id: 'a', noteId: 'n1', title: 'Todo', content: 'x', updatedAt: 1, order: 0 }
+
+  async function setup() {
+    const s = await import('../stores')
+    const data = await import('../data')
+    stores.isArchiveLoaded.value = true
+    stores.notes.value = [note]
+    stores.leaves.value = [leaf]
+    stores.archiveNotes.value = []
+    stores.archiveLeaves.value = []
+    Object.assign(appState, { leafSkeletonMap: new Map(), loadingLeafIds: new Set() })
+    vi.mocked(s.updateNotes).mockImplementation((v) => void (stores.notes.value = v))
+    vi.mocked(s.updateLeaves).mockImplementation((v) => void (stores.leaves.value = v))
+    vi.mocked(s.updateArchiveNotes).mockImplementation((v) => void (stores.archiveNotes.value = v))
+    vi.mocked(s.updateArchiveLeaves).mockImplementation(
+      (v) => void (stores.archiveLeaves.value = v)
+    )
+    vi.mocked(data.saveNotes).mockResolvedValue(undefined)
+    vi.mocked(data.saveLeaves).mockResolvedValue(undefined)
+    vi.mocked(data.saveArchiveNotes).mockResolvedValue(undefined)
+    vi.mocked(data.saveArchiveLeaves).mockResolvedValue(undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    return data
+  }
+
+  const moves: [string, () => Promise<void>][] = [
+    ['ノート', () => moveNoteToWorld(note, 'archive', 'left')],
+    ['リーフ', () => moveLeafToWorld(leaf, 'archive', 'left')],
+  ]
+
+  it.each(moves)('%s: 失敗はログに出し、home の保存と移動の後処理を続ける', async (_l, move) => {
+    const data = await setup()
+    const { appActions } = await import('../app-state.svelte')
+    vi.mocked(data.saveArchiveLeaves).mockRejectedValue(new Error('quota'))
+
+    await expect(move()).resolves.toBeUndefined()
+
+    expect(console.error).toHaveBeenCalled()
+    expect(data.saveLeaves).toHaveBeenCalledWith([])
+    expect(appActions.rebuildLeafStats).toHaveBeenCalled()
+    expect(mocks.showPushToast).toHaveBeenCalledWith('toast.archived', 'success')
+  })
+
+  it.each(moves)(
+    '%s: 片方が先に失敗しても、もう片方が終わるまで home を保存しない',
+    async (_l, move) => {
+      const data = await setup()
+      let finish: () => void = () => {}
+      vi.mocked(data.saveArchiveNotes).mockRejectedValue(new Error('quota'))
+      vi.mocked(data.saveArchiveLeaves).mockImplementation(
+        () => new Promise<void>((resolve) => (finish = resolve))
+      )
+
+      const moving = move()
+      await vi.waitFor(() => expect(data.saveArchiveLeaves).toHaveBeenCalled())
+      await new Promise((r) => setTimeout(r, 10))
+      expect(data.saveLeaves).not.toHaveBeenCalled()
+
+      finish()
+      await moving
+      expect(data.saveLeaves).toHaveBeenCalled()
+    }
+  )
+
+  it.each(moves)('%s: 実際の保存層で失敗すると「欠けうる」が記録される', async (_l, move) => {
+    const { IDBFactory, IDBObjectStore } = await import('fake-indexeddb')
+    const backing = new Map<string, string>()
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => backing.get(k) ?? null,
+      setItem: (k: string, v: string) => void backing.set(k, v),
+      removeItem: (k: string) => void backing.delete(k),
+    })
+    const real = await vi.importActual<typeof import('../data/storage')>('../data/storage')
+    await real.setCurrentRepo('owner/repo')
+    const data = await setup()
+    vi.mocked(data.saveArchiveNotes).mockImplementation(real.saveArchiveNotes)
+    vi.mocked(data.saveArchiveLeaves).mockImplementation(real.saveArchiveLeaves)
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+      this: InstanceType<typeof IDBObjectStore>,
+      ...args
+    ) {
+      if (this.name === 'archiveLeaves') throw new DOMException('full', 'QuotaExceededError')
+      return put.apply(this, args)
+    })
+
+    await move()
+
+    expect(real.getPersistedCacheState('owner/repo').cacheBroken).toBe(true)
+    real.closeCurrentRepoDb()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 })

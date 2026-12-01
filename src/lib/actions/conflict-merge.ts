@@ -41,7 +41,7 @@ import {
   saveArchiveLeaves,
   loadArchiveNotes,
   loadArchiveLeaves,
-  setPersistedCacheIncomplete,
+  setPersistedCacheBroken,
 } from '../data'
 import { getLocalCompleteness } from '../stores/local-completeness'
 import { fetchRemoteHeadSha, fetchCommitSnapshot, type WorldData } from '../api'
@@ -415,7 +415,7 @@ async function persistFromMemory(): Promise<boolean> {
  * 保存できなければ残る（次の起動では、マージも無人の自動 Push もせず、Pull し直す）
  */
 async function settleCacheRecord(repoName: string, persisted: Promise<boolean>): Promise<void> {
-  if (await persisted) setPersistedCacheIncomplete(repoName, false)
+  if (await persisted) setPersistedCacheBroken(repoName, false)
 }
 
 /**
@@ -482,7 +482,7 @@ export async function applyConflictMerge(
   if (localChanged()) return { status: 'changed', side: 'local' }
 
   // ---- 先に IndexedDB へ保存する ----
-  setPersistedCacheIncomplete(repoName, true)
+  setPersistedCacheBroken(repoName, true)
   const results = await Promise.allSettled([
     saveNotes(home.notes),
     saveLeaves(home.leaves),

@@ -25,7 +25,7 @@ const h = vi.hoisted(() => {
     isPushingBackground: s(false),
     isStructureDirty: s(false),
     getPersistedDirtyFlag: vi.fn(() => true),
-    getPersistedCacheIncomplete: vi.fn((): boolean | undefined => false),
+    getPersistedCacheState: vi.fn(() => ({ pulledOnce: true, cacheBroken: false })),
     getPersistedLastPulledPushCount: vi.fn((): number | null => null),
     getPersistedMetadata: vi.fn(async (): Promise<unknown> => null),
     rebuild: vi.fn(),
@@ -78,8 +78,9 @@ vi.mock('./ui', () => ({
 
 // data 層: リポ設定済み（token/repoName あり）で起動し、full pull 経路に入らせる。
 vi.mock('./data', () => ({
-  getPersistedCacheIncomplete: h.getPersistedCacheIncomplete,
-  setPersistedCacheIncomplete: vi.fn(),
+  getPersistedCacheState: h.getPersistedCacheState,
+  setPersistedCacheBroken: vi.fn(),
+  setPersistedPulledOnce: vi.fn(),
   loadSettings: vi.fn(async () => ({
     locale: 'en',
     theme: 'dark',
@@ -239,7 +240,7 @@ beforeEach(() => {
   h.getPersistedDirtyFlag.mockReturnValue(true)
   h.rebuild.mockImplementation(() => {})
   h.getPushInFlightAt.mockReturnValue(undefined)
-  h.getPersistedCacheIncomplete.mockReturnValue(false)
+  h.getPersistedCacheState.mockReturnValue({ pulledOnce: true, cacheBroken: false })
   h.getPersistedLastPulledPushCount.mockReturnValue(null)
   h.getPersistedMetadata.mockResolvedValue(PERSISTED_METADATA)
   h.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
@@ -272,14 +273,14 @@ afterEach(() => {
 
 describe('#321 欠けうるキャッシュの起動', () => {
   /** 同期済みとして full pull を省ける条件（clean・up_to_date・metadata と pushCount あり） */
-  function cleanCache(incomplete: boolean | undefined) {
+  function cleanCache(pulledOnce: boolean, cacheBroken: boolean) {
     h.getPersistedDirtyFlag.mockReturnValue(false)
     h.getPersistedLastPulledPushCount.mockReturnValue(7)
-    h.getPersistedCacheIncomplete.mockReturnValue(incomplete)
+    h.getPersistedCacheState.mockReturnValue({ pulledOnce, cacheBroken })
   }
 
   it('完全なキャッシュは full pull を省く', async () => {
-    cleanCache(false)
+    cleanCache(true, false)
     const { initApp } = await import('./app-state.svelte')
     const { initStoreEffects } = await import('./stores')
     const deps = makeDeps(async () => {})
@@ -288,22 +289,26 @@ describe('#321 欠けうるキャッシュの起動', () => {
     expect(deps.pullFromGitHub).not.toHaveBeenCalled()
   })
 
-  it('未完了の記録があるキャッシュは full pull を省かない', async () => {
-    cleanCache(true)
-    const { initApp } = await import('./app-state.svelte')
-    const deps = makeDeps(async () => {})
-    track(initApp(deps))
-    await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
-  })
+  it.each([true, false])(
+    '欠けうるキャッシュ（pulledOnce=%s）は full pull を省かない',
+    async (pulledOnce) => {
+      cleanCache(pulledOnce, true)
+      const { initApp } = await import('./app-state.svelte')
+      const deps = makeDeps(async () => {})
+      track(initApp(deps))
+      await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
+    }
+  )
 
   it.each([
-    [true, 'incomplete'],
-    [false, 'complete'],
-    [undefined, 'unknown'],
+    [true, false, 'complete'],
+    [false, false, 'unknown'],
+    [true, true, 'incomplete'],
+    [false, true, 'incomplete'],
   ])(
-    '先読み込みしたキャッシュの記録(%s)を、このタブのメモリの状態にする',
-    async (record, state) => {
-      h.getPersistedCacheIncomplete.mockReturnValue(record)
+    '先読み込みしたキャッシュの記録(pulledOnce=%s, cacheBroken=%s)を、このタブの状態にする',
+    async (pulledOnce, cacheBroken, state) => {
+      h.getPersistedCacheState.mockReturnValue({ pulledOnce, cacheBroken })
       const { initApp } = await import('./app-state.svelte')
       const { getLocalCompleteness } = await import('./stores/local-completeness')
       const deps = makeDeps(async () => {})
@@ -313,8 +318,24 @@ describe('#321 欠けうるキャッシュの起動', () => {
     }
   )
 
+  // 記録は全タブで共有する。内容を読んだ後に他のタブの Pull が成功しても、このタブの内容は古い
+  it('pulledOnce は内容より先に読み、読み込み中に他のタブが立てても complete にしない', async () => {
+    h.getPersistedCacheState.mockReturnValue({ pulledOnce: false, cacheBroken: false })
+    const { loadNotes } = await import('./data')
+    vi.mocked(loadNotes).mockImplementationOnce(async () => {
+      h.getPersistedCacheState.mockReturnValue({ pulledOnce: true, cacheBroken: false })
+      return []
+    })
+    const { initApp } = await import('./app-state.svelte')
+    const { getLocalCompleteness } = await import('./stores/local-completeness')
+    const deps = makeDeps(async () => {})
+    track(initApp(deps))
+    await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
+    expect(getLocalCompleteness()).toBe('unknown')
+  })
+
   it('記録の無い clean なキャッシュは、従来どおり full pull を省ける', async () => {
-    cleanCache(undefined)
+    cleanCache(false, false)
     const { initApp } = await import('./app-state.svelte')
     const { initStoreEffects } = await import('./stores')
     const deps = makeDeps(async () => {})
@@ -333,6 +354,23 @@ describe('#321 metadata の無いキャッシュ', () => {
     track(initApp(deps))
     await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
     expect(isLocalIncomplete()).toBe(true)
+  })
+})
+
+describe('#321 記録の無い端末の metadata の無い起動', () => {
+  it('欠けうる扱いにするが、Push の成功の後も complete にしない', async () => {
+    h.getPersistedCacheState.mockReturnValue({ pulledOnce: false, cacheBroken: false })
+    h.getPersistedMetadata.mockResolvedValue(null)
+    const { initApp } = await import('./app-state.svelte')
+    const { getLocalCompleteness, markLocalPushed } = await import('./stores/local-completeness')
+    const deps = makeDeps(async () => {})
+    track(initApp(deps))
+    await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
+    expect(getLocalCompleteness()).toBe('incomplete')
+
+    markLocalPushed()
+
+    expect(getLocalCompleteness()).toBe('unknown')
   })
 })
 

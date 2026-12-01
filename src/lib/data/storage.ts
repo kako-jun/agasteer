@@ -80,13 +80,15 @@ const defaultGlobalState: GlobalState = {
 }
 
 /**
- * キャッシュがそろっているかの記録（#321）。
- * - false: そろっている（Pull の成功などで全件を保存できた）
- * - true: 欠けうる（Pull がキャッシュを消してから全件を保存し直せていない / 保存に失敗した）
- * - 'noRecord': 記録が無いキャッシュで保存に失敗した。欠けうるが、保存し直せたら「記録なし」に戻す
- * 記録が無い（undefined）のは、この記録を始める前からのキャッシュで、分からない
+ * キャッシュの状態（#321）。独立した2つの真偽値で、記録が無ければどちらも false。
+ * - pulledOnce: Pull で全件がそろったことがある。Pull の成功だけで立つ
+ * - cacheBroken: 欠けうる。Pull がキャッシュを消す直前と、キャッシュの保存の失敗で立ち、
+ *   全件を保存し直せたら下ろす
  */
-export type CacheRecord = boolean | 'noRecord'
+export interface CacheState {
+  pulledOnce: boolean
+  cacheBroken: boolean
+}
 
 /**
  * リポジトリ単位の永続化状態
@@ -95,8 +97,10 @@ export interface PerRepoState {
   isDirty: boolean
   lastKnownCommitSha?: string | null // 最後に同期したリモートHEAD commit SHA（stale検出用）
   pushInFlightAt?: number // Push API呼び出し中のタイムスタンプ（スリープによるレスポンス消失検出用）
-  /** IndexedDB のキャッシュがそろっているか（#321。CacheRecord。無し=分からない） */
-  cacheIncomplete?: CacheRecord
+  /** Pull で全件がそろったことがある（#321。CacheState） */
+  pulledOnce?: boolean
+  /** IndexedDB のキャッシュが欠けうる（#321。CacheState） */
+  cacheBroken?: boolean
   lastPulledPushCount?: number // 直近同期済みの pushCount（skip 起動時の統計復元用）
 }
 
@@ -466,35 +470,36 @@ export function setPersistedDirtyFlag(isDirty: boolean): void {
 }
 
 /**
- * キャッシュがそろっているかの記録（#321。CacheRecord）。記録が無ければ undefined（false と区別する）。
- * Pull の途中で設定上のリポが切り替わっても別のリポに記録しないよう、リポ名を明示して渡す。
+ * キャッシュの状態（#321。CacheState）。
+ * 書く側は、Pull の途中で設定上のリポが切り替わっても別のリポに記録しないよう、リポ名を明示して渡す。
  */
-export function getPersistedCacheIncomplete(repoName: string): CacheRecord | undefined {
-  if (!repoName) return undefined
-  return getPerRepoState(repoName).cacheIncomplete
+export function getPersistedCacheState(repoName: string): CacheState {
+  const state = repoName ? getPerRepoState(repoName) : undefined
+  return {
+    pulledOnce: state?.pulledOnce === true,
+    cacheBroken: state?.cacheBroken === true,
+  }
 }
 
-export function setPersistedCacheIncomplete(
-  repoName: string,
-  value: CacheRecord | undefined
-): void {
+export function setPersistedCacheBroken(repoName: string, cacheBroken: boolean): void {
   if (!repoName) return
-  setPerRepoState(repoName, { cacheIncomplete: value })
+  setPerRepoState(repoName, { cacheBroken })
+}
+
+export function setPersistedPulledOnce(repoName: string): void {
+  if (!repoName) return
+  setPerRepoState(repoName, { pulledOnce: true })
 }
 
 /**
  * キャッシュの保存に失敗した。中身が古いまま最後の同期コミットだけが進みうるので「欠けうる」と記録する。
  * 記録も書けない場合（localStorage が満杯など）はログだけ残し、保存の失敗はそのまま呼び出し元へ返す。
- * そろっている記録（false）を true にする書き込みは値が短くなるので、満杯でも通る
+ * 一度下ろした記録（false）を true にする書き込みは値が短くなるので、満杯でも通る
  */
 function recordCacheSaveFailure(repoName: string | null): void {
   if (!repoName) return
   try {
-    const before = getPersistedCacheIncomplete(repoName)
-    setPersistedCacheIncomplete(
-      repoName,
-      before === undefined || before === 'noRecord' ? 'noRecord' : true
-    )
+    setPersistedCacheBroken(repoName, true)
   } catch (error) {
     console.error('Failed to record the cache save failure:', error)
   }

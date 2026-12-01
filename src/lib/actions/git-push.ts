@@ -43,8 +43,8 @@ import {
 } from '../stores'
 import {
   setPushInFlightAt,
-  getPersistedCacheIncomplete,
-  setPersistedCacheIncomplete,
+  getPersistedCacheState,
+  setPersistedCacheBroken,
   saveNotes,
   saveLeaves,
   saveArchiveNotes,
@@ -96,9 +96,8 @@ let pushProgressGeneration = 0
  * rehydrate まで同じリポ）
  */
 async function recoverPersistedCache(repoName: string): Promise<void> {
-  // 記録の無いキャッシュには、Push の成功では記録を作らない（Pull が成功するまで分からないまま）
-  const record = getPersistedCacheIncomplete(repoName)
-  if (record !== true && record !== 'noRecord') return
+  // 下ろすのは cacheBroken だけ。pulledOnce は Pull の成功でしか立たない
+  if (!getPersistedCacheState(repoName).cacheBroken) return
   try {
     await Promise.all([
       saveNotes(notes.value),
@@ -107,7 +106,7 @@ async function recoverPersistedCache(repoName: string): Promise<void> {
         ? [saveArchiveNotes(archiveNotes.value), saveArchiveLeaves(archiveLeaves.value)]
         : []),
     ])
-    setPersistedCacheIncomplete(repoName, record === 'noRecord' ? undefined : false)
+    setPersistedCacheBroken(repoName, false)
   } catch (e) {
     console.error('Failed to persist cache after push:', e)
   }

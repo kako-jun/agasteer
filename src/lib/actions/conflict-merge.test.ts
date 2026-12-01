@@ -41,7 +41,7 @@ const mocks = vi.hoisted(() => ({
   saveArchiveLeaves: vi.fn(async () => {}),
   loadArchiveNotes: vi.fn(async (): Promise<Note[]> => []),
   loadArchiveLeaves: vi.fn(async (): Promise<Leaf[]> => []),
-  setPersistedCacheIncomplete: vi.fn(),
+  setPersistedCacheBroken: vi.fn(),
 }))
 
 const appState = vi.hoisted(() => ({
@@ -70,7 +70,7 @@ vi.mock('../data', () => ({
   saveArchiveLeaves: mocks.saveArchiveLeaves,
   loadArchiveNotes: mocks.loadArchiveNotes,
   loadArchiveLeaves: mocks.loadArchiveLeaves,
-  setPersistedCacheIncomplete: mocks.setPersistedCacheIncomplete,
+  setPersistedCacheBroken: mocks.setPersistedCacheBroken,
 }))
 vi.mock('../api', () => ({
   fetchCommitSnapshot: mocks.fetchCommitSnapshot,
@@ -85,7 +85,7 @@ vi.mock('../app-state.svelte', () => ({
 }))
 
 const { analyzeConflictMerge, applyConflictMerge } = await import('./conflict-merge')
-const { resetLocalCompleteness, markLocalIncomplete } = await import('../stores/local-completeness')
+const { resetLocalCompleteness, setLocalCacheBroken } = await import('../stores/local-completeness')
 
 const settings = { token: 't', repoName: 'o/r' } as never
 const stale = {
@@ -134,7 +134,7 @@ beforeEach(() => {
   stores.archiveLeaves.value = []
   mocks.getArchiveBaseline.mockReturnValue({ notes: [], leaves: [] })
   mocks.getComposingLeafIds.mockReturnValue([])
-  resetLocalCompleteness(false)
+  resetLocalCompleteness({ pulledOnce: true, cacheBroken: false })
   mocks.loadArchiveNotes.mockResolvedValue([])
   mocks.loadArchiveLeaves.mockResolvedValue([])
   stores.lastKnownCommitSha.value = 'base-sha'
@@ -715,7 +715,7 @@ describe('手元の削除と、欠けた内容', () => {
 
   it('手元がそろっている記録の無いキャッシュは、通信せずにマージしないと判定する', async () => {
     setupMergeable()
-    resetLocalCompleteness(undefined)
+    resetLocalCompleteness({ pulledOnce: false, cacheBroken: false })
     expect(await analyzeConflictMerge(stale, settings)).toEqual({
       status: 'unavailable',
       reason: 'completenessUnknown',
@@ -768,7 +768,7 @@ describe('手元の削除と、欠けた内容', () => {
     const unguarded = await mergeable()
     expect(unguarded.home.merged.leaves.find((l) => l.id === 'b')?.content).toBe('from C2')
 
-    markLocalIncomplete()
+    setLocalCacheBroken(true)
     expect(await analyzeConflictMerge(stale, settings)).toEqual({
       status: 'unavailable',
       reason: 'localIncomplete',
@@ -845,7 +845,7 @@ describe('反映中に別の保存が割り込んでも、キャッシュは古�
 // 反映は IndexedDB・メモリ・最後の同期コミットを順に進める。どこかで失敗・終了しても、
 // 中身とコミットが食い違うキャッシュを、次の起動で正常扱いにしない (#321)
 describe('反映中のキャッシュの記録', () => {
-  const records = () => mocks.setPersistedCacheIncomplete.mock.calls
+  const records = () => mocks.setPersistedCacheBroken.mock.calls
   async function plan() {
     mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
     const analysis = await analyzeConflictMerge(stale, settings)
@@ -864,7 +864,7 @@ describe('反映中のキャッシュの記録', () => {
       ['o/r', true],
       ['o/r', false],
     ])
-    const order = mocks.setPersistedCacheIncomplete.mock.invocationCallOrder
+    const order = mocks.setPersistedCacheBroken.mock.invocationCallOrder
     expect(order[0]).toBeLessThan(mocks.saveNotes.mock.invocationCallOrder[0])
     expect(order[1]).toBeGreaterThan(mocks.saveLeaves.mock.invocationCallOrder.at(-1)!)
   })

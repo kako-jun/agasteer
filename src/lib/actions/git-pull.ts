@@ -4,9 +4,9 @@ import { showPullToast } from '../ui'
 // #321: 競合は全経路共通の resolveConflict（比較 → 自動マージ、できなければダイアログ）を通す
 import { resolveConflict, forgetNotifiedMergeFailure } from './conflict-resolve'
 import {
-  markLocalIncomplete,
+  isLocalIncomplete,
+  setLocalCacheBroken,
   markLocalPulled,
-  resetLocalCompleteness,
 } from '../stores/local-completeness'
 import {
   settings,
@@ -47,8 +47,9 @@ import {
   saveLeaves,
   saveArchiveNotes,
   saveArchiveLeaves,
-  getPersistedCacheIncomplete,
-  setPersistedCacheIncomplete,
+  getPersistedCacheState,
+  setPersistedCacheBroken,
+  setPersistedPulledOnce,
 } from '../data'
 import { executePull, translateGitHubMessage, canSync } from '../api'
 // #254: 添付フローの挿入フェーズ待ち（詳細は insert-phase.ts のモジュールコメント）
@@ -283,9 +284,10 @@ export async function pullFromGitHub(
     // #321: ここから取得が終わるまで手元は欠けうる。このタブの状態と、アプリが終了しても次の起動で
     // 区別できる永続の記録を、消す前に残す
     const pullRepoName = settings.value.repoName
-    const cacheIncompleteBefore = getPersistedCacheIncomplete(pullRepoName)
-    setPersistedCacheIncomplete(pullRepoName, true)
-    markLocalIncomplete()
+    // 失敗してキャッシュを書き戻すときの値。永続の記録かこのタブのどちらかが欠けうるなら、欠けうる
+    const brokenBefore = getPersistedCacheState(pullRepoName).cacheBroken || isLocalIncomplete()
+    setPersistedCacheBroken(pullRepoName, true)
+    setLocalCacheBroken(true)
 
     // 重要: GitHubが唯一の真実の情報源（Single Source of Truth）
     await clearAllData()
@@ -366,6 +368,7 @@ export async function pullFromGitHub(
     if (result.success) {
       // #321: 手元は全件そろった（下の保存が失敗しても、メモリは完全）
       markLocalPulled()
+      setPersistedPulledOnce(pullRepoName)
       forgetNotifiedMergeFailure()
       appState.isPullCompleted = true
       appState.selectedIndexLeft = 0
@@ -432,7 +435,7 @@ export async function pullFromGitHub(
         leavesResult.status === 'fulfilled' &&
         archiveResults.every((r) => r.status === 'fulfilled')
       ) {
-        setPersistedCacheIncomplete(pullRepoName, false)
+        setPersistedCacheBroken(pullRepoName, false)
       }
 
       await tick()
@@ -478,9 +481,9 @@ export async function pullFromGitHub(
         console.log('Pull failed, restoring from backup...')
         try {
           await restoreFromBackup(backup)
-          setPersistedCacheIncomplete(pullRepoName, cacheIncompleteBefore)
-          // 手元もバックアップ（＝Pull 前のキャッシュ）に戻すので、状態も同じに戻る
-          resetLocalCompleteness(cacheIncompleteBefore)
+          // 手元もバックアップ（＝Pull 前のキャッシュ）に戻す。pulledOnce は変えない
+          setPersistedCacheBroken(pullRepoName, brokenBefore)
+          setLocalCacheBroken(brokenBefore)
           notes.value = backup.notes
           leaves.value = backup.leaves
           appActions.rebuildLeafStats(backup.leaves, backup.notes)

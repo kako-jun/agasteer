@@ -49,9 +49,19 @@ import { _ } from '../i18n'
 // （git-push.ts / pane-navigation.svelte.ts と同じ import 形）。
 import { runPendingRepoSyncIfIdle } from './git-pull'
 
-/** アーカイブのキャッシュ（IndexedDB）を現在の内容で保存し終える */
+/**
+ * アーカイブのキャッシュ（IndexedDB）を現在の内容で保存し終える。失敗しても移動の後処理は続ける
+ * （メモリの移動は済んでいる。保存の失敗は保存層が「欠けうる」と記録する。#321）。
+ * 片方が先に失敗しても、もう片方が終わるまで待つ（呼び出し側はこの後で home を保存する）
+ */
 async function saveArchiveCache(): Promise<void> {
-  await Promise.all([saveArchiveNotes(archiveNotes.value), saveArchiveLeaves(archiveLeaves.value)])
+  const results = await Promise.allSettled([
+    saveArchiveNotes(archiveNotes.value),
+    saveArchiveLeaves(archiveLeaves.value),
+  ])
+  for (const r of results) {
+    if (r.status === 'rejected') console.error('Failed to persist the archive cache:', r.reason)
+  }
 }
 
 /**

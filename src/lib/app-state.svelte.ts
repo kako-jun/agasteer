@@ -79,7 +79,7 @@ import {
   setCurrentRepo,
   syncRepoNameCache,
   getPushInFlightAt,
-  getPersistedCacheIncomplete,
+  getPersistedCacheState,
 } from './data'
 import { resetLocalCompleteness } from './stores/local-completeness'
 import { shouldUseStartupCache, type PersistedStartupCache } from './startup-cache'
@@ -844,7 +844,8 @@ export function initApp(deps: InitAppDeps): () => void {
         await flushPendingSaves()
         return {
           wasDirty: getPersistedDirtyFlag(),
-          cacheRecord: getPersistedCacheIncomplete(settings.value.repoName),
+          // 記録は内容より先に読む（読み込み中の他のタブの Pull の成功を、古い内容に適用しない）
+          ...getPersistedCacheState(settings.value.repoName),
           notes: await loadNotes(),
           leaves: await loadLeaves(),
           metadata: await getPersistedMetadata(),
@@ -866,9 +867,10 @@ export function initApp(deps: InitAppDeps): () => void {
         leaves.value = cache.leaves
         // #321: このタブのメモリの状態を、読み込んだキャッシュに合わせる。metadata が無いのに
         // リーフがある場合も欠けとして扱う（既定の metadata でマージすると Priority バッジが消える）
-        resetLocalCompleteness(
-          cache.metadata === null && cache.leaves.length > 0 ? true : cache.cacheRecord
-        )
+        resetLocalCompleteness({
+          pulledOnce: !!cache.pulledOnce,
+          cacheBroken: !!cache.cacheBroken || (cache.metadata === null && cache.leaves.length > 0),
+        })
         // #168: pull スキップ経路でホーム右下のリーフ数・文字数が 0 のままに
         // ならないよう、pull 完了経路と同じ集計をここで通す。
         leafStatsStore.rebuild(cache.leaves, cache.notes)
