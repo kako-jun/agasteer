@@ -19,7 +19,7 @@ When there are unsaved changes, a **red dot** appears on the save button.
 
 ### Stale Warning
 
-If edits were made on another device but the changes do not overlap, both are merged automatically (you are asked first about local deletions; see [Automatic Merge](#automatic-merge)).
+If edits were made on another device but the changes do not overlap, both are merged automatically ([Automatic Merge](#automatic-merge)).
 When they cannot be merged automatically, a warning appears before Push and you can choose to overwrite or Pull first.
 
 ### Auto Push
@@ -81,11 +81,10 @@ When local and remote states diverge and cannot be [merged automatically](#autom
 When Push or Pull hits a conflict, the app compares what the local side and the remote side each changed
 since the last sync (the common base).
 
-- **If the changes do not overlap** (different lines of the same leaf, or different leaves edited or added),
-  both are merged without asking. If anything came in from the remote, "Automatically merged the remote changes." is shown
+- **If the changes do not overlap** (different lines of the same leaf, or different leaves edited, added, or deleted),
+  both are merged without asking. Deletions are applied too when the other side did not edit the same item (just like a normal Push). If anything came in from the remote, "Automatically merged the remote changes." is shown
   - On Push, the merged result is pushed right away
   - On Pull, the remote changes are brought in and your local changes stay unsaved (red dot). Push them afterwards
-- **If you deleted something locally**, it is not merged automatically; you are asked first (see below)
 - In the confirmation dialog, the reason it cannot be merged automatically is shown first
 - **If the changes overlap** (both sides edited the same or adjacent lines differently, one side deleted what the other edited,
   both renamed or moved the same item differently, or two items with the same name would end up in the same place),
@@ -94,7 +93,7 @@ since the last sync (the common base).
 - If one side rewrote a leaf very heavily and the other side also edited it, it is treated as a conflict for safety, even when the edits are far apart
 - **If the comparison is not possible** (the last synced content cannot be fetched, the network failed or took too long,
   there are files added outside the app, the loaded archive is newer than the last sync, the previous Pull did not complete,
-  or the app was reopened after an unsaved move to the archive), the reason is shown and you choose in the confirmation dialog
+  no Pull has succeeded yet since the app update, the local notes or leaves are empty, or the app was reopened after an unsaved move to the archive), the reason is shown and you choose in the confirmation dialog
 - If another device pushed, or your local content changed, after the comparison, it compares again.
   If the content keeps changing, the confirmation dialog appears. Choose "Cancel" to compare again on the next sync
 - If the check or the save after the comparison fails, nothing is merged and you are told. Your local changes stay
@@ -103,16 +102,12 @@ since the last sync (the common base).
 - The merged result also appears in the leaf you are editing. If lines above the cursor are added or removed, the cursor position may shift.
   Undo (Ctrl+Z) does not revert a merge. In a leaf whose text was changed by a merge, earlier typing can no longer be undone or redone
 
-#### Confirming Deletions
+#### After an App Update, Before the First Pull
 
-When notes or leaves you deleted locally (including ones in the archive) would also be removed from the remote by a merge, all of them are listed.
-
-- "Merge, including deletions" merges with those deletions. "Cancel" changes nothing
-- If the list is long, scroll inside the box. Moving items between Home and Archive does not count as deleting
-- If the content changes after you press the button and a deletion that was not listed appears, you are asked again
-- After cancelling, auto-push is paused so the same deletions are not sent automatically, and you are told (it stays paused after reopening the app). It resumes after a successful
-  manual Push or Pull. A manual Push sends the deletions to the remote as they are
-- The startup check also asks this when you have unsaved deletions, even if the remote has not changed
+On a device you used before this update, there is no record yet that its content is complete. Until one Pull succeeds, nothing is merged
+automatically, and you choose in the confirmation dialog as before. Every choice lets you move on. If you choose Pull and it succeeds,
+automatic merge is available from then on. If you overwrite with Push, the next conflict shows the dialog again. When you have no unsaved
+changes and a change from another device is found, the app pulls automatically, which also enables it. Auto-push keeps working as before
 
 #### When the Previous Pull Did Not Complete
 

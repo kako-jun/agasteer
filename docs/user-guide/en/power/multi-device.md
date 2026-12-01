@@ -14,7 +14,7 @@ Notes when using across multiple devices like PC and smartphone.
 
 ## Caution
 
-- Even on a conflict, non-overlapping changes are merged automatically and both sides are kept (you are asked first if something you deleted locally would also be removed from the remote) ([Automatic Merge](../basics/sync.md#automatic-merge))
+- Even on a conflict, non-overlapping changes are merged automatically and both sides are kept ([Automatic Merge](../basics/sync.md#automatic-merge))
 - If the changes overlap (for example, the same line edited on both devices), nothing is merged automatically. Overwriting with either side loses the other side's changes
 - Pulling before you edit reduces conflicts in the first place
 

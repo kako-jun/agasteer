@@ -28,7 +28,7 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
 `kind` は `'stale-push' | 'pull-dirty' | 'startup-dirty' | 'push-hang'` の4種で、
 ヘルパー内部で `fetchRemotePushCount` を呼びローカル/リモートの SHA + pushCount を
 本文末尾に常時付与する（#200 / #201 / #202）。#321 以降、4経路とも `resolveConflict()`
-（`src/lib/actions/conflict-resolve.ts`。3方向比較 → 自動マージ）を通る。この3択のダイアログは競合・判定不能のときだけ呼ばれる（手元の削除の確認は別の `showDeletionConfirm`）。
+（`src/lib/actions/conflict-resolve.ts`。3方向比較 → 自動マージ）を通る。ダイアログは競合・判定不能のときだけ呼ばれる。
 
 従来のコールバック版（`showConfirm`）では、ダイアログ表示中にロックを解放する必要がありましたが、Promise版では`await`で待機することでロックを保持したまま処理を継続できます。
 
@@ -122,10 +122,7 @@ flowchart TD
     Check2 -->|No| Push
     Rescue -->|Yes: 誤検出→続行| Push
     Rescue -->|No| Analyze[3方向比較 #321<br/>base・ローカル・リモート]
-    Analyze -->|マージ可能・削除なし| MergeApply[聞かずに反映して通知→再Push]
-    Analyze -->|手元の削除を含む| Delete{削除の確認}
-    Delete -->|削除も反映してマージ| MergeApply
-    Delete -->|Cancel| Unlock
+    Analyze -->|マージ可能| MergeApply[聞かずに反映して通知→再Push]
     Analyze -->|競合・判定不能| Confirm[3択ダイアログ<br/>ロック保持]
     Confirm -->|Pull first| PullFirst[Pull実行→再Push]
     Confirm -->|Push上書き| Push[Push実行]
@@ -258,11 +255,7 @@ flowchart TD
     Check2 -->|Yes| Analyze[3方向比較 #321<br/>stale / check_failed 時のみ]
     Analyze -->|競合・判定不能| Confirm[確認ダイアログ<br/>ロック保持]
     Check2 -->|No| Pull[Pull実行]
-    Analyze -->|マージ可能・削除なし| MergeApply[聞かずに反映して通知<br/>Pull完了・ローカル変更はdirty]
-    Analyze -->|手元の削除を含む| Delete{削除の確認}
-    Delete -->|削除も反映してマージ| MergeApply
-    Delete -->|Cancel: 初回| Cancel1
-    Delete -->|Cancel: 通常| Unlock
+    Analyze -->|マージ可能| MergeApply[聞かずに反映して通知<br/>Pull完了・ローカル変更はdirty]
     MergeApply --> Unlock
     Confirm -->|OK/Pull overwrite| Pull
     Confirm -->|Push first| PushFirst[Push→再帰Pull]
@@ -328,9 +321,10 @@ Pull処理中（第一優先完了後）にユーザーが編集を行った場�
 
 競合の**全経路**（Push の stale `stale-push`・Pull の dirty `pull-dirty`・起動時の未 Push 確認 `startup-dirty`・
 Push ハング復旧 `push-hang`）で、共通の入口 `resolveConflict()`（`conflict-resolve.ts`）が同じ手順を通す:
-**共通の基準（base）**・ローカル・リモートを比較し、両方の変更を安全に取り込めて**手元の削除がリモートに反映されない**ときは
-**聞かずに反映**し、リモートから取り込むものがあればトースト（`modal.mergeDone`）で知らせる。ダイアログは出さない。
-手元の削除がリモートに反映される場合は、消えるものを示して確認する（下記）。
+**共通の基準（base）**・ローカル・リモートを比較し、両方の変更を安全に取り込めるときは**聞かずに反映**し、
+リモートから取り込むものがあればトースト（`modal.mergeDone`）で知らせる。ダイアログは出さない。
+手元の削除・リモートの削除も、競合（片側の削除と他方の編集など）が無ければ他の変更と同じに扱う。普段の Push は削除を聞かずに送るので、
+他の端末の変更があるときだけ確認することはしない。
 競合・判定不能のときは、ダイアログで従来の選択肢（理由または競合内容つき）から選んでもらう。
 経路ごとの特例は持たず、続き（再 Push / Pull 完了 / やり直し）だけを呼び出し側が結果で決める。
 手動 Push と auto-push は同じ preflight を通るので、どちらでも同じ比較が走る。
@@ -351,54 +345,50 @@ Push ハング復旧 `push-hang`）で、共通の入口 `resolveConflict()`（`
 マージ後の画面復元は、開いていたノート/リーフの差し替えと、それが消えたときの URL 復元を `applyConflictMerge` が全経路で行い、
 Pull 経路は起動時（先読み込みで URL 復元を省いた）だけ追加で復元する。
 
-### 手元の削除を含むマージは聞く
+### 聞かずにマージしてはいけない内容
 
-手元の削除がリモートに反映されるマージ（ノート・リーフ。アーカイブも）は、利用者の確認なしに反映しない。全経路と自動 Push で同じ。
+聞かずにマージすると、手元の欠けは確認なしでリモートの削除になる。途中で終わった Pull の内容には、基準より新しい時点の本文も混ざり、
+それは「手元の編集」に見えるので、削除が無くてもリモートを黙って巻き戻せる。次の場合はマージせず、従来の選択肢のダイアログにする
+（起動時は従来どおり Push を出さない）。
 
-- 削除の判定は、**リモートにあってマージ結果のどちらのワールドにも無い ID**（`MergePlan.deletions`）。home と archive の間の移動（同じ ID が反対側に残る）は
-  削除に数えない。リモート側の削除を取り込むだけの場合も数えない。手元の読み出しに失敗して空になった場合も、削除としてここに現れる
-- 確認（`showDeletionConfirm`、`conflict-dialog.ts`）は、消えるものを**全件**、パスで詳細欄に出す（省略しない。欄はスクロールする。ノートは「（ノート）」、
-  アーカイブは「アーカイブ: 」を付ける）。ボタンは「削除も反映してマージ」と「キャンセル」だけ。外側クリックもキャンセル
-- キャンセルではストア・ベースライン・SHA・IndexedDB を書き換えない。経路の続きは従来のキャンセルと同じ。直後の自動 Push が同じ削除を
-  そのまま送らないよう（リモートが進んでいない `up_to_date` では競合にならず、そのまま送られる）、無人の自動 Push を止める
-- 押した後に内容が変わって比べ直した場合、示していない削除（ワールド・ID・パスの組）が1つでも増えていれば、反映せずにもう一度全件を示して聞く。
-  示した範囲内なら聞き直さない。反映の直前の変化検出（下記）があるので、反映される削除は常に示したものに含まれる
-- 反映後の再 Push がまた競合した場合は、改めて比較する（まだ送っていない削除は、もう一度確認する）
-- 未 Push のアーカイブ移動の後に再起動すると、アーカイブは未ロードに戻り、移動が home の削除に見える。反映して Push すると home から消えたまま
-  リモートのアーカイブに入らないので、消えるものが IndexedDB のアーカイブキャッシュにあれば、確認を出さず `archiveNotLoaded`（判定不能）にする
+| 理由                  | 状態                                                                                                                              | 無人の自動 Push |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `localIncomplete`     | 読み込みの途中、または Pull が完了していない内容（欠けうる）                                                                      | 止める          |
+| `completenessUnknown` | そろっている記録が無い（この記録を始める前からのキャッシュ）。Pull が一度成功するまで                                             | 止めない        |
+| `localEmpty`          | 手元のノートかリーフが丸ごと空で、base にはある（IndexedDB の読み出し失敗は空配列になる。本当に全部消した場合もダイアログになる） | 止めない        |
+| `archiveNotLoaded`    | 未 Push のアーカイブ移動の後に再起動した                                                                                          | 止めない        |
+
+- `archiveNotLoaded`: 再起動でアーカイブは未ロードに戻り、移動が home の削除に見える。反映して Push すると home から消えたままリモートの
+  アーカイブに入らないので、マージで home から消えるものが IndexedDB のアーカイブキャッシュにあれば比較を打ち切る
 - ロード済みのアーカイブは、base と一致することを確かめる既存の条件（`archiveOutOfDate`）で、一部だけ読めた状態も比較しない
 
-### 欠けうる内容と自動 Push の停止
+#### そろっているかの状態
 
-欠けは削除として確認できるが、途中で終わった Pull の内容には、基準より新しい時点の本文が混ざる。それは「手元の編集」に見えるので、
-削除が無くてもマージするとリモートを黙って巻き戻せる。そのため「欠けうる内容」はマージせず（`localIncomplete`）、無人の自動 Push もしない。
+判定は**このタブのメモリの状態**（`stores/local-completeness.ts`。`complete` / `incomplete` / `unknown`）で行う。リポごとの永続の記録
+`cacheIncomplete`（localStorage の `byRepo`。`false` / `true` / 記録なし）は、IndexedDB のキャッシュをメモリに読み込むとき（起動時の読み込み・
+リポ切替の rehydrate）の初期値にだけ使う。記録は全タブで共有するので、他のタブの Pull の成功でこのタブの欠けた内容が完全扱いにならないように
+するため。起動時は、metadata が無いのにリーフがある場合も欠けうる扱いにする。何も読み込んでいない間は `unknown`。
 
-判定は**このタブのメモリの状態**（`stores/local-completeness.ts`）で行う。リポごとの永続の記録 `cacheIncomplete`（localStorage の `byRepo`）は、
-IndexedDB のキャッシュをメモリに読み込むとき（起動時の読み込み・リポ切替の rehydrate）の初期値にだけ使う。記録は全タブで共有するので、
-他のタブの Pull の成功でこのタブの欠けた内容が完全扱いにならないようにするため。起動時は、metadata が無いのにリーフがある場合も欠けとして扱う。
-
-| 出来事                                                            | このタブの状態          | 永続の記録                       |
-| ----------------------------------------------------------------- | ----------------------- | -------------------------------- |
-| 自動マージ・確認したマージが書き始める直前                        | 変えない                | `true`（保存し直せたら `false`） |
-| Pull がキャッシュを消す直前                                       | 欠けうる                | `true`                           |
-| Pull の成功                                                       | 解く                    | 全件を保存できたら `false`       |
-| `pullIncomplete`・取得中の例外・終了                              | 欠けうる                | `true` のまま                    |
-| 非初回の Pull の失敗で、バックアップをメモリと IndexedDB に戻せた | Pull 前の記録に合わせる | Pull 前の値                      |
-| 起動時の Pull の失敗（IndexedDB にだけ書き戻す。メモリは部分的）  | 欠けうる                | `true` のまま                    |
-| Push の成功（手動。リモートと手元が揃う）                         | 解く                    | 今の内容を保存し直せたら `false` |
+| 出来事                                                            | このタブの状態                                   | 永続の記録                                                          |
+| ----------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------- |
+| 自動マージが書き始める直前                                        | 変えない（`complete` の場合だけ通る）            | `true`（保存し直せたら `false`）                                    |
+| Pull がキャッシュを消す直前                                       | `incomplete`                                     | `true`                                                              |
+| Pull の成功                                                       | `complete`                                       | 全件を保存できたら `false`                                          |
+| `pullIncomplete`・取得中の例外・終了                              | `incomplete`                                     | `true` のまま                                                       |
+| 非初回の Pull の失敗で、バックアップをメモリと IndexedDB に戻せた | Pull 前の記録に合わせる                          | Pull 前の値（記録なしなら記録なしに戻す）                           |
+| 起動時の Pull の失敗（IndexedDB にだけ書き戻す。メモリは部分的）  | `incomplete`                                     | `true` のまま                                                       |
+| Push の成功（リモートと手元が揃う）                               | `incomplete` は `complete`。`unknown` は変えない | `true` なら、今の内容を保存し直せたら `false`。記録なしには書かない |
 
 - 保存に失敗しただけの Pull は、メモリは完全なので、そのタブでは何も止めない。次の起動では記録が残っているので、欠けうる扱いになる
-- 記録がある clean なキャッシュは、起動時の「同期済みなら full pull を省く」経路（`shouldUseStartupCache`）を使わず、Pull し直して解く
-- 無人の自動 Push を止める理由は2つ（`localIncomplete`、削除の確認をキャンセルした `deletionDeclined`）。止めたときは理由ごとに一度だけ
-  トースト（`toast.autoPushPaused.*`）で知らせ、診断ログ `auto-push-paused` に残す。**手動の Push か Pull の成功で再開する**
-  （削除のキャンセルは、削除の無いマージや確認した削除の反映でも解ける）
-- `deletionDeclined` はリポごとの永続状態（`PerRepoState.deletionDeclined`）にも残し、キャッシュを読み込むとき（起動・リポ切替）に読み戻す。
-  再起動で消えると、起動時の比較ができない（オフラインなど）まま回線が戻ったときに、確認なしの自動 Push が削除を送るため。
-  解く条件はメモリと同じ（反映の成功・Pull の成功・Push の成功）。Pull と Push の結果を記録するリポは、操作を始めた時点のもの
-  （同期中のリポ切替は保留になり、その間は設定のリポ名とストア・現在の DB が食い違う）
-- 記録を始める前からあるキャッシュは「欠けうる」と分からない。欠けは削除の確認に現れるが、別の時点の本文が混ざっていた場合は見分けられない
-- 既知の限界: 手動の Push は、競合（stale）が無ければ確認なしで手元の内容を送る。欠けうる内容を開いた状態や、削除の確認をキャンセルした後に
-  手動 Push すると、手元に無いものはリモートから消える（#321 以前からの挙動）
+- 記録が `true` の clean なキャッシュは、起動時の「同期済みなら full pull を省く」経路（`shouldUseStartupCache`）を使わず、Pull し直して解く。
+  記録なしでは従来どおり省く
+- 記録が無いキャッシュは、clean なときにリモートが変わって自動 Pull が走るか、競合のダイアログで Pull を選んで成功すると記録ができる。
+  ダイアログで Push（上書き）を選んでも先へ進めるが、記録はできないので、次の競合も同じダイアログになる
+- 無人の自動 Push を止めるのは `incomplete` だけ。止めたときは一度だけトースト（`toast.autoPushPaused`）で知らせ、診断ログ
+  `auto-push-paused` に残す。**手動の Push か Pull の成功で再開する**
+- Pull と Push の結果を記録するリポは、操作を始めた時点のもの（同期中のリポ切替は保留になり、その間は設定のリポ名とストア・現在の DB が食い違う）
+- 既知の限界: 手動の Push は、競合（stale）が無ければ確認なしで手元の内容を送る。欠けうる内容を開いた状態で手動 Push すると、手元に無いものは
+  リモートから消える（#321 以前からの挙動）
 
 ### 比較後の変化と、自動の試行の上限
 
@@ -407,7 +397,6 @@ IndexedDB のキャッシュをメモリに読み込むとき（起動時の読�
   増やし、呼び出し元はその値を `autoMergeCount` として再 Push に引き継ぐ（やり直しで使った分も含む）
 - 両方を合わせた反映の試行は `MERGE_MAX_AUTO_ATTEMPTS`（3回、`sync/constants.ts`）まで。超えてなおマージ可能なら、
   理由 `keepsChanging` つきのダイアログに戻る（Pull / Push / キャンセル）。キャンセルすれば何も失わず、次の同期でもう一度試す。
-  削除の確認そのものは回数に数えない
 - 反映の失敗（`mergeFailed`）はやり直さずに終える。無人の自動 Push は 42 秒ごとに再試行されるので、
   同じ失敗（同じリモート SHA と理由）が続く間は通知を出し直さない。手動の操作では毎回知らせる。反映の成功、ダイアログの表示、
   通常の Pull / Push の成功で忘れる
@@ -477,8 +466,7 @@ IndexedDB のキャッシュをメモリに読み込むとき（起動時の読�
 
 ### 判定できないとき（従来の選択肢のみ・理由を表示）
 
-`remoteStateUnknown`（stale 判定が check_failed）、`localIncomplete`（読み込みの途中、または上記の欠けうる内容）、
-`archiveNotLoaded`（上記の未 Push のアーカイブ移動）、
+`remoteStateUnknown`（stale 判定が check_failed）、`localIncomplete`・`completenessUnknown`・`localEmpty`・`archiveNotLoaded`（上記の「聞かずにマージしてはいけない内容」）、
 `baseUnavailable`（base の SHA が無い・コミットが取れない）、`remoteUnavailable`、`metadataInvalid`（metadata.json が壊れている）、
 `untracked`（base に metadata.json の ID が無いファイルがあり、読むたびに ID が変わって対応づけられない）、`archiveOutOfDate`（上記）、
 `keepsChanging`（自動の試行が上限に達した）、
@@ -493,7 +481,7 @@ base が `untracked` と判定されて毎回マージ不可になる（既存�
 SHA と push 番号、バグレポートの案内はその後ろに続く（全経路で同じ順。なぜ聞かれているのかを最初に読めるようにする）。
 競合があるときは一覧（対象のパス・種類・該当行・ローカル/リモート双方の抜粋）を `choiceAsync` の `detail`（スクロール枠・等幅・テキスト描画）に出す。
 一覧は 10 件・各抜粋 3 行 80 文字で打ち切る。本文やタイトルを含むが、診断ログには記録しない。
-反映は診断ログに `auto-merge`（経路と結果だけ）、削除の確認は `delete-confirm`（経路・件数・結果だけ。名前は残さない）を残す。
+自動マージは診断ログに `auto-merge`（経路と結果だけ）を残す。
 
 ### マージの反映（`applyConflictMerge`）
 
@@ -530,7 +518,7 @@ pull-dirty の比較中は UI をロックしないので編集できる。そ�
 キャンセル・比較失敗・反映前のリモート確認失敗・保存失敗ではストア・ベースライン・SHA を書き換えない（IndexedDB は上記のとおりメモリの内容に戻す）。反映後の Push が失敗しても、マージ結果は dirty として手元に残る。
 
 テスト: `three-way-merge.test.ts`（diff3・ノート/リーフ単位）、`snapshot.test.ts`、`conflict-merge.test.ts`（比較・反映・比較後の変化）、
-`conflict-dialog.test.ts`（表示）、`conflict-resolve.test.ts`（4経路で同じ自動マージ・削除の確認・ダイアログ・上限・通知の扱い）、`MarkdownEditor-merge-undo.dom.test.ts`（取り消し履歴）、`git.test.ts`（Push / Pull / 起動時の続き）。
+`conflict-dialog.test.ts`（表示）、`conflict-resolve.test.ts`（4経路で同じ自動マージ・ダイアログ・上限・通知の扱い）、`MarkdownEditor-merge-undo.dom.test.ts`（取り消し履歴）、`git.test.ts`（Push / Pull / 起動時の続き）。
 
 ## 自動Push処理
 
