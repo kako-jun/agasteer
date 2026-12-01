@@ -444,7 +444,7 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 
 - base は **`lastKnownCommitSha` のコミットそのもの**（最後に Pull / Push で同期した時点）。リモートは stale 判定で得た
   **リモート HEAD の SHA**。どちらも `src/lib/api/github/snapshot.ts` の `fetchCommitSnapshot()` で
-  commit → tree → metadata.json → 本文 blob を **SHA 指定**で読む（ブランチ名で読む通常の Pull と違い、読んでいる間に内容が動かない）
+  commit → tree → metadata.json → 本文 blob を **SHA 指定**で読む（通常の Pull も #332 A 以降は ref で得たコミットに固定して読む。ここは基準コミットを呼び出し側が指定する）
 - メモリ上のベースライン（`lastPushedNotes/Leaves`）は使わない。再起動・リポ切替の後は dirty なキャッシュから作られることがあり、base として信用できないため
 - 本文はローカルの本文から git blob SHA を計算して取得キャッシュに入れておき、変わっていない本文は取りに行かない。base とリモートで同じ blob も1回だけ取る
 - tree → ノート/リーフの組み立ては Pull と同じ `buildWorldStructure()`（`pull-map.ts`）

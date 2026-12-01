@@ -26,7 +26,7 @@ const storageBacking = new Map<string, string>()
 }
 
 const { pullFromGitHub, pullArchive } = await import('../../github')
-const { calculateGitBlobSha } = await import('../sha')
+const { calculateGitBlobSha, calculateGitBlobShaFromBytes } = await import('../sha')
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 const REPO = 'https://api.github.com/repos/owner/repo'
@@ -256,6 +256,58 @@ for (const v of variants) {
       expect(res.success).toBe(true)
       expect(res.metadata.pushCount).toBe(0)
       expect(res.commitSha).toBe(C)
+    })
+
+    // ---- 元のバイト列で照合する（BOM・不正な UTF-8）
+    it.each([
+      [
+        'BOM 付きで壊れた JSON',
+        Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{ broken')]),
+      ],
+      [
+        '不正な UTF-8 を含み壊れた JSON',
+        Buffer.concat([
+          Buffer.from('{ "a": "'),
+          Buffer.from([0xff, 0xfe, 0xc3]),
+          Buffer.from('" broken'),
+        ]),
+      ],
+    ])('treats %s as a broken file (defaults), not a failure', async (_name, raw) => {
+      const sha = await calculateGitBlobShaFromBytes(new Uint8Array(raw))
+      stageRepoRef()
+      stageTree([
+        { path: `${v.base}/metadata.json`, sha },
+        { path: `${v.base}/N/L.md`, sha: 's1' },
+      ])
+      mock.on('GET', `/git/blobs/${sha}`, { json: { content: raw.toString('base64') } })
+      mock.on('GET', `/contents/${v.base}/N/L.md`, { text: 'body' })
+      const res = await v.run()
+      expect(res.success).toBe(true)
+      expect(res.metadata.pushCount).toBe(0)
+      expect(res.commitSha).toBe(C)
+    })
+
+    it('reads valid JSON that starts with a BOM', async () => {
+      const raw = Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from(JSON.stringify({ version: 1, notes: {}, leaves: {}, pushCount: 5 })),
+      ])
+      const sha = await calculateGitBlobShaFromBytes(new Uint8Array(raw))
+      stageRepoRef()
+      stageTree([{ path: `${v.base}/metadata.json`, sha }])
+      mock.on('GET', `/git/blobs/${sha}`, { json: { content: raw.toString('base64') } })
+      const res = await v.run()
+      expect(res.success).toBe(true)
+      expect(res.metadata.pushCount).toBe(5)
+    })
+
+    it('uses the "unreadable" message (retry may not fix it) for a damaged metadata response', async () => {
+      stageRepoRef()
+      stageTree([{ path: `${v.base}/metadata.json`, sha: 'meta' }])
+      mock.on('GET', '/git/blobs/meta', { json: { content: b64('{ broken') } })
+      const res = await v.run()
+      expect(res.success).toBe(false)
+      expect(res.message).toBe('github.metadataUnreadable')
     })
 
     // ---- 同じコミットに固定

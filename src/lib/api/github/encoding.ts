@@ -19,11 +19,20 @@ export function encodeContent(content: string): string {
  * Base64文字列をUTF-8テキストにデコード（改行は除去）
  */
 export function decodeBase64ToString(base64: string): string {
+  return new TextDecoder().decode(decodeBase64ToBytes(base64))
+}
+
+/**
+ * Base64文字列を元のバイト列にデコード（改行は除去）
+ * 文字列に直すと BOM の除去や不正な UTF-8 の置換で元の内容と変わるため、
+ * git blob SHA の照合など、元のバイト列が要る処理はこちらを使う。
+ */
+export function decodeBase64ToBytes(base64: string): Uint8Array {
   const clean = base64.replace(/\n/g, '')
   const binary = atob(clean)
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i)
   }
-  return new TextDecoder().decode(bytes)
+  return bytes
 }

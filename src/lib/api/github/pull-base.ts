@@ -14,9 +14,9 @@
 
 import type { Metadata } from '../../types'
 import { parseRateLimitResponse, type RateLimitInfo } from './rate-limit'
-import { decodeBase64ToString } from './encoding'
+import { decodeBase64ToBytes } from './encoding'
 import { normalizePulledMetadata } from './metadata'
-import { calculateGitBlobSha } from './sha'
+import { calculateGitBlobShaFromBytes } from './sha'
 
 // ファイルが 1 つも無い tree の SHA（git で固定）。全ファイルを削除した HEAD が指す
 export const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
@@ -35,6 +35,7 @@ export interface PullErrorCodes {
   treeFailed: string
   treeTruncated: string
   commitFailed: string
+  commitRateLimited: string
   /** tree が 404/409 なのに、コミットの tree が空 tree でない */
   treeMissing: string
   metadataFetchFailed: string
@@ -129,7 +130,7 @@ export async function resolvePullBase(
       return failed({
         success: false,
         message: 'github.rateLimited',
-        errorCode: codes.treeRateLimited,
+        errorCode: codes.commitRateLimited,
         httpStatus: commitRes.status,
         rateLimitInfo: commitRate,
       })
@@ -218,14 +219,18 @@ export async function readPulledMetadata(
     ok: false,
     failure: {
       success: false,
-      message: 'github.metadataFetchFailed',
+      message: 'github.metadataUnreadable',
       errorCode: codes.metadataUnreadable,
     },
   }
+  // 元のバイト列を保つ。文字列に直すと BOM の除去や不正な UTF-8 の置換で内容が変わり、
+  // blob SHA の照合が一致しなくなる
+  let bytes: Uint8Array
   let jsonText: string
   try {
     const blobData = await blobRes.json()
-    jsonText = decodeBase64ToString(blobData.content)
+    bytes = decodeBase64ToBytes(blobData.content)
+    jsonText = new TextDecoder().decode(bytes)
   } catch {
     // 応答が壊れている（ファイルの問題かどうか分からない）→ 失敗
     return unreadable
@@ -234,7 +239,7 @@ export async function readPulledMetadata(
     return { ok: true, metadata: normalizePulledMetadata(JSON.parse(jsonText)) }
   } catch {
     // 受け取った内容が、tree の指す blob と同一ならファイル自体が壊れている → 初期値で続行
-    if ((await calculateGitBlobSha(jsonText)) === entry.sha) {
+    if ((await calculateGitBlobShaFromBytes(bytes)) === entry.sha) {
       console.warn('metadata.json is invalid in the repository, using defaults')
       return { ok: true, metadata: { version: 1, notes: {}, leaves: {}, pushCount: 0 } }
     }
