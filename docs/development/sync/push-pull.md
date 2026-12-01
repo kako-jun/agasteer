@@ -156,7 +156,7 @@ noChangesで`lastKnownCommitSha`を更新するのは、SHAがリモートHEAD�
 
 ### Push処理の原子性と失敗時の安全性
 
-Tree 作成が 422 の場合は、同じ内容で1回だけ再試行してから失敗を判定します。書き込み内容の元になる読み取りに失敗した場合は、何も書き込まずに中止します（詳細は [github-api.md](./github-api.md#push中の読み取り失敗)、#326）。
+Tree 作成が 422 の場合は、同じ内容で1回だけ再試行してから失敗を判定します。書き込み内容の元になる読み取りに失敗した場合は、新しい tree・commit を作らず ref も更新せずに中止します（空リポジトリの `.gitkeep` 初期化コミットだけは先に入ります）（詳細は [github-api.md](./github-api.md#push中の読み取り失敗)、#326）。
 
 **PullとPushの構造的な違い:**
 
@@ -492,7 +492,7 @@ Contents APIではなくBlob APIを使うことで、同一commitのtreeから�
 
 ### Pull時のデータ取得
 
-`executePull` 関数内で、metadata.jsonから `pushCount` を取得し、Svelteストアに保存します。後方互換性のため、フィールドが存在しない場合は0として扱います。
+`executePull` 関数内で、metadata.jsonから `pushCount` を取得し、Svelteストアに保存します。後方互換性のため、フィールドが存在しない場合は0として扱います。metadata.json が tree にあるのに読めない場合は、Pull を失敗にします（[github-api.md](./github-api.md#pull-の読み取り失敗)、#326）。
 
 ### UI表示
 
