@@ -11,6 +11,7 @@ A local-only leaf completely independent from GitHub sync.
 - **Not synced across devices**: Only accessible in that browser
 - **Saved on every change**: Text still being composed with an IME isn't saved until you confirm it or send the app to the background
 - **Independent of GitHub settings**: Saved even without GitHub set up. There is one Offline leaf per browser; setting, switching, or removing a repository doesn't change it
+- **Multiple tabs**: What you save in one tab appears in the other. If changes overlap, both versions are kept. If you type in both at almost the same moment, only the later one may remain
 - **Coming from an earlier version**: Content that was kept separately for each repository is combined into one, separated by horizontal rules
 
 ---

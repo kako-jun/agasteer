@@ -273,7 +273,7 @@ agasteer/
 │   │   │   ├── world-helpers.ts         # ワールド判定ヘルパー（純粋関数）
 │   │   │   ├── context.ts               # Context API型定義（PaneActions/PaneStateのみ残存）
 │   │   │   ├── auto-save.svelte.ts      # 自動保存タイマー、背景化・離脱時の保存
-│   │   │   ├── offline-leaf-loader.ts   # オフラインリーフの起動時の読み込み（#325）
+│   │   │   ├── offline-leaf-loader.ts   # オフラインリーフの起動時の読み込みと他タブの反映（#325）
 │   │   │   ├── stale-checker.svelte.ts  # Stale定期チェッカー
 │   │   │   ├── leaf-stats.svelte.ts     # リーフ統計
 │   │   │   ├── drag-state.svelte.ts     # ドラッグ状態
@@ -544,6 +544,7 @@ CodeMirrorの拡張ロジックをDOM非依存の形に分離し、node環境の
 - `utils/crypto.ts`: GitHub tokenのAES-GCM暗号化（PBKDF2でデバイス固有鍵を導出。平文保存よりXSS/ダンプ耐性を上げる位置づけ）
 - `utils/export.ts`: リーフのMarkdownダウンロード・ZIPエクスポート
 - `utils/offline.ts`: Offlineリーフ（ローカル専用メモ、GitHub同期対象外）
+- `utils/offline-reconcile.ts`: 複数タブで変わったOfflineリーフを合わせる純粋関数（#325）
 - `utils/priority.ts`: 優先段落（`[n]`マーカー）抽出・ソート
 - `utils/search.svelte.ts`: ノート名・リーフ名・本文の横断検索ロジック・ストア
 - `utils/share.ts`: シェア機能（URL/Markdown/画像のコピー・共有）
