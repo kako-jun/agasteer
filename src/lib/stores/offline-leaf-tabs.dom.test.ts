@@ -3,7 +3,7 @@
  * #325: 複数タブのオフラインリーフ。モジュールを読み直した 2 組を 2 つのタブに見立て、
  * 同じ fake-indexeddb と実物の BroadcastChannel を共有させる。
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBDatabase as FakeDatabase, IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import type { Leaf } from '../types'
 
@@ -68,6 +68,13 @@ async function breakWrites(tab: Tab) {
     throw new Error('quota')
   })
 }
+
+// 最初のテストが、モジュールの初回の変換・読み込みの時間を負う（高負荷では 5 秒の上限に近づく）
+// ため、計測の対象にならない beforeAll で先に済ませる (#335)
+const WARM_UP_TIMEOUT = 60_000
+beforeAll(async () => {
+  await openTab()
+}, WARM_UP_TIMEOUT)
 
 beforeEach(() => {
   ;(globalThis as any).indexedDB = new IDBFactory()

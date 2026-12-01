@@ -4,7 +4,7 @@
  * stores と data は実物を fake-indexeddb 上で動かし、保存されることと、読み込めるまで
  * 開くことも変更することもできないことを縛る。
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
 
 const backing = new Map<string, string>()
@@ -63,6 +63,13 @@ async function ready(): Promise<App> {
   await app.stores.loadOfflineLeafStore()
   return app
 }
+
+// 最初のテストが、モジュールの初回の変換・読み込みの時間を負う（高負荷では 5 秒の上限に近づく）
+// ため、計測の対象にならない beforeAll で先に済ませる (#335)
+const WARM_UP_TIMEOUT = 60_000
+beforeAll(async () => {
+  await load()
+}, WARM_UP_TIMEOUT)
 
 beforeEach(() => {
   backing.clear()
