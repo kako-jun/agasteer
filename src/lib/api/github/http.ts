@@ -54,9 +54,11 @@ export async function fetchGitHubContents(
   path: string,
   repoName: string,
   token: string,
-  options?: { raw?: boolean }
+  options?: { raw?: boolean; ref?: string }
 ) {
-  const url = `https://api.github.com/repos/${repoName}/contents/${path}?t=${Date.now()}`
+  // ref にコミット SHA を渡すと、そのコミットの本文を読む（ブランチ先頭が進んでも混ざらない）
+  const refQuery = options?.ref ? `&ref=${encodeURIComponent(options.ref)}` : ''
+  const url = `https://api.github.com/repos/${repoName}/contents/${path}?t=${Date.now()}${refQuery}`
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
   }

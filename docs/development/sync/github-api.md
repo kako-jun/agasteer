@@ -236,10 +236,13 @@ AgasteerはHome/Archiveの2つのワールドを持ち、それぞれ異なるPu
 
 #### APIレスポンス
 
-| エンドポイント        | ステータス | メッセージ                  |
-| --------------------- | ---------- | --------------------------- |
-| `/contents/...`       | 404        | "This repository is empty." |
-| `/git/trees/{branch}` | 409        | "Git Repository is empty."  |
+| エンドポイント                  | ステータス | メッセージ                  |
+| ------------------------------- | ---------- | --------------------------- |
+| `/contents/...`                 | 404        | "This repository is empty." |
+| `/git/ref/heads/{branch}`       | 404 / 409  | 空リポジトリ（ref が無い）  |
+| `/git/trees/{branch}`（旧実装） | 409        | "Git Repository is empty."  |
+
+Pull は `/git/trees/{branch}` を使わない（下記「Pull の読み込み規則」）。空リポジトリの判定は ref の 404 / 409 で行う。
 
 #### 処理フロー
 
@@ -252,7 +255,7 @@ fetchRemotePushCount → -1（チェック不可）
     ↓
 staleチェック → true（Pullせよ）
     ↓
-tree取得 → 409 Conflict
+ref取得 → 404 / 409
     ↓
 空リポジトリとして正常処理
     ↓
@@ -266,7 +269,28 @@ UI活性化（ノート作成可能）
 
 #### 実装
 
-ツリー取得で404/409が返された場合は空リポジトリとして正常処理し、空のデータで`onStructure`/`onPriorityComplete`コールバックを呼び出します。
+ブランチの ref が 404/409 の場合は空リポジトリとして正常処理し、空のデータで`onStructure`/`onPriorityComplete`コールバックを呼び出します（`commitSha` は無し）。ref のその他の失敗は Pull の失敗です。
+
+### Pull の読み込み規則（#332 A）
+
+Pull（`pullFromGitHub` / `pullArchive`）は、**1 つのコミットの完全な状態を全部読めた時だけ成功**とします。失敗した読み込みを空や既定値の成功にしません。共通処理は `src/lib/api/github/pull-base.ts`、競合比較用の `fetchCommitSnapshot`（`snapshot.ts`）と同じ規律です。
+
+1. ブランチの ref を必須で読み、コミット SHA（C）を得る（`pullArchive` も C を返す）
+2. tree は **C を指定**して読む（`/git/trees/{C}?recursive=1`）。本文は Contents API に `?ref={C}` を付けて読む。読んでいる間にブランチが進んでも、別コミットの内容は混ざらない
+3. tree が 404/409 の場合は `/git/commits/{C}` を読み、そのコミットの tree が空 tree（`4b825dc642cb6eb9a060e54bf8d69288fbee4904`。全ファイルを削除した HEAD）の場合**だけ**空の成功（`commitSha` は C）。それ以外は失敗
+4. tree にある `metadata.json` が取得できない・応答が壊れている場合は失敗。取得できた内容が JSON として読めない場合も、内容から計算した blob SHA が tree のエントリと一致しなければ（転送の破損かもしれない）失敗。**一致する場合だけ**（リポジトリのファイル自体が壊れている）従来どおり初期値で読み込む。tree に `metadata.json` が無いリポジトリは従来どおり初期値で成功
+5. 失敗した Pull は `onStructure` / `onLeaf` / `onPriorityComplete` を呼ばず、`commitSha` も返さない（ストア・キャッシュ・`lastKnownCommitSha` に何も残さない）。失敗時は既存の復元処理（バックアップへの復元）に進む
+
+| 失敗                                      | Home (`pullFromGitHub`) | アーカイブ (`pullArchive`) |
+| ----------------------------------------- | ----------------------- | -------------------------- |
+| ref のレート制限                          | E-2012                  | E-4011                     |
+| ref の取得失敗（404/409 以外）            | E-2011                  | E-4010                     |
+| tree 404/409 でコミットが読めない         | E-2013                  | E-4012                     |
+| tree 404/409 でコミットの tree が空でない | E-2014                  | E-4013                     |
+| metadata.json の取得失敗                  | E-2015                  | E-4014                     |
+| metadata.json の応答・内容が壊れている    | E-2016                  | E-4015                     |
+
+（実際の GitHub での確認状況: 空 tree のコミットで tree が 404 か 200 かは未確認。空リポジトリの ref が 409 かも未確認。どちらも 404/409 を空として扱う既存の想定で、実機で確認できていない。）
 
 ### 優先度ベースの段階的ローディング（2025-11）
 
@@ -445,7 +469,7 @@ Contents API だけでなく **Git Data API のブランチ参照系 GET にも�
 
 - `/repos/{repoName}` （default_branch 取得、push/pull/staleCheck/pullArchive 全経路）
 - `/repos/{repoName}/git/ref/heads/{branch}` （ref 取得、全経路）
-- `/repos/{repoName}/git/trees/{branch}?recursive=1` （ブランチ名でのツリー取得、pull/pullArchive）
+- `/repos/{repoName}/git/trees/{C}?recursive=1` （pull/pullArchive。C は直前に読んだ ref のコミット SHA。SHA 指定なので不変だが、no-store のまま読んでいる）
 
 一方、SHA アドレスで取得する `/git/commits/{sha}` `/git/trees/{sha}` `/git/blobs/{sha}` は **content-addressed で不変**なのでキャッシュしても安全。むしろキャッシュヒットが望ましい。
 
@@ -530,9 +554,9 @@ Gitにはディレクトリの概念がないため、空のノート（リー�
 | 範囲           | 関数                   | 説明                   |
 | -------------- | ---------------------- | ---------------------- |
 | E-1001〜E-1019 | `pushAllWithTreeAPI`   | Push処理のエラー       |
-| E-2001〜E-2010 | `pullFromGitHub`       | Pull処理のエラー       |
+| E-2001〜E-2016 | `pullFromGitHub`       | Pull処理のエラー       |
 | E-3001〜E-3009 | `testGitHubConnection` | 接続テストのエラー     |
-| E-4001〜E-4009 | `pullArchive`          | アーカイブPullのエラー |
+| E-4001〜E-4015 | `pullArchive`          | アーカイブPullのエラー |
 | E-5001〜E-5002 | `executePush`          | Push前バリデーション   |
 
 エラーコードは各関数の return 文に `errorCode` フィールドとして定義されている。`sync-handlers.ts` の `translateGitHubMessage` が翻訳済みメッセージの末尾にコードを付与して表示する。

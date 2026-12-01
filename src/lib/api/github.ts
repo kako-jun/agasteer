@@ -36,6 +36,12 @@ import { normalizeMetadata, normalizePulledMetadata, detectChanges } from './git
 import { buildPushMetadata, buildTreeItems } from './github/push-tree'
 import { buildLeafFromTarget, buildWorldStructure, getLeafPriority } from './github/pull-map'
 import {
+  EMPTY_TREE_SHA,
+  readPulledMetadata,
+  resolvePullBase,
+  type PullErrorCodes,
+} from './github/pull-base'
+import {
   PUSH_STAGE_REFS,
   PUSH_STAGE_BASE_TREE,
   PUSH_STAGE_UPLOAD,
@@ -140,8 +146,29 @@ export interface PullOptions {
   cachedLeaves?: Map<string, Leaf>
 }
 
-// ファイルが 1 つも無い tree の SHA（git で固定）。全ファイルを削除した HEAD が指す
-const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+// Pull のエラーコード（pull-base.ts の共通処理に渡す）
+const HOME_PULL_CODES: PullErrorCodes = {
+  refRateLimited: 'E-2012',
+  refFailed: 'E-2011',
+  treeRateLimited: 'E-2005',
+  treeFailed: 'E-2006',
+  treeTruncated: 'E-2007',
+  commitFailed: 'E-2013',
+  treeMissing: 'E-2014',
+  metadataFetchFailed: 'E-2015',
+  metadataUnreadable: 'E-2016',
+}
+const ARCHIVE_PULL_CODES: PullErrorCodes = {
+  refRateLimited: 'E-4011',
+  refFailed: 'E-4010',
+  treeRateLimited: 'E-4005',
+  treeFailed: 'E-4006',
+  treeTruncated: 'E-4007',
+  commitFailed: 'E-4012',
+  treeMissing: 'E-4013',
+  metadataFetchFailed: 'E-4014',
+  metadataUnreadable: 'E-4015',
+}
 
 // コンテンツ取得を並列化する際の上限（HTTP/2では同時接続数制限が緩和されている）
 const CONTENT_FETCH_CONCURRENCY = 10
@@ -864,44 +891,13 @@ export async function pullFromGitHub(
     const repoData = await repoRes.json()
     const defaultBranch = repoData.default_branch || 'main'
 
-    // HEAD commit SHAを取得（stale検出用）
-    // cache: 'no-store' は必須。キャッシュで古いSHAを拾うと stale検出が狂う。
-    let pullCommitSha: string | undefined
-    const refRes = await fetch(
-      `https://api.github.com/repos/${settings.repoName}/git/ref/heads/${defaultBranch}`,
-      { headers, cache: 'no-store' }
-    )
-    if (refRes.ok) {
-      const refData = await refRes.json()
-      pullCommitSha = refData.object.sha
+    // ref → コミット → tree を読み、Pull の基準コミットを確定する（#332 A: 1 つのコミットに固定）
+    const base = await resolvePullBase(settings.repoName, defaultBranch, headers, HOME_PULL_CODES)
+    if (base.kind === 'failed') {
+      return { ...base.failure, notes: [], leaves: [], metadata: defaultMetadata }
     }
-    // refRes失敗時（空リポジトリ等）はpullCommitSha=undefinedのまま続行
-
-    // tree取得（ブランチ名参照なので可変 → cache: 'no-store' 必須）
-    const treeRes = await fetch(
-      `https://api.github.com/repos/${settings.repoName}/git/trees/${defaultBranch}?recursive=1`,
-      { headers, cache: 'no-store' }
-    )
-
-    // レート制限チェック（tree）
-    const treeRateLimit = parseRateLimitResponse(treeRes)
-    if (treeRateLimit.isRateLimited) {
-      return {
-        success: false,
-        message: 'github.rateLimited',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        rateLimitInfo: treeRateLimit,
-        errorCode: 'E-2005',
-        httpStatus: treeRes.status,
-      }
-    }
-    // 空のリポジトリ（コミットがない）の場合は404または409が返る → 空のデータで成功扱い
-    // 404: ブランチが存在しない
-    // 409: Conflict - Git Repository is empty（GitHub APIの仕様）
-    if (treeRes.status === 404 || treeRes.status === 409) {
-      // コールバックを呼んでUIを正常状態に遷移させる
+    if (base.kind === 'empty') {
+      // 空リポジトリ・全ファイルを削除したコミット: コールバックを呼んでUIを正常状態に遷移させる
       // 1. onStructure: ノート構造を設定（空）
       options?.onStructure?.([], defaultMetadata, [])
       // 2. onPriorityComplete: isFirstPriorityFetched=true, isLoadingUI=false を設定
@@ -912,51 +908,26 @@ export async function pullFromGitHub(
         notes: [],
         leaves: [],
         metadata: defaultMetadata,
+        commitSha: base.commitSha,
       }
     }
-    if (!treeRes.ok) {
-      return {
-        success: false,
-        message: 'github.treeFetchFailed',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode: 'E-2006',
-        httpStatus: treeRes.status,
-      }
-    }
+    const pullCommitSha = base.commitSha
+    const entries = base.entries
 
-    const treeData = await treeRes.json()
-    if (treeData.truncated) {
-      return {
-        success: false,
-        message: 'github.treeTruncated',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode: 'E-2007',
-      }
-    }
-    const entries: { path: string; type: string; sha: string }[] = treeData.tree || []
-
-    // metadata.jsonをtreeから取得してBlob APIでパース（同一commitから読み取り）
+    // metadata.jsonをtreeから取得してBlob APIでパース（同一commitから読み取り）。
+    // 取得できなければ Pull 全体を失敗にする（既定値の成功にしない）
     let metadata: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
     const metadataEntry = entries.find((e) => e.type === 'blob' && e.path === NOTES_METADATA_PATH)
     if (metadataEntry) {
-      try {
-        const blobRes = await fetch(
-          `https://api.github.com/repos/${settings.repoName}/git/blobs/${metadataEntry.sha}`,
-          { headers }
-        )
-        if (blobRes.ok) {
-          const blobData = await blobRes.json()
-          const jsonText = decodeBase64ToString(blobData.content)
-          const parsed = JSON.parse(jsonText)
-          metadata = normalizePulledMetadata(parsed)
-        }
-      } catch (e) {
-        console.warn(`${NOTES_METADATA_PATH} not found or invalid, using defaults`)
-      }
+      const read = await readPulledMetadata(
+        settings.repoName,
+        headers,
+        metadataEntry,
+        HOME_PULL_CODES
+      )
+      if ('failure' in read)
+        return { ...read.failure, notes: [], leaves: [], metadata: defaultMetadata }
+      metadata = read.metadata
     }
 
     // .gitkeep から空ノート、.md からリーフのターゲットを組み立てる（pull-map.ts の共通関数）。
@@ -1032,7 +1003,7 @@ export async function pullFromGitHub(
           target.entry.path,
           settings.repoName,
           settings.token,
-          { raw: true }
+          { raw: true, ref: pullCommitSha }
         )
         if (!contentRes.ok) {
           // 失敗を記録
@@ -1325,6 +1296,8 @@ export interface ArchivePullResult {
   errorCode?: string
   /** HTTPレスポンスのステータスコード（レスポンスが取得できた場合のみ） */
   httpStatus?: number
+  /** 読み込んだコミットの SHA（空リポジトリでは undefined） */
+  commitSha?: string
 }
 
 /**
@@ -1410,59 +1383,28 @@ export async function pullArchive(
     const repoData = await repoRes.json()
     const defaultBranch = repoData.default_branch || 'main'
 
-    // tree取得（ブランチ名参照なので可変 → cache: 'no-store' 必須）
-    const treeRes = await fetch(
-      `https://api.github.com/repos/${settings.repoName}/git/trees/${defaultBranch}?recursive=1`,
-      { headers, cache: 'no-store' }
+    // ref → コミット → tree を読み、基準コミットを確定する（#332 A: 1 つのコミットに固定）
+    const base = await resolvePullBase(
+      settings.repoName,
+      defaultBranch,
+      headers,
+      ARCHIVE_PULL_CODES
     )
-
-    const treeRateLimit = parseRateLimitResponse(treeRes)
-    if (treeRateLimit.isRateLimited) {
-      return {
-        success: false,
-        message: 'github.rateLimited',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        rateLimitInfo: treeRateLimit,
-        errorCode: 'E-4005',
-        httpStatus: treeRes.status,
-      }
+    if (base.kind === 'failed') {
+      return { ...base.failure, notes: [], leaves: [], metadata: defaultMetadata }
     }
-    // 空のリポジトリの場合は404または409が返る → 空のデータで成功扱い
-    if (treeRes.status === 404 || treeRes.status === 409) {
+    if (base.kind === 'empty') {
       return {
         success: true,
         message: 'github.pullOk',
         notes: [],
         leaves: [],
         metadata: defaultMetadata,
+        commitSha: base.commitSha,
       }
     }
-    if (!treeRes.ok) {
-      return {
-        success: false,
-        message: 'github.treeFetchFailed',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode: 'E-4006',
-        httpStatus: treeRes.status,
-      }
-    }
-
-    const treeData = await treeRes.json()
-    if (treeData.truncated) {
-      return {
-        success: false,
-        message: 'github.treeTruncated',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode: 'E-4007',
-      }
-    }
-    const entries: { path: string; type: string; sha: string }[] = treeData.tree || []
+    const archiveCommitSha = base.commitSha
+    const entries = base.entries
 
     // アーカイブパスのエントリがあるか確認
     const hasArchive = entries.some((e) => e.path.startsWith(`${ARCHIVE_PATH}/`))
@@ -1474,29 +1416,26 @@ export async function pullArchive(
         notes: [],
         leaves: [],
         metadata: defaultMetadata,
+        commitSha: archiveCommitSha,
       }
     }
 
     // アーカイブのmetadata.jsonをtreeから取得してBlob APIでパース（同一commitから読み取り）
+    // 取得できなければ失敗にする（既定値の成功にしない）
     let metadata: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
     const archiveMetadataEntry = entries.find(
       (e) => e.type === 'blob' && e.path === ARCHIVE_METADATA_PATH
     )
     if (archiveMetadataEntry) {
-      try {
-        const blobRes = await fetch(
-          `https://api.github.com/repos/${settings.repoName}/git/blobs/${archiveMetadataEntry.sha}`,
-          { headers }
-        )
-        if (blobRes.ok) {
-          const blobData = await blobRes.json()
-          const jsonText = decodeBase64ToString(blobData.content)
-          const parsed = JSON.parse(jsonText)
-          metadata = normalizePulledMetadata(parsed)
-        }
-      } catch (e) {
-        console.warn(`${ARCHIVE_METADATA_PATH} not found or invalid, using defaults`)
-      }
+      const read = await readPulledMetadata(
+        settings.repoName,
+        headers,
+        archiveMetadataEntry,
+        ARCHIVE_PULL_CODES
+      )
+      if ('failure' in read)
+        return { ...read.failure, notes: [], leaves: [], metadata: defaultMetadata }
+      metadata = read.metadata
     }
 
     // .gitkeep から空ノート、.md からリーフのターゲットを組み立てる（pull-map.ts の共通関数）
@@ -1526,7 +1465,7 @@ export async function pullArchive(
           target.entry.path,
           settings.repoName,
           settings.token,
-          { raw: true }
+          { raw: true, ref: archiveCommitSha }
         )
         if (!contentRes.ok) {
           // 失敗を記録
@@ -1571,6 +1510,7 @@ export async function pullArchive(
       notes: sortedNotes,
       leaves: sortedLeaves,
       metadata,
+      commitSha: archiveCommitSha,
     }
   } catch (error) {
     console.error('GitHub archive pull error:', error)

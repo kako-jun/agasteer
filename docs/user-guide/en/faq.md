@@ -120,6 +120,8 @@ Check the following:
 2. Is the repository name correct?
 3. Does the repository exist?
 
+A Pull succeeds only when everything from a single point in time (file list, metadata and every leaf) could be read. If only part of it could be read, the Pull is reported as an error instead of succeeding with empty or default data. The data saved on your device is kept, so wait a moment and Pull again.
+
 ### Q: My data disappeared
 
 Possible causes:
