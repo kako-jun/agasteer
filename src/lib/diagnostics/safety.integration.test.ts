@@ -348,7 +348,6 @@ beforeEach(async () => {
       settings: { token: SECRET_TOKEN, repoName: SECRET_REPO },
       globalState: { tourShown: true, saveGuideShown: true },
       byRepo: {},
-      v131Migrated: true,
     })
   )
   stores.settings.value = { token: SECRET_TOKEN, repoName: SECRET_REPO, branch: 'main' } as any

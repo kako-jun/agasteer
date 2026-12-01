@@ -12,7 +12,6 @@ import type {
   Settings,
   Note,
   Leaf,
-  Metadata,
   ThemeType,
   CustomFont,
   CustomBackground,
@@ -87,7 +86,6 @@ export interface PerRepoState {
   isDirty: boolean
   lastKnownCommitSha?: string | null // 最後に同期したリモートHEAD commit SHA（stale検出用）
   pushInFlightAt?: number // Push API呼び出し中のタイムスタンプ（スリープによるレスポンス消失検出用）
-  metadata?: Metadata // 旧形式のみ。起動時に IndexedDB へ移行する
   /**
    * IndexedDB の home のノート/リーフに欠けが無いか（#321）。false=Pull が消去を始めてから全件の保存が
    * 終わっていない / true=全件を保存できた / 無し=この記録を始める前からのキャッシュ（分からない）
@@ -104,11 +102,9 @@ const defaultPerRepoState: PerRepoState = {
  * LocalStorage全体の構造（#131以降）
  */
 interface StorageData {
-  storageVersion?: 2
   settings: Settings
   globalState: GlobalState
   byRepo: Record<string, PerRepoState>
-  v131Migrated?: boolean
 }
 
 /**
@@ -146,14 +142,10 @@ export function syncRepoNameCache(repoName: string | null | undefined): void {
 
 /**
  * LocalStorage全体を読み込む
- *
- * export: metadata-storage.ts の migrateMetadataFromLocalStorage が
- * 旧形式 byRepo[].metadata の読み出しに使う（#295 S4）。
- *
- * @internal data 層内部用（storage.ts / metadata-storage.ts 間の共有。barrel 経由で公開されているが data/ 外からの利用は想定しない）
  */
-export function loadStorageData(): StorageData {
+function loadStorageData(): StorageData {
   const stored = localStorage.getItem(STORAGE_KEY)
+  let corruptBackedUp = false
   if (stored) {
     try {
       const parsed = JSON.parse(stored) as Partial<StorageData> & {
@@ -161,11 +153,9 @@ export function loadStorageData(): StorageData {
       }
       // 新形式を優先。旧形式は state を捨てる（#131 で後方互換なし）
       const merged: StorageData = {
-        storageVersion: parsed.storageVersion,
         settings: { ...defaultSettings, ...(parsed.settings ?? {}) } as Settings,
         globalState: { ...defaultGlobalState, ...(parsed.globalState ?? {}) },
         byRepo: parsed.byRepo ?? {},
-        v131Migrated: parsed.v131Migrated,
       }
       updateRepoNameCache(merged.settings.repoName)
       return merged
@@ -180,10 +170,16 @@ export function loadStorageData(): StorageData {
       const backupKey = `${STORAGE_KEY}-corrupt-${Date.now()}-${randomSuffix}`
       try {
         localStorage.setItem(backupKey, stored)
+        corruptBackedUp = true
       } catch {
         // 退避すら失敗（quota 等）→ 諦める。少なくとも console.error は残る。
       }
-      console.error(`localStorage parse failed; raw saved as "${backupKey}"`, error)
+      console.error(
+        corruptBackedUp
+          ? `localStorage parse failed; raw saved as "${backupKey}"`
+          : `localStorage parse failed; raw backup failed, "${STORAGE_KEY}" not replaced`,
+        error
+      )
     }
   }
 
@@ -195,24 +191,28 @@ export function loadStorageData(): StorageData {
     globalState: { ...defaultGlobalState },
     byRepo: {},
   }
+  if (corruptBackedUp) {
+    // 退避できた壊れた値は既定値で置き換える（残すと読み込みのたびに退避キーが増える）。
+    // 退避できなかった場合は、唯一の raw なのでここでは上書きしない。
+    try {
+      saveStorageData(fallback)
+    } catch (error) {
+      console.error('Failed to reset corrupted localStorage:', error)
+    }
+  }
   updateRepoNameCache(fallback.settings.repoName)
   return fallback
 }
 
 /**
  * LocalStorage全体を保存
- *
- * export: metadata-storage.ts の migrateMetadataFromLocalStorage が
- * 移行完了後の byRepo[].metadata 除去に使う（#295 S4）。
- *
- * @internal data 層内部用（storage.ts / metadata-storage.ts 間の共有。barrel 経由で公開されているが data/ 外からの利用は想定しない）
  */
-export function saveStorageData(data: StorageData): void {
+function saveStorageData(data: StorageData): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
   updateRepoNameCache(data.settings.repoName)
 }
 
-// metadata の IndexedDB 永続化（DB定義・読み書き・移行）は src/lib/data/metadata-storage.ts を参照。
+// metadata の IndexedDB 永続化（DB定義・読み書き）は src/lib/data/metadata-storage.ts を参照。
 
 // IndexedDB 設定
 const DB_VERSION = 2 // #242 で mediaPending/mediaCache を追加（v1→v2 は store 追加のみの後方互換移行）
@@ -257,62 +257,10 @@ function normalizeTheme(theme: string): ThemeType {
 }
 
 /**
- * #131 移行処理: 初回起動時に旧DB `agasteer/db` を削除する
- * ユーザー決定により後方互換なし、ローカルデータは破棄
- *
- * deleteDatabase は非同期。success/blocked/error を確実にハンドルし、
- * blocked の場合は v131Migrated フラグを立てない（次回起動でリトライするため）。
- */
-async function runV131MigrationIfNeeded(): Promise<void> {
-  const data = loadStorageData()
-  if (data.v131Migrated) return
-  const deleted = await new Promise<boolean>((resolve) => {
-    try {
-      const request = indexedDB.deleteDatabase('agasteer/db')
-      request.onsuccess = () => resolve(true)
-      request.onerror = () => {
-        console.warn('Failed to delete legacy agasteer/db:', request.error)
-        resolve(false)
-      }
-      request.onblocked = () => {
-        // 他タブが旧DBを開きっぱなし。フラグは立てず次回リトライする。
-        console.warn('Legacy agasteer/db deletion is blocked by another tab; will retry next boot')
-        resolve(false)
-      }
-    } catch (error) {
-      console.warn('Failed to request deletion of legacy agasteer/db:', error)
-      resolve(false)
-    }
-  })
-  if (deleted) {
-    // 他の非同期移行が localStorage を更新している可能性がある。
-    const latest = loadStorageData()
-    latest.v131Migrated = true
-    saveStorageData(latest)
-  }
-}
-
-// 初回評価時に旧DB削除を試みる（ブラウザ環境でのみ）
-if (typeof indexedDB !== 'undefined' && typeof localStorage !== 'undefined') {
-  runV131MigrationIfNeeded().catch((error) => {
-    console.warn('v131 migration check failed:', error)
-  })
-}
-
-/**
  * 設定を読み込む（非同期版）
  * トークンが暗号化されている場合は復号する
  */
 export async function loadSettings(): Promise<Settings> {
-  try {
-    // 動的 import: metadata-storage.ts はこのファイルの loadStorageData 等を
-    // 静的 import するため、ここで静的 import すると循環 import になる（#295 S4）。
-    const { migrateMetadataFromLocalStorage } = await import('./metadata-storage')
-    await migrateMetadataFromLocalStorage()
-  } catch (error) {
-    // コピーが完了しない限り旧データは消さない。リポ復元時にも旧値を読める。
-    console.error('Failed to migrate metadata to IndexedDB:', error)
-  }
   const data = loadStorageData()
   const settings = { ...defaultSettings, ...data.settings }
   settings.theme = normalizeTheme(settings.theme)
@@ -466,10 +414,8 @@ export function currentRepoKey(): string | null {
 
 /**
  * 指定リポの状態を読む。存在しなければデフォルト。
- *
- * @internal data 層内部用（storage.ts / metadata-storage.ts 間の共有。barrel 経由で公開されているが data/ 外からの利用は想定しない）
  */
-export function getPerRepoState(repoKey: string): PerRepoState {
+function getPerRepoState(repoKey: string): PerRepoState {
   const data = loadStorageData()
   return { ...defaultPerRepoState, ...(data.byRepo[repoKey] ?? {}) }
 }
