@@ -1,12 +1,11 @@
 /**
  * metadata-storage.ts / storage.ts の境界値・競合・異常系テスト（#295）
  *
- * metadata-storage.test.ts（移行の主要3ケース＋#295 S1回帰）で未カバーの観点を補う。
+ * metadata-storage.test.ts で未カバーの観点を補う。
  * 対象:
- * - migrateMetadataFromLocalStorage（loadSettings毎回呼ばれる）の未設定/冪等/優先順位/
- *   v131移行との競合/破損JSON
+ * - 破損した localStorage
  * - getPersistedMetadata/setPersistedMetadata のリポ未設定/未書込/競合/順序/回復/分離
- * - ログ出力（正常系で沈黙・異常系で期待メッセージ）
+ * - ログ出力（正常系で沈黙）
  * - notes/leaves の日本語・絵文字・サロゲートペアの往復
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -36,128 +35,45 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('migrateMetadataFromLocalStorage: 未設定・冪等・優先順位・異常系', () => {
-  it('T1 [正常/未設定] legacyもstorageVersionも無い状態でloadSettingsが例外なく完了し、storageVersion:2が保存され、getPersistedMetadataはnull', async () => {
-    // 'agasteer' キー自体が存在しない = 初回起動相当。
-    vi.resetModules()
-    const storage = await import('./storage')
-    const metadataStorage = await import('./metadata-storage')
-
-    await expect(storage.loadSettings()).resolves.toBeDefined()
-
-    const compact = JSON.parse(backing.get('agasteer')!)
-    expect(compact.storageVersion).toBe(2)
-    expect(await metadataStorage.getPersistedMetadata()).toBeNull()
-  })
-
-  it('T2 [冪等] storageVersion:2の状態でloadSettingsを2回呼んでも、2回目でlocalStorage.setItemが追加で呼ばれない', async () => {
-    seedRaw({
-      storageVersion: 2,
-      settings: { token: '', repoName: 'owner/repo' },
-      globalState: { tourShown: true },
-      byRepo: { 'owner/repo': { isDirty: false } },
-      v131Migrated: true, // v131移行の副作用を無関係化する
-    })
-    vi.resetModules()
-    const storage = await import('./storage')
-    await import('./metadata-storage')
-
-    const setItemSpy = vi.spyOn(globalThis.localStorage, 'setItem')
-    await storage.loadSettings()
-    const callsAfterFirst = setItemSpy.mock.calls.length
-
-    await storage.loadSettings()
-    // 移行が冪等なら2回目はsetItemを追加で呼ばない
-    expect(setItemSpy.mock.calls.length).toBe(callsAfterFirst)
-  })
-
-  it('T3 [優先順位] IndexedDBにlegacyと異なる値が既にある場合、IndexedDB側を保持しlocalStorageのlegacyだけ除去する', async () => {
-    const legacyValue: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 1 }
-    seedRaw({
-      settings: { token: '', repoName: 'owner/repo' },
-      globalState: { tourShown: true },
-      byRepo: { 'owner/repo': { isDirty: true, metadata: legacyValue } },
-      v131Migrated: true,
-    })
-    vi.resetModules()
-    const storage = await import('./storage')
-    const metadataStorage = await import('./metadata-storage')
-
-    // migrateMetadataFromLocalStorage実行前にIndexedDB側へ別の値を先に書いておく
-    const existingValue: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 999 }
-    await metadataStorage.setPersistedMetadata(existingValue)
-    await metadataStorage.flushPersistedMetadata()
-
-    await storage.loadSettings()
-
-    // IndexedDBを正とし、legacyでは上書きしない
-    expect(await metadataStorage.getPersistedMetadata()).toEqual(existingValue)
-    // localStorage側のlegacyフィールドは移行完了として除去される
-    const compact = JSON.parse(backing.get('agasteer')!)
-    expect(compact.byRepo['owner/repo'].metadata).toBeUndefined()
-    expect(compact.storageVersion).toBe(2)
-  })
-
-  it('T4 [race・最重要] v131Migrated未設定でmetadata移行とrunV131MigrationIfNeededが並行しても、両フラグ(v131Migrated:true / storageVersion:2)が最終的に両方残る', async () => {
-    const legacyValue: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 1 }
-    seedRaw({
-      settings: { token: '', repoName: 'owner/repo' },
-      globalState: { tourShown: true },
-      byRepo: { 'owner/repo': { isDirty: true, metadata: legacyValue } },
-      // v131Migrated, storageVersion とも未設定
-    })
-    vi.resetModules()
-    // storage.ts の import 自体がモジュール評価時に runV131MigrationIfNeeded() を
-    // fire-and-forget で起動する（indexedDB.deleteDatabase ベースの非同期処理）。
-    const storage = await import('./storage')
-    const metadataStorage = await import('./metadata-storage')
-
-    // migrateMetadataFromLocalStorage 側は loadSettings() 経由で並行して走る。
-    await storage.loadSettings()
-
-    // runV131MigrationIfNeeded は loadSettings() から await されない fire-and-forget
-    // なので、その完了を明示的に待つ。
-    await vi.waitFor(() => {
-      const compact = JSON.parse(backing.get('agasteer')!)
-      expect(compact.v131Migrated).toBe(true)
-    })
-
-    const compact = JSON.parse(backing.get('agasteer')!)
-    expect(compact.v131Migrated).toBe(true)
-    expect(compact.storageVersion).toBe(2)
-  })
-
-  it('T5 [異常] 破損したJSONをseedすると、agasteer-corrupt-* 退避キーが作られ、リセット後データにstorageVersion:2が共存する', async () => {
+describe('破損した localStorage', () => {
+  it('T5 [異常] 退避キーは1つだけ作られ、本体は既定値に置き換わる', async () => {
     backing.set('agasteer', '{ this is not valid json')
     vi.resetModules()
     const storage = await import('./storage')
-    await import('./metadata-storage')
 
     await storage.loadSettings()
+    storage.isTourShown()
+    storage.getPersistedDirtyFlag()
+    await storage.loadSettings()
 
-    // storage.ts の import 時点で走る runV131MigrationIfNeeded() も独立に
-    // loadStorageData() を呼ぶため、同じ破損JSONに対し退避キーが複数（別々の
-    // ランダムsuffix）作られることがある。'agasteer' 本体が最終的に修復されて
-    // いれば実害はないため、「1個だけ」ではなく「1個以上・全て原本と一致」を検証する。
     const corruptKeys = [...backing.keys()].filter((k) => k.startsWith('agasteer-corrupt-'))
-    expect(corruptKeys.length).toBeGreaterThanOrEqual(1)
-    for (const key of corruptKeys) {
-      expect(backing.get(key)).toBe('{ this is not valid json')
-    }
+    expect(corruptKeys).toHaveLength(1)
+    expect(backing.get(corruptKeys[0])).toBe('{ this is not valid json')
+    expect(JSON.parse(backing.get('agasteer')!).byRepo).toEqual({})
+  })
 
-    const compact = JSON.parse(backing.get('agasteer')!)
-    expect(compact.storageVersion).toBe(2)
+  it('既定値への置き換えが失敗しても loadSettings は完了する', async () => {
+    backing.set('agasteer', '{ this is not valid json')
+    vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('Write failed', 'QuotaExceededError')
+    })
+    vi.resetModules()
+    const storage = await import('./storage')
+
+    await expect(storage.loadSettings()).resolves.toBeDefined()
+    expect(console.error).toHaveBeenCalledWith(
+      'Failed to reset corrupted localStorage:',
+      expect.anything()
+    )
   })
 })
 
 describe('getPersistedMetadata/setPersistedMetadata: 未設定・同値分割・競合・回復・分離', () => {
   it('T6 [未設定] repoName空の場合、getPersistedMetadataはnull、setPersistedMetadataはIndexedDBに触れずresolveする', async () => {
     seedRaw({
-      storageVersion: 2,
       settings: { token: '', repoName: '' },
       globalState: { tourShown: true },
       byRepo: {},
-      v131Migrated: true,
     })
     vi.resetModules()
     const metadataStorage = await import('./metadata-storage')
@@ -173,11 +89,9 @@ describe('getPersistedMetadata/setPersistedMetadata: 未設定・同値分割・
 
   it('T7 [同値分割] repoName設定済みだが未書込のリポではgetPersistedMetadataがnull', async () => {
     seedRaw({
-      storageVersion: 2,
       settings: { token: '', repoName: 'owner/unwritten' },
       globalState: { tourShown: true },
       byRepo: {},
-      v131Migrated: true,
     })
     vi.resetModules()
     const metadataStorage = await import('./metadata-storage')
@@ -187,11 +101,9 @@ describe('getPersistedMetadata/setPersistedMetadata: 未設定・同値分割・
 
   it('T8 [race] setPersistedMetadata(A)をawaitせず直後にgetPersistedMetadataを呼ぶと、Aが返る', async () => {
     seedRaw({
-      storageVersion: 2,
       settings: { token: '', repoName: 'owner/repo' },
       globalState: { tourShown: true },
       byRepo: { 'owner/repo': { isDirty: false } },
-      v131Migrated: true,
     })
     vi.resetModules()
     const metadataStorage = await import('./metadata-storage')
@@ -206,11 +118,9 @@ describe('getPersistedMetadata/setPersistedMetadata: 未設定・同値分割・
 
   it('T9 [順序] 同一リポへA→Bを連続でawaitせず発行すると、最終値はB', async () => {
     seedRaw({
-      storageVersion: 2,
       settings: { token: '', repoName: 'owner/repo' },
       globalState: { tourShown: true },
       byRepo: { 'owner/repo': { isDirty: false } },
-      v131Migrated: true,
     })
     vi.resetModules()
     const metadataStorage = await import('./metadata-storage')
@@ -226,11 +136,9 @@ describe('getPersistedMetadata/setPersistedMetadata: 未設定・同値分割・
 
   it('T10 [回復] 1回目の書き込みがトランザクション失敗した後も、2回目の書き込みは成功し読み出せる', async () => {
     seedRaw({
-      storageVersion: 2,
       settings: { token: '', repoName: 'owner/repo' },
       globalState: { tourShown: true },
       byRepo: { 'owner/repo': { isDirty: false } },
-      v131Migrated: true,
     })
     vi.resetModules()
     const metadataStorage = await import('./metadata-storage')
@@ -252,14 +160,12 @@ describe('getPersistedMetadata/setPersistedMetadata: 未設定・同値分割・
 
   it('T11 [分離] リポBへ切替・書込・flush後にAへ戻ると値は不変で、Bへ戻すと更新値のまま', async () => {
     seedRaw({
-      storageVersion: 2,
       settings: { token: '', repoName: 'owner/repo-a' },
       globalState: { tourShown: true },
       byRepo: {
         'owner/repo-a': { isDirty: false },
         'owner/repo-b': { isDirty: false },
       },
-      v131Migrated: true,
     })
     vi.resetModules()
     const storage = await import('./storage')
@@ -297,14 +203,11 @@ describe('getPersistedMetadata/setPersistedMetadata: 未設定・同値分割・
     expect(await metadataStorage.getPersistedMetadata()).toEqual(valueB)
   })
 
-  it('T12 [事故再発防止] IndexedDBが開けない状態でもgetPersistedMetadataはlegacy値を返し、setPersistedDirtyFlag/setPersistedCommitShaの保存は成功する', async () => {
-    const legacyValue: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 42 }
+  it('T12 [事故再発防止] IndexedDBが開けない状態でもgetPersistedMetadataはnullを返し、setPersistedDirtyFlag/setPersistedCommitShaの保存は成功する', async () => {
     seedRaw({
-      storageVersion: 2,
       settings: { token: '', repoName: 'owner/repo' },
       globalState: { tourShown: true },
-      byRepo: { 'owner/repo': { isDirty: false, metadata: legacyValue } },
-      v131Migrated: true,
+      byRepo: { 'owner/repo': { isDirty: false } },
     })
     vi.stubGlobal('indexedDB', {
       open: () => {
@@ -315,7 +218,7 @@ describe('getPersistedMetadata/setPersistedMetadata: 未設定・同値分割・
     const storage = await import('./storage')
     const metadataStorage = await import('./metadata-storage')
 
-    expect(await metadataStorage.getPersistedMetadata()).toEqual(legacyValue)
+    expect(await metadataStorage.getPersistedMetadata()).toBeNull()
 
     expect(() => storage.setPersistedDirtyFlag(true)).not.toThrow()
     expect(storage.getPersistedDirtyFlag()).toBe(true)
@@ -325,44 +228,20 @@ describe('getPersistedMetadata/setPersistedMetadata: 未設定・同値分割・
   })
 })
 
-describe('ログ出力: 正常系は沈黙・異常系は期待メッセージ付き', () => {
-  it('T13a [ログ/正常系] 初回起動のloadSettingsではconsole.errorが呼ばれない', async () => {
+describe('ログ出力: 正常系は沈黙', () => {
+  it('T13 [ログ/正常系] 初回起動のloadSettingsではconsole.errorが呼ばれない', async () => {
     // 'agasteer' キー無し = 初回起動。正常に完了するはず。
     vi.resetModules()
     const storage = await import('./storage')
-    await import('./metadata-storage')
 
     await storage.loadSettings()
 
     expect(console.error).not.toHaveBeenCalled()
   })
-
-  it('T13b [ログ/異常系] localStorageへの保存(縮小保存)が失敗すると、期待メッセージ付きでconsole.errorが呼ばれる', async () => {
-    seedRaw({
-      settings: { token: '', repoName: 'owner/repo' },
-      globalState: { tourShown: true },
-      byRepo: {},
-      v131Migrated: true, // v131側の書き込みは発生させない
-    })
-    vi.resetModules()
-    const storage = await import('./storage')
-    await import('./metadata-storage')
-
-    vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation(() => {
-      throw new DOMException('Write failed', 'QuotaExceededError')
-    })
-
-    await expect(storage.loadSettings()).resolves.toBeDefined()
-
-    expect(console.error).toHaveBeenCalledWith(
-      'Failed to migrate metadata to IndexedDB:',
-      expect.anything()
-    )
-  })
 })
 
 describe('i18n: notes/leavesの日本語・絵文字・サロゲートペアの往復', () => {
-  it('T14 [i18n] キー・値に日本語・絵文字・サロゲートペアを含むmetadataが移行後も読み戻しで完全一致する', async () => {
+  it('T14 [i18n] キー・値に日本語・絵文字・サロゲートペアを含むmetadataが読み戻しで完全一致する', async () => {
     const original: Metadata = {
       version: 1,
       notes: {
@@ -386,14 +265,12 @@ describe('i18n: notes/leavesの日本語・絵文字・サロゲートペアの�
     seedRaw({
       settings: { token: '', repoName: 'owner/repo' },
       globalState: { tourShown: true },
-      byRepo: { 'owner/repo': { isDirty: false, metadata: original } },
-      v131Migrated: true,
+      byRepo: { 'owner/repo': { isDirty: false } },
     })
     vi.resetModules()
-    const storage = await import('./storage')
     const metadataStorage = await import('./metadata-storage')
 
-    await storage.loadSettings()
+    await metadataStorage.setPersistedMetadata(original)
 
     expect(await metadataStorage.getPersistedMetadata()).toEqual(original)
   })

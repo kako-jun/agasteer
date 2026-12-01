@@ -81,7 +81,7 @@ localStorage.setItem('agasteer', JSON.stringify(data))
 
 ### localStorage 破損時の診断（#208）
 
-`loadStorageData()` の JSON parse が失敗した場合、raw を `agasteer-corrupt-<timestamp>` キーに退避してからデフォルト値で起動する。`tourShown` などのヒントが想定外に再表示されたら、まず以下を確認する:
+`loadStorageData()` の JSON parse が失敗した場合、raw を `agasteer-corrupt-<timestamp>` キーに退避してから `agasteer` をデフォルト値で置き換えて起動する。`tourShown` などのヒントが想定外に再表示されたら、まず以下を確認する:
 
 ```js
 // 破損退避が残っていないか
