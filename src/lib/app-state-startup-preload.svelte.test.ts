@@ -92,7 +92,6 @@ vi.mock('./data', () => ({
   })),
   loadNotes: vi.fn(async () => CACHED_NOTES),
   loadLeaves: vi.fn(async () => CACHED_LEAVES),
-  loadOfflineLeaf: vi.fn(async () => null),
   getPersistedLastPulledPushCount: h.getPersistedLastPulledPushCount,
   getPersistedMetadata: h.getPersistedMetadata,
   shouldShowPwaInstallBanner: vi.fn(() => false),
@@ -105,7 +104,9 @@ vi.mock('./data', () => ({
 // metadata はモジュール初期値相当の空メタデータから始める。
 vi.mock('./stores', () => ({
   initActivityDetection: vi.fn(() => vi.fn()),
-  setupBeforeUnloadSave: vi.fn(() => vi.fn()),
+  setupLeaveSave: vi.fn(() => vi.fn()),
+  loadOfflineLeafStore: vi.fn(async () => {}),
+  isRehydrating: vi.fn(() => false),
   // 実装（persistence-effects.svelte.ts）の $effect.root 内 metadata 用 $effect は
   // 登録直後に一度発火し、その時点の metadata.value を setPersistedMetadata() に渡す。
   // ここではその初回発火だけを persistMetadataSpy 経由で模倣する（#295 M1）。
@@ -321,6 +322,49 @@ describe('#321 metadata の無いキャッシュ', () => {
     track(initApp(deps))
     await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
     expect(isLocalIncomplete()).toBe(true)
+  })
+})
+
+describe('#325 起動時のオフラインリーフ', () => {
+  it('i18n の初期化後に読み込みを始める（失敗をトーストで知らせるため）', async () => {
+    const { initApp } = await import('./app-state.svelte')
+    const { loadOfflineLeafStore } = await import('./stores')
+    const { initI18n } = await import('./i18n')
+    track(initApp(makeDeps(async () => {})))
+    await vi.waitFor(() => expect(loadOfflineLeafStore).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(initI18n).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(loadOfflineLeafStore).mock.invocationCallOrder[0]
+    )
+  })
+})
+
+describe('起動時の競合の解決中の、背景化・離脱時の保存 (#321 / #325)', () => {
+  async function canSaveCaches() {
+    const { initApp, appState } = await import('./app-state.svelte')
+    const { setupLeaveSave } = await import('./stores')
+    track(initApp(makeDeps(async () => {})))
+    await vi.waitFor(() => expect(appState.isFirstPriorityFetched).toBe(true))
+    return { appState, canSave: vi.mocked(setupLeaveSave).mock.lastCall![0] }
+  }
+
+  it('キャッシュを消す前の解決中は、ストアが揃っているので書ける。取得中は書かない', async () => {
+    const { appState, canSave } = await canSaveCaches()
+    appState.isPullCompleted = false
+    h.isPulling.value = true
+
+    h.isResolvingConflict.mockReturnValue(true)
+    expect(canSave()).toBe(true)
+
+    h.isResolvingConflict.mockReturnValue(false)
+    expect(canSave()).toBe(false)
+    h.isPulling.value = false
+  })
+
+  it('解決中でも、第1優先の取得前は書かない', async () => {
+    const { appState, canSave } = await canSaveCaches()
+    appState.isFirstPriorityFetched = false
+    h.isResolvingConflict.mockReturnValue(true)
+    expect(canSave()).toBe(false)
   })
 })
 

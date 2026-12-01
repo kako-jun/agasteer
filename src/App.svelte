@@ -73,7 +73,6 @@
     closeSettings,
     closeWelcome,
     openSettingsFromWelcome,
-    setupHmr,
   } from './lib/pane-actions-factory.svelte'
 
   // ========================================
@@ -180,11 +179,6 @@
       handleGlobalKeyDown,
     })
   })
-
-  // ========================================
-  // HMR
-  // ========================================
-  setupHmr()
 </script>
 
 {#if !appState.i18nReady}

@@ -31,7 +31,6 @@ import {
   leafStatsStore,
   archiveLeafStatsStore,
   moveModalStore,
-  offlineLeafStore,
   notes,
   archiveNotes,
   leaves,
@@ -121,8 +120,7 @@ import {
   handleCopyImageToClipboard as handleCopyImageToClipboardLib,
 } from './utils'
 import { applyTheme, showPrompt, showConfirm } from './ui'
-import { saveOfflineLeaf, setPwaInstallDismissedAt } from './data'
-import { createOfflineLeaf } from './utils'
+import { setPwaInstallDismissedAt } from './data'
 
 // ========================================
 // Non-reactive local state
@@ -556,49 +554,6 @@ export function closeWelcome() {
 export function openSettingsFromWelcome() {
   appState.showWelcome = false
   appState.showSettings = true
-}
-
-// ========================================
-// HMR handler
-// ========================================
-
-const HMR_OFFLINE_KEY = 'agasteer_hmr_offline'
-
-function flushOfflineSaveSync() {
-  const current = offlineLeafStore.value
-  if (current.content || current.badgeIcon || current.badgeColor) {
-    localStorage.setItem(HMR_OFFLINE_KEY, JSON.stringify(current))
-    console.log('[HMR] Saved offline leaf to localStorage:', current)
-  }
-}
-
-function restoreFromHmrStorage() {
-  const stored = localStorage.getItem(HMR_OFFLINE_KEY)
-  if (stored) {
-    try {
-      const data = JSON.parse(stored)
-      console.log('[HMR] Restoring offline leaf from localStorage:', data)
-      offlineLeafStore.value = data
-      const leaf = createOfflineLeaf(data.content, data.badgeIcon, data.badgeColor)
-      leaf.updatedAt = data.updatedAt
-      saveOfflineLeaf(leaf)
-      localStorage.removeItem(HMR_OFFLINE_KEY)
-    } catch (e) {
-      console.error('[HMR] Failed to restore offline leaf:', e)
-      localStorage.removeItem(HMR_OFFLINE_KEY)
-    }
-  }
-}
-
-export function setupHmr() {
-  if (import.meta.hot) {
-    restoreFromHmrStorage()
-
-    import.meta.hot.dispose(() => {
-      console.log('[HMR] dispose called, saving to localStorage')
-      flushOfflineSaveSync()
-    })
-  }
 }
 
 // ========================================

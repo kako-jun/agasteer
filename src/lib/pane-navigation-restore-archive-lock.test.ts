@@ -157,7 +157,8 @@ vi.mock('./stores', () => {
     getNotesForWorld: vi.fn(() => []),
     getLeavesForWorld: vi.fn(() => []),
     setArchiveBaseline: mocks.setArchiveBaseline,
-    scheduleOfflineSave: vi.fn(),
+    isOfflineLeafAvailable: vi.fn(() => true),
+    loadOfflineLeafStore: vi.fn(),
   }
 })
 
@@ -201,7 +202,6 @@ vi.mock('./utils', () => ({
 }))
 
 vi.mock('./data', () => ({
-  saveOfflineLeaf: vi.fn(),
   // loadArchiveIntoStores の成功パスは戻り値に .catch() を呼ぶため、
   // 単なる vi.fn()（undefined を返す）だと成功時に TypeError を誘発する。
   saveArchiveNotes: mocks.saveArchiveNotes,

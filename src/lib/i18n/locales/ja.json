@@ -274,7 +274,12 @@
     "autoPushPaused": {
       "localIncomplete": "前回の Pull が完了していないため、自動 Push を止めています。Pull か手動の Push が成功すると再開します。",
       "deletionDeclined": "削除の反映をキャンセルしたため、自動 Push を止めています。手動の Push か Pull が成功すると再開します。"
-    }
+    },
+    "offlineLeafUnavailable": "オフラインリーフを読み込めていません。少し待ってから開き直してください",
+    "offlineLeafSaveFailed": "オフラインリーフを保存できませんでした。このままアプリを閉じると、保存できていない内容は失われます",
+    "offlineLeafLoadFailed": "オフラインリーフを読み込めませんでした。保存済みの内容は消していません。オフラインリーフを開くと再試行します",
+    "offlineLeafMigrationIncomplete": "以前のオフラインリーフの一部を移せませんでした。内容は消していません。次の起動で再試行します",
+    "offlineLeafCombined": "別のタブの変更と重なったため、オフラインリーフに両方の内容を残しました"
   },
   "media": {
     "uploading": "{name} をアップロード中...",

@@ -162,11 +162,16 @@ IndexedDBは**リポジトリ単位のDB**、**共有DB**、**metadata DB**の3�
   - `leaves`: リーフデータ（Home用）
   - `archiveNotes`: ノートデータ（Archive用）
   - `archiveLeaves`: リーフデータ（Archive用）
-  - `offline`: オフライン編集バッファ
   - `mediaPending`: メディアのアップロード待ちキュー（#242）
   - `mediaCache`: 取得済みメディアのLRUキャッシュ（#242）
 - **DBバージョン**: 2（#242 で `mediaPending`/`mediaCache` を追加。v1→v2 は store 追加のみの後方互換移行で、既存データは変更しない）
 - **アクセサの分離**: メディア用 store のアクセサは `src/lib/data/media-storage.ts` に分離（storage.ts には store 定義のみ）。値に ArrayBuffer を含むため JSON ラウンドトリップ（`toPlain`）を通さず structured clone で保存する
+
+#### オフラインリーフDB
+
+- **名前**: `agasteer/offline`（版 1、ストア `offline`）
+- **用途**: オフラインリーフ。リポに依存せず端末で 1 つ（#325。詳細は [special/offline.md](./special/offline.md)）
+- 以前の版が per-repo DB に作った `offline` ストアは、期間限定の移行（2027-03-01 以降に削除）が内容を移す。新しく作る per-repo DB にはこのストアを作らない
 
 #### 共有DB（shared DB）
 
@@ -270,6 +275,8 @@ IndexedDBは**リポジトリ単位のDB**、**共有DB**、**metadata DB**の3�
 ### 保存タイミング
 
 - ノート/リーフの作成・削除・編集時（**デバウンス方式**: 最後の操作から1秒後に保存）
+- オフラインリーフの変更時（デバウンスせず毎回保存。詳細は [special/offline.md](./special/offline.md)）
+- 背景化・ページ離脱時（#325。下記）
 - ドラッグ&ドロップによる並び替え時
 - Push実行前（保留中の保存を即座に実行）
 
@@ -283,6 +290,18 @@ IndexedDBは**リポジトリ単位のDB**、**共有DB**、**metadata DB**の3�
 2. ユーザー操作検知 → タイマーリセット（1秒にリスタート）
 3. 1秒間無操作 → IndexedDBへ一括保存
 4. Push実行時 → 保留中の保存を強制フラッシュ
+
+#### 背景化・ページ離脱時の保存（#325）
+
+`visibilitychange`（hidden）・`pagehide`・`beforeunload` で、`setupLeaveSave()` が次を実行する。
+
+1. `flushAllEditors()` で、IME 変換中のためストアに届いていない入力を反映する
+2. 未完了のオフラインリーフの書き込みを書き直す
+3. ノート/リーフの保留中の保存を実行する
+
+ノート/リーフの保存はストアの内容で全置換するため、ストアが空・部分的な間は 3 を行わない（保留は残る）。対象は、Pull の取得中、リポ切替（rehydrate）中、第1優先の取得前（`isFirstPriorityFetched=false`。Pull 失敗でストアを空にした後を含む）。この制限は背景化・離脱時の保存にだけ適用し、デバウンスの保存には適用しない。
+
+保存は非同期のため、直後にプロセスが強制終了された場合の完了は保証できない。取りこぼす時間を縮めるための対策。
 
 #### `fonts` オブジェクトストア
 

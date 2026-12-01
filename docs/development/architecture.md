@@ -234,6 +234,8 @@ agasteer/
 │   │   │   ├── notes.ts                 # ノートのCRUD操作（純粋ビジネスロジック）
 │   │   │   ├── leaves.ts                # リーフのCRUD操作（純粋ビジネスロジック）
 │   │   │   ├── media-storage.ts         # メディア同期層専用のper-repo IndexedDBアクセサ（#242）
+│   │   │   ├── offline-storage.ts       # オフラインリーフのIndexedDB読み書き（#325）
+│   │   │   ├── offline-migration.ts     # オフラインリーフの旧保存先からの移行（2027-03-01以降に削除）
 │   │   │   └── index.ts                 # データ関連エクスポート
 │   │   ├── editor/                       # CodeMirrorエディタ拡張ロジック（DOM非依存でテスト可能な形に分離）
 │   │   │   ├── dirty-lines.ts           # 行単位ダーティマーカー
@@ -270,7 +272,8 @@ agasteer/
 │   │   │   ├── sync-signal.ts           # isPulling/isPushing/isPushingBackground/isArchiveLoading setterの変化通知（ポーリング代替、#314）
 │   │   │   ├── world-helpers.ts         # ワールド判定ヘルパー（純粋関数）
 │   │   │   ├── context.ts               # Context API型定義（PaneActions/PaneStateのみ残存）
-│   │   │   ├── auto-save.svelte.ts      # 自動保存タイマー
+│   │   │   ├── auto-save.svelte.ts      # 自動保存タイマー、背景化・離脱時の保存
+│   │   │   ├── offline-leaf-loader.ts   # オフラインリーフの起動時の読み込みと他タブの反映（#325）
 │   │   │   ├── stale-checker.svelte.ts  # Stale定期チェッカー
 │   │   │   ├── leaf-stats.svelte.ts     # リーフ統計
 │   │   │   ├── drag-state.svelte.ts     # ドラッグ状態
@@ -501,6 +504,8 @@ CodeMirrorの拡張ロジックをDOM非依存の形に分離し、node環境の
 - `data/metadata-storage.ts`: metadata DB（`agasteer/metadata`）専用の永続化層。DB開閉・読み書き（`getPersistedMetadata`/`setPersistedMetadata`/`flushPersistedMetadata`）（#295。`data/storage.ts` が god-file 監視対象のため分離）
 - `data/notes.ts` / `data/leaves.ts`: ノート/リーフのCRUD操作（純粋ビジネスロジック本体）。`actions/crud.ts` から呼ばれる
 - `data/importers.ts`: 他アプリ（Simplenote、Google Keep、Cosense）からのインポート処理（1216行）
+- `data/offline-storage.ts`: オフラインリーフの読み書き。リポに依存しない専用DBに保存し、書き込み順を保証する（#325。詳細は [special/offline.md](./special/offline.md)）
+- `data/offline-migration.ts`: 旧保存先（per-repo DB）からの移行。期間限定（2027-03-01以降に削除）
 - `data/media-storage.ts`: per-repo DB の `mediaPending`/`mediaCache` store アクセサ（#242。ArrayBuffer を含むため toPlain を通さない。`data/storage.ts` が god-file 監視対象のため分離）
 
 **同期基盤層（`sync/` — `api/sync.ts` とは別物）:**
@@ -539,6 +544,7 @@ CodeMirrorの拡張ロジックをDOM非依存の形に分離し、node環境の
 - `utils/crypto.ts`: GitHub tokenのAES-GCM暗号化（PBKDF2でデバイス固有鍵を導出。平文保存よりXSS/ダンプ耐性を上げる位置づけ）
 - `utils/export.ts`: リーフのMarkdownダウンロード・ZIPエクスポート
 - `utils/offline.ts`: Offlineリーフ（ローカル専用メモ、GitHub同期対象外）
+- `utils/offline-reconcile.ts`: 複数タブで変わったOfflineリーフを合わせる純粋関数（#325）
 - `utils/priority.ts`: 優先段落（`[n]`マーカー）抽出・ソート
 - `utils/search.svelte.ts`: ノート名・リーフ名・本文の横断検索ロジック・ストア
 - `utils/share.ts`: シェア機能（URL/Markdown/画像のコピー・共有）
