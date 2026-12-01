@@ -12,11 +12,10 @@ Agasteerのデータ永続化スキーマについて説明します。
 
 `agasteer`（単一キーに全データをJSONで保存）
 
-### データ構造（storageVersion 2）
+### データ構造
 
 ```json
 {
-  "storageVersion": 2,
   "settings": {
     "token": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxx",
     "repoName": "yamada/my-notes",
@@ -45,8 +44,7 @@ Agasteerのデータ永続化スキーマについて説明します。
       "isDirty": false,
       "lastKnownCommitSha": "f6e5d4c3..."
     }
-  },
-  "v131Migrated": true
+  }
 }
 ```
 
@@ -75,14 +73,10 @@ Agasteerのデータ永続化スキーマについて説明します。
 
 リポを切り替えると、`currentRepoKey`（`settings.repoName`）から対応するスロットが読み書きされる。別リポの同期状態は維持されるため、戻ってきたときに差分Pullを再利用できる。
 
-`metadata.notes` / `metadata.leaves` は件数に比例して増えるため、storageVersion 2 では localStorage に保存しない。旧形式の `byRepo[repo].metadata` は起動時に全リポ分を IndexedDB の `agasteer/metadata` にコピーし、読み戻し確認後に localStorage から除く。途中で失敗した場合は旧値を保持し、次回起動時に再試行する。`storageVersion` のない既存データもこの処理の対象になる。
+`metadata.notes` / `metadata.leaves` は件数に比例して増えるため localStorage には保存せず、IndexedDB の `agasteer/metadata` に保存する。
 
 - 起動時に `settings.repoName` が未設定の場合、`getPersistedDirtyFlag()` は `false` を返す（dirty復元はスキップ）。ユーザーが設定画面からリポを指定した後に改めて per-repo slot が参照される。
 - 起動直後にアプリは eager に `setCurrentRepo(settings.repoName)` を呼んで per-repo DB を開く。設定画面を開く前にノート/リーフ一覧を表示するためで、遅延オープンにするとホーム画面表示までブロックされるためこの方式を採用している。
-
-#### `v131Migrated`
-
-#131の初回起動時に、旧グローバル `agasteer/db` を1度だけ削除したことを示すフラグ。後方互換なし・データ移行なし。
 
 ### 保存タイミング
 
@@ -95,6 +89,7 @@ Agasteerのデータ永続化スキーマについて説明します。
 
 `loadStorageData()` は `localStorage.getItem('agasteer')` の `JSON.parse` が失敗した場合、
 **raw 値を `agasteer-corrupt-<timestamp>-<random>` という別キーに退避してから** デフォルト値で起動する。
+退避に成功した場合は `agasteer` もデフォルト値で置き換えるので、同じ破損値の退避が読み込みのたびに増えることはない。
 従来は `catch {}` で握りつぶしていたため「初回起動と区別がつかない silent fallback」が発生し、
 ヒント再表示や token/repoName 消失のように見える現象の真因が追えなかった。
 
@@ -108,7 +103,8 @@ Agasteerのデータ永続化スキーマについて説明します。
 Object.keys(localStorage).filter((k) => k.startsWith('agasteer-corrupt-'))
 ```
 
-退避自体が quota 等で失敗した場合は諦める（無限肥大しない）。自動 GC は入れていないため、
+退避自体が quota 等で失敗した場合は、読み込み時には `agasteer` を置き換えず、退避に失敗したことをログに残す。
+ただし通常の保存は止めないため、次に何かが保存されると壊れた raw は上書きされる。自動 GC は入れていないため、
 症状解析後に手動でキーを削除してよい。
 
 #### token 暗号化中の race 解消
@@ -149,13 +145,12 @@ Object.keys(localStorage).filter((k) => k.startsWith('agasteer-corrupt-'))
 
 IndexedDBは**リポジトリ単位のDB**、**共有DB**、**metadata DB**の3系統に分かれる。
 
-#### metadata DB（storageVersion 2）
+#### metadata DB
 
 - **名前**: `agasteer/metadata`（バージョン1）
 - **オブジェクトストア**: `byRepo`（キーは `owner/repo`、値は GitHub の home metadata と同形の `Metadata`）
 - **用途**: 起動時の同期済み metadata 復元。変更時はリポごとの書き込みを直列化する
-- **移行**: 旧 localStorage の metadata を保存・読み戻しできた後で旧フィールドを除く。GitHub 上の `metadata.json` の形式は変更しない
-- **アクセサの分離**: DB 定義・読み書き（`openMetadataDb`/`readMetadata`/`writeMetadata`/`flushPersistedMetadata`/`getPersistedMetadata`/`setPersistedMetadata`）と旧 localStorage からの移行（`migrateMetadataFromLocalStorage`）は `src/lib/data/metadata-storage.ts` に分離（storage.ts は per-repo/共有DBの定義のみ、#295）。循環 import を避けるため、storage.ts → metadata-storage.ts の呼び出しは `loadSettings()` 内の1箇所だけ動的 import で行う
+- **アクセサの分離**: DB 定義・読み書き（`openMetadataDb`/`readMetadata`/`writeMetadata`/`flushPersistedMetadata`/`getPersistedMetadata`/`setPersistedMetadata`）は `src/lib/data/metadata-storage.ts` に分離（storage.ts は per-repo/共有DBの定義のみ、#295）
 
 #### リポ単位DB（per-repo DB）
 
@@ -193,7 +188,6 @@ IndexedDBは**リポジトリ単位のDB**、**共有DB**、**metadata DB**の3�
 - リポを切り替えても、前に開いたリポのキャッシュとSHAがそのまま残る
 - 初めて開くリポはDBが空 → `lastKnownCommitSha=null` となり、自然に初回フルPullが走る
 - 以前開いたリポはキャッシュとSHAが残っているため、差分Pullが効く
-- 初回起動時、旧グローバルDB `agasteer/db` は一度だけ削除される（`v131Migrated` フラグで制御。後方互換なし、旧データの移行はしない）
 
 ### データ構造
 
