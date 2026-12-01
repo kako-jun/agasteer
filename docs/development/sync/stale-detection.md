@@ -37,10 +37,10 @@ Refs APIが404/409を返す場合は`empty_repository`として`up_to_date`を�
 ### Push時の確認フロー
 
 1. 交通整理（Push不可なら何もしない）
-2. stale編集かどうかチェック（`check_failed` のとき、auto-push 経由なら `abortIfStaleCheckFailed` オプションにより中止。#235。[`push-pull.md`](./push-pull.md) 参照）
+2. stale編集かどうかチェック（`check_failed` のとき、auto-push 経由なら `unattended` 指定により中止。#235。[`push-pull.md`](./push-pull.md) 参照）
 3. staleの場合はまず push-in-flight 救済（`tryRescueStalePush()`、後述）を試す。成立すれば stale は誤検出なので、ダイアログを出さずにPushを続行（#235）
 4. 救済不成立なら`isStale`を`true`にしてPullボタンに赤丸を表示
-5. 共通の基準・ローカル・リモートを3方向比較し（#321、[push-pull.md](./push-pull.md#競合時の3方向マージ321)）、重ならなければ聞かずにマージして通知し、Push をやり直す。競合・判定不能なら3択ダイアログを表示（Pull first / Push上書き / Cancel）
+5. 共通の基準・ローカル・リモートを3方向比較し（#321、[push-pull.md](./push-pull.md#競合時の3方向マージ321)）、重ならなければ聞かずにマージして通知し、Push をやり直す（手元の削除がリモートに反映される場合は確認する）。競合・判定不能なら3択ダイアログを表示（Pull first / Push上書き / Cancel）
 6. Cancelした場合も赤丸を維持し、ユーザーがPullすべき状態を見失わないようにする
 7. staleでなければそのままPush
 
@@ -54,7 +54,7 @@ Refs APIが404/409を返す場合は`empty_repository`として`up_to_date`を�
 - `pull-dirty`: 通常時の Pull 直前 dirty 警告（3択）
 - `startup-dirty`: 起動時の Pull 直前 dirty 警告（`disablePush: true` で push first を無効化した2択）
 
-#321 以降、4種類すべてが共通の入口 `resolveConflict()`（`conflict-resolve.ts`）を通り、重ならなければ聞かずにマージし、ダイアログを出すときは競合の一覧か判定できない理由を同じ形で出す（[push-pull.md](./push-pull.md#競合時の3方向マージ321)）。
+#321 以降、4種類すべてが共通の入口 `resolveConflict()`（`conflict-resolve.ts`）を通り、重ならなければ聞かずにマージし（手元の削除がリモートに反映される場合は消えるものを示して確認する）、3択ダイアログを出すときは競合の一覧か判定できない理由を同じ形で出す（[push-pull.md](./push-pull.md#競合時の3方向マージ321)）。
 ヘルパー内部で `fetchRemotePushCount` を必ず呼び、ローカル/リモートの SHA と
 pushCount を `modal.staleEditDiagnostic` 形式で本文末尾に常時付与する。これに
 より「auto-push 経路だけ pushCount が出ない」といった経路差による表示揺れが

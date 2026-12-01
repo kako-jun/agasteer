@@ -72,7 +72,7 @@ Pullボタンと初回Pullは同じhandlePull関数を使用します。ダー�
 - **メッセージ（通常・3択）**: 「未保存の変更があります。Pullすると上書きされます。」
   - 「Pullでローカルを上書き」（primary）/ 「Pushでリモートを上書き」（secondary）/ 「キャンセル」（cancel）
   - ボタンは縦並びレイアウト
-  - リモートに変更がある（stale）ときは、先に共通の基準からの3方向比較をする。重ならなければダイアログを出さずにマージして通知する。ダイアログを出すのは、重なる（競合の一覧を詳細欄に出す）か判定できない（理由を出す）ときだけ（#321、[push-pull.md](./push-pull.md#競合時の3方向マージ321)）
+  - リモートに変更がある（stale）ときは、先に共通の基準からの3方向比較をする。重ならなければダイアログを出さずにマージして通知する（手元の削除がリモートに反映される場合は、消えるものを示して確認する）。3択ダイアログを出すのは、重なる（競合の一覧を詳細欄に出す）か判定できない（理由を出す）ときだけ（#321、[push-pull.md](./push-pull.md#競合時の3方向マージ321)）
 - **メッセージ（起動時・2択）**: 「前回の編集内容がGitHubに保存されていません。Pullすると失われます。Pullしますか？」
   - 起動直後はまだPullしていないためPush不可。従来通りOK/キャンセルの2択
 
@@ -365,7 +365,7 @@ stores/dirty-tracking.tsにモジュールレベルの変数として、Home用�
 
 ### stale判定は preflight に一本化（#235）
 
-auto-push 自身は stale check を行わない。`pushToGitHub({ abortIfStaleCheckFailed: true })` を呼び、stale 判定・push-in-flight 救済・衝突ダイアログ（手動Pushと同じモーダル）はすべて `pushToGitHub()` の preflight 側が担う。`check_failed`（オフライン等）のときは無人発火のため Push を強行せず静かに中止する。
+auto-push 自身は stale check を行わない。`pushToGitHub({ unattended: true })` を呼び、stale 判定・push-in-flight 救済・衝突ダイアログ（手動Pushと同じモーダル）はすべて `pushToGitHub()` の preflight 側が担う。`check_failed`（オフライン等）のときは無人発火のため Push を強行せず静かに中止する。
 
 以前は auto-push 側でも自前 stale check + ダイアログを出しており、「Pushで上書き」を選んでも preflight が同じ stale を再検知して同一ダイアログが2連続で表示されていた（GitHub Refs API の二重呼び出しでもあった）。
 
@@ -387,7 +387,7 @@ stale状態の場合、Pullボタンに赤い丸印を表示してユーザー�
 1. 編集開始 → `updateLeaves()`で差分検出 → `dirtyLeafIds`に追加 → `isDirty = true`
 2. 1秒ごとの発火判定で、最後の操作から42秒間の無操作を検出 → `shouldAutoPush = true`
 3. 実行条件（アクティブ・GitHub設定・非同期中でない・初回Pull完了）を確認
-4. タイマーをリセットしてから `pushToGitHub({ abortIfStaleCheckFailed: true })` を呼ぶ（#235）
+4. タイマーをリセットしてから `pushToGitHub({ unattended: true })` を呼ぶ（#235）
    - staleでない → Push実行 → `lastPushTime`更新 → snapshot ベースラインで dirty 再計算（#206、後述）
    - stale → preflight で push-in-flight 救済を試行 → 不成立なら確認ダイアログ → Pull first / Push上書き / キャンセル
    - キャンセル → `isStale = true`を維持し、Pullボタンの赤丸を残す。次の試行は42秒後
