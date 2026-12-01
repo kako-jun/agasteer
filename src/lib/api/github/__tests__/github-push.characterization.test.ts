@@ -1107,3 +1107,26 @@ describe('pushAllWithTreeAPI: 中止と保持 (#326)', () => {
     })
   })
 })
+
+describe('pushAllWithTreeAPI: HEAD が空 tree のリポジトリ (#326)', () => {
+  it('空 tree の SHA は取得せず、既存ファイル無しとして Push できる', async () => {
+    mock
+      .on('GET', REPO, { json: { default_branch: 'main' } })
+      .on('GET', '/git/ref/heads/main', { json: { object: { sha: 'h' } } })
+      .on('GET', '/git/commits/h', {
+        json: { tree: { sha: '4b825dc642cb6eb9a060e54bf8d69288fbee4904' } },
+      })
+    // 取得してしまった場合は 404（読み取り確認で観測した応答）
+    mock.on('GET', '/git/trees/4b825dc642cb6eb9a060e54bf8d69288fbee4904', {
+      status: 404,
+      json: {},
+    })
+    stageWriteSequence({})
+
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+
+    expect(res.success).toBe(true)
+    expect(mock.callsMatching('GET', '/git/trees/')).toHaveLength(0)
+    expect(mock.firstCall('POST', '/git/commits')!.body.parents).toEqual(['h'])
+  })
+})

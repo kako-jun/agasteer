@@ -440,34 +440,69 @@ describe('pullFromGitHub: blob sha cache', () => {
 // pullFromGitHub: 空リポジトリ / 404・409
 // ============================================================
 describe('pullFromGitHub: empty repo / tree not found', () => {
-  it('treats tree 409 (empty repo) as success with empty data and fires callbacks', async () => {
+  const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+  function stage(ref: Parameters<FetchMock['on']>[2], treeStatus: number) {
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/ref/heads/main', { status: 404, json: {} }) // 空リポは ref 無し
-      .on('GET', '/git/trees/main?recursive=1', { status: 409, json: {} })
+      .on('GET', '/git/ref/heads/main', ref)
+      .on('GET', '/git/trees/main?recursive=1', { status: treeStatus, json: {} })
+  }
 
+  it.each([
+    [409, 409],
+    [404, 404],
+    [404, 409],
+  ])('ref %i・tree %i は空のリポジトリとして成功する', async (refStatus, treeStatus) => {
+    stage({ status: refStatus, json: {} }, treeStatus)
     const onStructure = vi.fn()
     const onPriorityComplete = vi.fn()
     const res = await pullFromGitHub(makeSettings(), { onStructure, onPriorityComplete })
 
-    expect(res.success).toBe(true)
-    expect(res.message).toBe('github.pullOk')
-    expect(res.notes).toEqual([])
-    expect(res.leaves).toEqual([])
+    expect(res).toMatchObject({ success: true, message: 'github.pullOk', notes: [], leaves: [] })
     expect(res.commitSha).toBeUndefined()
-    // 空でも UI 遷移用コールバックは呼ばれる
     expect(onStructure).toHaveBeenCalledWith([], expect.any(Object), [])
     expect(onPriorityComplete).toHaveBeenCalledTimes(1)
   })
 
-  it('treats tree 404 as the same empty-success branch', async () => {
-    mock
-      .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/ref/heads/main', { json: { object: { sha: 's' } } })
-      .on('GET', '/git/trees/main?recursive=1', { status: 404, json: {} })
+  it.each([404, 409])(
+    'ref が正常で HEAD に中身があるのに tree が %i なら失敗する (#326)',
+    async (status) => {
+      stage({ json: { object: { sha: 's' } } }, status)
+      mock.on('GET', '/git/commits/s', { json: { tree: { sha: 'has-files' } } })
+      const onStructure = vi.fn()
+      const res = await pullFromGitHub(makeSettings(), { onStructure })
+      expect(res).toMatchObject({
+        success: false,
+        message: 'github.treeFetchFailed',
+        errorCode: 'E-2006',
+        httpStatus: status,
+      })
+      expect(onStructure).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([403, 429, 500])(
+    'ref が HTTP %i のときは tree の 404 を空とみなさない (#326)',
+    async (refStatus) => {
+      stage({ status: refStatus, json: {} }, 404)
+      const res = await pullFromGitHub(makeSettings())
+      expect(res).toMatchObject({ success: false, errorCode: 'E-2006' })
+    }
+  )
+
+  it('HEAD の commit を確認できないときは失敗する (#326)', async () => {
+    stage({ json: { object: { sha: 's' } } }, 404)
+    mock.on('GET', '/git/commits/s', { status: 500, json: {} })
     const res = await pullFromGitHub(makeSettings())
-    expect(res.success).toBe(true)
-    expect(res.message).toBe('github.pullOk')
+    expect(res).toMatchObject({ success: false, errorCode: 'E-2006' })
+  })
+
+  it('HEAD が空 tree のリポジトリは、tree が 404 でも空として成功し HEAD を返す (#326)', async () => {
+    stage({ json: { object: { sha: 's' } } }, 404)
+    mock.on('GET', '/git/commits/s', { json: { tree: { sha: EMPTY_TREE } } })
+    const res = await pullFromGitHub(makeSettings())
+    expect(res).toMatchObject({ success: true, notes: [], leaves: [], commitSha: 's' })
   })
 })
 
@@ -663,13 +698,50 @@ describe('pullArchive: validation and golden path', () => {
     expect(res.leaves).toEqual([])
   })
 
-  it('treats tree 409 (empty repo) as empty-success', async () => {
+  function stageArchive404(treeStatus: number, ref: Parameters<FetchMock['on']>[2]) {
     mock
       .on('GET', REPO, { json: { default_branch: 'main' } })
-      .on('GET', '/git/trees/main?recursive=1', { status: 409, json: {} })
+      .on('GET', '/git/trees/main?recursive=1', { status: treeStatus, json: {} })
+      .on('GET', '/git/ref/heads/main', ref)
+  }
+
+  it.each([
+    [409, 409],
+    [404, 404],
+  ])('tree %i・ref %i は空のリポジトリとして成功する', async (treeStatus, refStatus) => {
+    stageArchive404(treeStatus, { status: refStatus, json: {} })
     const res = await pullArchive(makeSettings())
-    expect(res.success).toBe(true)
-    expect(res.message).toBe('github.pullOk')
+    expect(res).toMatchObject({ success: true, message: 'github.pullOk', leaves: [] })
+  })
+
+  it.each([404, 409])(
+    'ref が正常で HEAD に中身があるのに tree が %i なら失敗する (#326)',
+    async (status) => {
+      stageArchive404(status, { json: { object: { sha: 's' } } })
+      mock.on('GET', '/git/commits/s', { json: { tree: { sha: 'has-files' } } })
+      const res = await pullArchive(makeSettings())
+      expect(res).toMatchObject({
+        success: false,
+        message: 'github.treeFetchFailed',
+        errorCode: 'E-4006',
+        httpStatus: status,
+      })
+    }
+  )
+
+  it('ref を確認できないときは tree の 404 を空とみなさない (#326)', async () => {
+    stageArchive404(404, { status: 500, json: {} })
+    const res = await pullArchive(makeSettings())
+    expect(res).toMatchObject({ success: false, errorCode: 'E-4006' })
+  })
+
+  it('HEAD が空 tree のリポジトリは空のアーカイブとして成功する (#326)', async () => {
+    stageArchive404(404, { json: { object: { sha: 's' } } })
+    mock.on('GET', '/git/commits/s', {
+      json: { tree: { sha: '4b825dc642cb6eb9a060e54bf8d69288fbee4904' } },
+    })
+    const res = await pullArchive(makeSettings())
+    expect(res).toMatchObject({ success: true, notes: [], leaves: [] })
   })
 
   it('reuses cached archive leaf content (skips contents fetch) on blob sha match', async () => {

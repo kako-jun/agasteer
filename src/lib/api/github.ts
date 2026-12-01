@@ -30,6 +30,7 @@ import { parseRateLimitResponse, type RateLimitInfo } from './github/rate-limit'
 import { calculateGitBlobSha } from './github/sha'
 import { recordRefVerification } from '../diagnostics/ref-verify'
 import { postTreeWithRetry } from './github/create-tree'
+import { checkEmptyRepo, EMPTY_TREE_SHA } from './github/empty-repo'
 import { fetchPulledMetadata, type PulledMetadataResult } from './github/fetch-metadata'
 import { encodeContent, decodeBase64ToString } from './github/encoding'
 import { fetchGitHubContents, runWithConcurrency, validateGitHubSettings } from './github/http'
@@ -451,56 +452,60 @@ export async function pushAllWithTreeAPI(
     const existingNotesFiles = new Map<string, string>() // path -> sha (for .agasteer/notes/)
     const existingArchiveFiles = new Map<string, string>() // path -> sha (for .agasteer/archive/)
 
-    const existingTreeRes = await fetch(
-      `https://api.github.com/repos/${settings.repoName}/git/trees/${baseTreeSha}?recursive=1`,
-      { headers }
-    )
-    // レート制限チェック
-    const existingTreeRateLimit = parseRateLimitResponse(existingTreeRes)
-    if (existingTreeRateLimit.isRateLimited) {
-      return {
+    // 全ファイルを削除した HEAD は空 tree を指す。取得は 404 になり得るので、取得せず
+    // 既存ファイル無しとして扱う（#326）
+    if (baseTreeSha !== EMPTY_TREE_SHA) {
+      const existingTreeRes = await fetch(
+        `https://api.github.com/repos/${settings.repoName}/git/trees/${baseTreeSha}?recursive=1`,
+        { headers }
+      )
+      // レート制限チェック
+      const existingTreeRateLimit = parseRateLimitResponse(existingTreeRes)
+      if (existingTreeRateLimit.isRateLimited) {
+        return {
+          success: false,
+          message: 'github.rateLimited',
+          rateLimitInfo: existingTreeRateLimit,
+          errorCode: 'E-1008',
+          httpStatus: existingTreeRes.status,
+        }
+      }
+      // #326: 既存ツリーが読めないまま続行すると、保持対象が空の tree になり
+      // .agasteer/ 以外のファイルや未ロードのアーカイブが消えるので、ここで中止する
+      const treeFetchFailed: SaveResult = {
         success: false,
-        message: 'github.rateLimited',
-        rateLimitInfo: existingTreeRateLimit,
-        errorCode: 'E-1008',
+        message: 'github.treeFetchFailed',
+        errorCode: 'E-1019',
         httpStatus: existingTreeRes.status,
       }
-    }
-    // #326: 既存ツリーが読めないまま続行すると、保持対象が空の tree になり
-    // .agasteer/ 以外のファイルや未ロードのアーカイブが消えるので、ここで中止する
-    const treeFetchFailed: SaveResult = {
-      success: false,
-      message: 'github.treeFetchFailed',
-      errorCode: 'E-1019',
-      httpStatus: existingTreeRes.status,
-    }
-    if (!existingTreeRes.ok) return treeFetchFailed
-    const existingTreeData = await existingTreeRes.json()
-    if (existingTreeData.truncated) {
-      throw new Error(
-        'Repository tree is too large (truncated). Push aborted to prevent data loss.'
-      )
-    }
-    if (!Array.isArray(existingTreeData.tree)) return treeFetchFailed
-    const entries: { path: string; mode: string; type: string; sha: string }[] =
-      existingTreeData.tree
-    for (const entry of entries) {
-      // 'tree'（ディレクトリ）はファイルのパスから作られるので送らない
-      if (entry.type !== 'blob' && entry.type !== 'commit') continue
-      if (entry.path.startsWith(`${NOTES_PATH}/`)) {
-        // .agasteer/notes/以下のファイルのSHAを記録
-        if (entry.type === 'blob') existingNotesFiles.set(entry.path, entry.sha)
-      } else if (entry.path.startsWith(`${ARCHIVE_PATH}/`)) {
-        // .agasteer/archive/以下のファイルのSHAを記録
-        if (entry.type === 'blob') existingArchiveFiles.set(entry.path, entry.sha)
-      } else {
-        // .agasteer/以外のファイルと submodule（type: 'commit'）を全て保持（#326）
-        preserveItems.push({
-          path: entry.path,
-          mode: entry.mode,
-          type: entry.type,
-          sha: entry.sha,
-        })
+      if (!existingTreeRes.ok) return treeFetchFailed
+      const existingTreeData = await existingTreeRes.json()
+      if (existingTreeData.truncated) {
+        throw new Error(
+          'Repository tree is too large (truncated). Push aborted to prevent data loss.'
+        )
+      }
+      if (!Array.isArray(existingTreeData.tree)) return treeFetchFailed
+      const entries: { path: string; mode: string; type: string; sha: string }[] =
+        existingTreeData.tree
+      for (const entry of entries) {
+        // 'tree'（ディレクトリ）はファイルのパスから作られるので送らない
+        if (entry.type !== 'blob' && entry.type !== 'commit') continue
+        if (entry.path.startsWith(`${NOTES_PATH}/`)) {
+          // .agasteer/notes/以下のファイルのSHAを記録
+          if (entry.type === 'blob') existingNotesFiles.set(entry.path, entry.sha)
+        } else if (entry.path.startsWith(`${ARCHIVE_PATH}/`)) {
+          // .agasteer/archive/以下のファイルのSHAを記録
+          if (entry.type === 'blob') existingArchiveFiles.set(entry.path, entry.sha)
+        } else {
+          // .agasteer/以外のファイルと submodule（type: 'commit'）を全て保持（#326）
+          preserveItems.push({
+            path: entry.path,
+            mode: entry.mode,
+            type: entry.type,
+            sha: entry.sha,
+          })
+        }
       }
     }
 
@@ -913,7 +918,13 @@ export async function pullFromGitHub(
     // 空のリポジトリ（コミットがない）の場合は404または409が返る → 空のデータで成功扱い
     // 404: ブランチが存在しない
     // 409: Conflict - Git Repository is empty（GitHub APIの仕様）
-    if (treeRes.status === 404 || treeRes.status === 409) {
+    // ただし ref も同じく無い（か HEAD が空 tree の）場合に限る。tree だけの 404 / 409 を
+    // 空とみなすと、内容のあるリポジトリを空として取り込み、次の Push で消してしまう（#326）
+    const emptyCheck =
+      treeRes.status === 404 || treeRes.status === 409
+        ? await checkEmptyRepo(settings.repoName, headers, refRes.status, pullCommitSha)
+        : undefined
+    if (emptyCheck?.empty) {
       // コールバックを呼んでUIを正常状態に遷移させる
       // 1. onStructure: ノート構造を設定（空）
       options?.onStructure?.([], defaultMetadata, [])
@@ -925,6 +936,7 @@ export async function pullFromGitHub(
         notes: [],
         leaves: [],
         metadata: defaultMetadata,
+        commitSha: emptyCheck.headSha,
       }
     }
     if (!treeRes.ok) {
@@ -1458,8 +1470,19 @@ export async function pullArchive(
         httpStatus: treeRes.status,
       }
     }
-    // 空のリポジトリの場合は404または409が返る → 空のデータで成功扱い
+    // 空のリポジトリの場合は404または409が返る → ref も無い（か HEAD が空 tree の）場合に
+    // 限り、空のデータで成功扱い（#326）
+    let emptyArchive = false
     if (treeRes.status === 404 || treeRes.status === 409) {
+      const refRes = await fetch(
+        `https://api.github.com/repos/${settings.repoName}/git/ref/heads/${defaultBranch}`,
+        { headers, cache: 'no-store' }
+      )
+      const headSha: string | undefined = refRes.ok ? (await refRes.json()).object.sha : undefined
+      const check = await checkEmptyRepo(settings.repoName, headers, refRes.status, headSha)
+      emptyArchive = check.empty
+    }
+    if (emptyArchive) {
       return {
         success: true,
         message: 'github.pullOk',
