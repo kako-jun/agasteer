@@ -223,7 +223,7 @@ Push処理は単一のトランザクション的処理であり、「一部だ�
 
 ### pullFromGitHub() - 統合関数
 
-**起動時の例外（#158）**: アプリ起動時は原則として、リモート HEAD SHA と `lastKnownCommitSha` を `initApp` 内で比較し、一致し、かつローカルキャッシュが clean（未Push変更なし）で `metadata` / `pushCount` も復元できるなら `pullFromGitHub` を呼ばずに IndexedDB + per-repo localStorage から直接復元する（アプリのバンドルハッシュが変わっただけのリロードで全リーフ再取得を避けるため）。一致しない / SHA が `null`（初回接続）/ stale-check 失敗 / dirty cache / メタ情報欠落、またはユーザー操作由来の Pull はこの関数を通る。詳細は [`data-model.md` の「状態の初期化フロー」](../data-model.md) を参照。
+**起動時の例外（#158）**: アプリ起動時は原則として、リモート HEAD SHA と `lastKnownCommitSha` を `initApp` 内で比較し、一致し、かつローカルキャッシュが clean（未Push変更なし）で `metadata` / `pushCount` も復元できるなら `pullFromGitHub` を呼ばずに IndexedDB + per-repo localStorage から直接復元する（アプリのバンドルハッシュが変わっただけのリロードで全リーフ再取得を避けるため）。一致しない / SHA が `null`（初回接続）/ stale-check 失敗 / dirty cache / Pull で全件がそろった記録が無いキャッシュ（#332 B）/ メタ情報欠落、またはユーザー操作由来の Pull はこの関数を通る。詳細は [`data-model.md` の「状態の初期化フロー」](../data-model.md) を参照。
 
 通常ルートで `pullFromGitHub` を通るケース: Pull ボタン、設定画面閉じる、定期 stale-pull、起動時の SHA 不一致/失敗時フォールバック。
 
@@ -370,7 +370,7 @@ Pull 経路は起動時（先読み込みで URL 復元を省いた）だけ追�
 
 | 値            | 意味                               | 立てる                                                             | 下ろす                                              |
 | ------------- | ---------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------- |
-| `pulledOnce`  | Pull で全件がそろったことがある    | Pull の成功だけ                                                    | 下ろさない                                          |
+| `pulledOnce`  | Pull で全件がそろったことがある    | Pull の成功と Push の成功（#332 B）                                | 下ろさない                                          |
 | `cacheBroken` | 欠けうる（別の時点の本文の混在も） | Pull がキャッシュを消す直前、自動マージの書き始め、保存の失敗 など | Pull か Push の後などに、全件がそろった・保存できた |
 
 判定は**このタブのメモリの状態**（`stores/local-completeness.ts`）で行う。`cacheBroken` なら `incomplete`、そうでなく `pulledOnce` で
@@ -378,21 +378,20 @@ Pull 経路は起動時（先読み込みで URL 復元を省いた）だけ追�
 rehydrate）の初期値にだけ使う。記録は全タブで共有するので、他のタブの Pull の成功でこのタブの欠けた内容が完全扱いにならないように
 するため。起動時は、metadata が無いのにリーフがある場合もこのタブの `cacheBroken` を立てる。何も読み込んでいない間は `unknown`。
 
-| 出来事                                                            | このタブ（メモリ）                              | 永続の記録                                                       |
-| ----------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------- |
-| キャッシュの保存の失敗（自動保存・離脱時の保存・移動など）        | 変えない（メモリは完全）                        | `cacheBroken` を立てる                                           |
-| 自動マージが書き始める直前                                        | 変えない（`complete` の場合だけ通る）           | `cacheBroken` を立てる（保存し直せたら下ろす）                   |
-| Pull がキャッシュを消す直前                                       | `cacheBroken` を立てる                          | `cacheBroken` を立てる                                           |
-| Pull の成功                                                       | `pulledOnce` を立て、`cacheBroken` を下ろす     | `pulledOnce` を立てる。全件を保存できたら `cacheBroken` を下ろす |
-| `pullIncomplete`・取得中の例外・終了                              | `cacheBroken` のまま                            | `cacheBroken` のまま                                             |
-| 非初回の Pull の失敗で、バックアップをメモリと IndexedDB に戻せた | Pull 前の `cacheBroken`（下の注）に戻す         | 同じ値にする。`pulledOnce` は変えない                            |
-| 起動時の Pull の失敗（IndexedDB にだけ書き戻す。メモリは部分的）  | `cacheBroken` のまま                            | `cacheBroken` のまま                                             |
-| Push の成功（リモートと手元が揃う）                               | `cacheBroken` を下ろす。`pulledOnce` は変えない | `cacheBroken` が立っていれば、今の内容を保存し直せたときに下ろす |
+| 出来事                                                            | このタブ（メモリ）                                                                              | 永続の記録                                                       |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| キャッシュの保存の失敗（自動保存・離脱時の保存・移動など）        | 変えない（メモリは完全）                                                                        | `cacheBroken` を立てる                                           |
+| 自動マージが書き始める直前                                        | 変えない（`complete` の場合だけ通る）                                                           | `cacheBroken` を立てる（保存し直せたら下ろす）                   |
+| Pull がキャッシュを消す直前                                       | `cacheBroken` を立てる                                                                          | `cacheBroken` を立てる                                           |
+| Pull の成功                                                       | `pulledOnce` を立て、`cacheBroken` を下ろす                                                     | `pulledOnce` を立てる。全件を保存できたら `cacheBroken` を下ろす |
+| `pullIncomplete`・取得中の例外・終了                              | `cacheBroken` のまま                                                                            | `cacheBroken` のまま                                             |
+| 非初回の Pull の失敗で、バックアップをメモリと IndexedDB に戻せた | Pull 前の `cacheBroken`（下の注）に戻す                                                         | 同じ値にする。`pulledOnce` は変えない                            |
+| 起動時の Pull の失敗（IndexedDB にだけ書き戻す。メモリは部分的）  | `cacheBroken` のまま                                                                            | `cacheBroken` のまま                                             |
+| Push の成功（リモートと手元が揃う）                               | `cacheBroken` を下ろす。変更なしでなく、Push 中の編集も無ければ `pulledOnce` も立てる（#332 B） | `cacheBroken` が立っていれば、今の内容を保存し直せたときに下ろす |
 
 - 書き戻しの「Pull 前の `cacheBroken`」は、Pull 前の永続の記録かこのタブの状態の**どちらかが立っていれば立てる**。保存の失敗は永続の
   記録にだけ、metadata の無い起動はこのタブにだけ残るため、片方の値で上書きすると解けてしまう
-- `pulledOnce` は Pull の成功でしか立たないので、記録の無い端末が欠けうる状態になってから Push に成功しても、`unknown` に戻るだけで
-  `complete` にはならない
+- `pulledOnce` は Pull の成功と、Push の成功（変更なし・Push 中の編集ありを除く。#332 B）で立つ。Push が成功すれば、リモートは端末の内容そのものになる
 - ノート・リーフとアーカイブの保存はすべて `storage.ts` の4つの関数（`saveNotes` / `saveLeaves` / `saveArchiveNotes` / `saveArchiveLeaves`）を通り、
   失敗したら保存先の DB のリポに記録する。中身が古いまま最後の同期コミットだけが進むと、再起動後に保存できなかった追加分が手元の削除に見える。
   アーカイブも同じで、アーカイブへの移動でアーカイブ側の保存に失敗しても home は自動保存されるので、移動が削除に見える。
@@ -404,16 +403,49 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
   足す書き込みは長くなるので失敗しうる（その場合も `pulledOnce` が無いので自動マージはしないが、再起動後の無人の自動 Push は止まらない）。
   localStorage 自体が書けない環境では、どの記録も残せない
 - 保存に失敗しただけの Pull は、メモリは完全なので、そのタブでは何も止めない。次の起動では記録が残っているので、欠けうる扱いになる
-- `cacheBroken` の clean なキャッシュは、起動時の「同期済みなら full pull を省く」経路（`shouldUseStartupCache`）を使わず、Pull し直して解く。
-  記録の無いキャッシュは従来どおり省く
+- `cacheBroken` か、`pulledOnce` の記録の無い clean なキャッシュは、起動時の「同期済みなら full pull を省く」経路（`shouldUseStartupCache`）を
+  使わず、Pull し直して解く（#332 B。記録を始める前からのキャッシュは欠けていないと言えない）。更新直後は、各端末が各リポで 1 回だけ全件を
+  Pull し直す。stale 判定が失敗する起動（オフライン）は、元から `up_to_date` でなく full pull の経路で、Pull も失敗するので、従来どおり
+  IndexedDB のキャッシュで開く（`pulledOnce` は変わらず、オンライン復帰の再試行で解ける）
 - `pulledOnce` が立つのは、**リモートの内容を取り込む Pull** が成功したとき（clean なときにリモートの変更が見つかった自動 Pull、競合の
-  ダイアログで選んだ Pull など）。リモートに変更が無い手動の Pull は「変更なし」を知らせて早期終了し、何も取り込まないので立たない。
-  ダイアログで Push（上書き）を選んでも先へ進めるが、`pulledOnce` は立たないので、次の競合も同じダイアログになる
+  ダイアログで選んだ Pull など）。端末の内容が `complete` で、リモートに変更が無い Pull は「変更なし」を知らせて早期終了し、何も取り込まない
+  （`complete` でないときは早期終了せず取り直す。#332 B。取り直さないと、手動 Push の確認で「Pull を先に」を選んでも内容が変わらない）。
+  ダイアログで Push（上書き）を選んで成功すれば、リモートは端末の内容そのものになるので `pulledOnce` も立つ（Push の成功の項）
 - 無人の自動 Push を止めるのは `incomplete` だけ。止めたときは一度だけトースト（`toast.autoPushPaused`）で知らせ、診断ログ
   `auto-push-paused` に残す。**手動の Push か Pull の成功で再開する**
 - Pull と Push の結果を記録するリポは、操作を始めた時点のもの（同期中のリポ切替は保留になり、その間は設定のリポ名とストア・現在の DB が食い違う）
-- 既知の限界: 手動の Push は、競合（stale）が無ければ確認なしで手元の内容を送る。欠けうる内容を開いた状態で手動 Push すると、手元に無いものは
-  リモートから消える（#321 以前からの挙動）
+
+#### 手動 Push の確認（#332 B）
+
+`complete` でない（`incomplete` と `unknown`）端末の手動 Push は、stale 判定の結果にかかわらず、stale のときと同じ `resolveConflict()`
+（`kind: 'stale-push'`）を通し、自動マージできないので既存の選択のダイアログ（Pull でリモートを取得 / Push でリモートを上書き / キャンセル）を出す。
+新しいダイアログは無い。`complete` ならこれまでどおり聞かずに送る。本文は、stale のときは `modal.staleEdit`、stale でないときは
+`modal.pushLocalMaybeIncomplete`（端末の内容がそろっているか確認できない）。先頭の理由は `localIncomplete` / `completenessUnknown`（check_failed の
+ときは `remoteStateUnknown`）。
+
+| 完全性 / stale 判定      | `up_to_date`                       | `stale`                               | `check_failed`                     |
+| ------------------------ | ---------------------------------- | ------------------------------------- | ---------------------------------- |
+| `complete`               | 聞かずに送る                       | 確認（従来どおり。自動マージあり）    | 聞かずに送る（従来どおり）         |
+| `incomplete` / `unknown` | 確認（`pushLocalMaybeIncomplete`） | 確認 1 回（従来の文言、二重にしない） | 確認（`pushLocalMaybeIncomplete`） |
+
+- 確認の選択: Pull でリモートを取得 → Pull の完了後に Push をやり直す（成功すれば `complete` になり聞かれない）。Pull が失敗・キャンセルなら
+  やり直した Push がまた確認を出す。Push で上書き → そのまま送る。キャンセル（モーダル外クリックも）→ 何も変わらない
+- 自動マージは `incomplete` / `unknown` を許さない（`localIncomplete` / `completenessUnknown`）ので、この経路でマージ反映にはならない
+- stale の救済（`tryRescueStalePush`）で stale を打ち消した後も、`complete` でなければ確認する
+- 無人の自動 Push の送る・止める判定は変えない: `incomplete` は止める、`unknown` は今までどおり送る、`check_failed` は中止する。ただし、`unknown` の端末で無人の自動 Push が成功すると、手動 Push と同じく `complete` になる（下の項。成功した Push の後、リモートは端末の固定 snapshot そのものになるため）
+- `complete` でなければ Pull は「変更なし」で早期終了しない（上記）
+- Push の成功（手動・無人の自動とも）の後は、リモートが端末の内容そのものなので `pulledOnce`（永続の記録も）を立てて `complete` にする。次の手動 Push は聞かない。
+  安全面の根拠は、成功した Push の後、リモートは端末の固定 snapshot そのものになること。実装では `markLocalPulled()` を、Pull 専用でなく「完全な状態への遷移」として使う。
+  立てないのは、失敗した Push・変更なしで終わった Push（`github.noChanges`）・Push 中に端末の内容が変わった Push（固定 snapshot との差が残り dirty）
+- 編集（未 Push の変更）がある端末で「Pull でリモートを取得」を選ぶと、`pullFromGitHub` が `pull-dirty` の確認（Pull でローカルを上書き / Push / キャンセル）を
+  続けて出す（編集を黙って失わないため飛ばさない。編集を残したままリモートを取り込む道は今は無い）。そのキャンセルでも Pull 後の Push のやり直しは走るので、
+  `complete` でなければ手動 Push の確認がもう一度出る（最大 3 回）。編集を残したいときは「Pushでリモートを上書き」を選ぶ。1 回目の確認の本文
+  （`modal.pushLocalMaybeIncomplete`）がこの流れを伝える。`check_failed` のときは本文に `modal.pushNeedsNetwork`（Pull も Push 上書きもネットワークが要る）を添える
+
+| 編集 | 「Pull でリモートを取得」を選ぶと                                                                                                                                                     |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 無い | Pull（取り直し）→ 成功で `complete` → Push をやり直す（聞かない）                                                                                                                     |
+| ある | `pull-dirty` の確認 → 「Pull でローカルを上書き」で Pull（編集は失われる）して Push をやり直す / 「Push」で上書き / キャンセルなら Pull せず、Push のやり直しで手動 Push の確認に戻る |
 
 ### 比較後の変化と、自動の試行の上限
 

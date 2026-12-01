@@ -1,4 +1,4 @@
-import { type Note, type Leaf } from '../types'
+import { type Note, type Leaf, type StaleCheckResult } from '../types'
 import {
   showPushToast,
   showPushCompletionToast,
@@ -11,8 +11,10 @@ import { resolveConflict, forgetNotifiedMergeFailure } from './conflict-resolve'
 // #321: 聞かずに送ってよい内容かの状態と、自動 Push の停止
 import {
   isLocalIncomplete,
+  getLocalCompleteness,
   takeAutoPushPauseNotice,
   markLocalPushed,
+  markLocalPulled,
 } from '../stores/local-completeness'
 import {
   settings,
@@ -45,6 +47,7 @@ import {
   setPushInFlightAt,
   getPersistedCacheState,
   setPersistedCacheBroken,
+  setPersistedPulledOnce,
   saveNotes,
   saveLeaves,
   saveArchiveNotes,
@@ -96,7 +99,8 @@ let pushProgressGeneration = 0
  * rehydrate まで同じリポ）
  */
 async function recoverPersistedCache(repoName: string): Promise<void> {
-  // 下ろすのは cacheBroken だけ。pulledOnce は Pull の成功でしか立たない
+  // ここで下ろすのは cacheBroken だけ。pulledOnce は Pull の成功と、dirty でない Push の成功（下の
+  // 成功時の後処理）で立つ
   if (!getPersistedCacheState(repoName).cacheBroken) return
   try {
     await Promise.all([
@@ -238,6 +242,12 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       return
     }
 
+    // 競合の確認を出すか。リモートが進んでいる（stale）か、手動 Push で端末の内容が完全か分からない
+    // （#332 B。stale でなくても、欠けた内容を確認なしで送ると手元に無いものがリモートから消える）。
+    // どちらでも確認は 1 回だけで、同じ resolveConflict（自動マージ → 既存の 3 択ダイアログ）を通る
+    let askConflict = false
+    // 救済で stale を打ち消した場合は、確認の判定材料としては「リモートは進んでいない」扱いにする
+    let conflictStale: StaleCheckResult = staleResult
     if (staleResult.status === 'stale') {
       // #317: stale 判定の値を全桁で記録。追加 API 呼び出し（HEAD 再取得・親コミット）は
       // stale 時のみ・記録専用・待たない
@@ -251,47 +261,57 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       // 自分が送ったコミット）なので、ダイアログを出さずに Push を続行する。
       // 救済時は lastKnownCommitSha がリモートに揃っており、executePush は
       // 最新 HEAD を parent に読み直すため安全。
-      if (!tryRescueStalePush(staleResult, 'Push preflight')) {
+      if (tryRescueStalePush(staleResult, 'Push preflight')) {
+        conflictStale = { status: 'up_to_date' }
+      } else {
         // リモートに新しい変更あり → 自動マージ、できなければ確認ダイアログ
         isStale.value = true
+        askConflict = true
         console.log(
           `Push blocked: remote(${staleResult.remoteCommitSha}) !== local(${staleResult.localCommitSha})`
         )
-        // #321: 比較 → 自動マージ（できなければダイアログ）を全経路共通の resolveConflict で
-        // 行う。診断情報（ローカル/リモートのpushCount・SHA）はダイアログ側で付与される
-        const attempts = { used: options?.autoMergeCount ?? 0 }
-        const resolution = await resolveConflict({
-          kind: 'stale-push',
-          staleResult,
-          localPushCount: metadata.value.pushCount,
-          settings: settings.value,
-          attempts,
-          unattended: options?.unattended === true,
-        })
-
-        if (resolution === 'merged') {
-          // マージを反映した（ベースライン・SHA はリモートに揃った）ので Push をやり直す。
-          // 誰も操作していないので、無人発火かどうか（options）は引き継ぐ
-          isPushing.value = false
-          return appActions.pushToGitHub({
-            unattended: options?.unattended,
-            autoMergeCount: attempts.used,
-          })
-        } else if (resolution === 'pull') {
-          // Pull first: isPushingロックを解放してPull→Push
-          isPushing.value = false
-          await pullFromGitHub(false)
-          // Pull後に再度Push（再帰呼び出し）
-          // options（unattended）を引き継がないのは意図的: ダイアログを操作した時点で有人操作なので、再Pushは手動Push相当の既定値で続行する（#235）
-          return appActions.pushToGitHub()
-        } else if (resolution !== 'push') {
-          // cancel / null（モーダル外クリック等）/ マージ反映の失敗（何も進めていない）
-          return
-        }
-        // choice === 'push' → 続行（上書き）
       }
     }
-    // check_failedやup_to_dateの場合はそのまま続行
+    // #332 B: 無人の自動 Push は上で止めている（incomplete）か、今までどおり送る（unknown）。
+    // 手動 Push だけが、完全でない内容を確認に回す
+    if (!askConflict && !options?.unattended && getLocalCompleteness() !== 'complete') {
+      askConflict = true
+    }
+    if (askConflict) {
+      // #321: 比較 → 自動マージ（できなければダイアログ）を全経路共通の resolveConflict で
+      // 行う。診断情報（ローカル/リモートのpushCount・SHA）はダイアログ側で付与される
+      const attempts = { used: options?.autoMergeCount ?? 0 }
+      const resolution = await resolveConflict({
+        kind: 'stale-push',
+        staleResult: conflictStale,
+        localPushCount: metadata.value.pushCount,
+        settings: settings.value,
+        attempts,
+        unattended: options?.unattended === true,
+      })
+
+      if (resolution === 'merged') {
+        // マージを反映した（ベースライン・SHA はリモートに揃った）ので Push をやり直す。
+        // 誰も操作していないので、無人発火かどうか（options）は引き継ぐ
+        isPushing.value = false
+        return appActions.pushToGitHub({
+          unattended: options?.unattended,
+          autoMergeCount: attempts.used,
+        })
+      } else if (resolution === 'pull') {
+        // Pull first: isPushingロックを解放してPull→Push
+        isPushing.value = false
+        await pullFromGitHub(false)
+        // Pull後に再度Push（再帰呼び出し）
+        // options（unattended）を引き継がないのは意図的: ダイアログを操作した時点で有人操作なので、再Pushは手動Push相当の既定値で続行する（#235）
+        return appActions.pushToGitHub()
+      } else if (resolution !== 'push') {
+        // cancel / null（モーダル外クリック等）/ マージ反映の失敗（何も進めていない）
+        return
+      }
+      // choice === 'push' → 続行（上書き）
+    }
+    // 完全な端末の check_failed / up_to_date は、そのまま続行（手動 Push は「押した」意思を尊重する）
 
     // ★ #206: preflight 通過 → 送信用 snapshot を deep copy で固定する。
     // これ以降に live state（notes / leaves など）を編集しても、送信内容と
@@ -512,6 +532,16 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         // 固定 snapshot との差分を再計算するので、Push 中の追記は dirty として残り、
         // Push 開始前から残っていた変更だけが clean になる。
         refreshDirtyState()
+        // #332 B: Push が成功し、Push 中に内容が変わってもいない（固定 snapshot との差が無い）なら、
+        // リモートは端末の内容そのもの。記録のない端末も完全扱いにする（次の手動 Push は聞かない）。
+        // 変更なしで終わった場合（この分岐の外）や、Push 中に編集があった場合は立てない
+        // markLocalPulled は名前こそ Pull だが、「pulledOnce を立て cacheBroken を下ろす（＝端末の内容が
+        // リモートと同じで完全）」という状態の遷移そのものを使っている。Push の成功後は、リモートは
+        // 端末の固定 snapshot そのものなので、同じ状態になる
+        if (!isDirty.value) {
+          markLocalPulled()
+          setPersistedPulledOnce(pushRepoName)
+        }
         lastPushTime.value = Date.now() // 自動Push用に最終Push時刻を記録
         // Push成功後にリモートから最新のpushCountを取得して更新（統計表示用）
         const remoteResult = await fetchRemotePushCount(settings.value)

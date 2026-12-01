@@ -5,6 +5,7 @@ import { showPullToast } from '../ui'
 import { resolveConflict, forgetNotifiedMergeFailure } from './conflict-resolve'
 import {
   isLocalIncomplete,
+  getLocalCompleteness,
   setLocalCacheBroken,
   markLocalPulled,
 } from '../stores/local-completeness'
@@ -169,8 +170,14 @@ export async function pullFromGitHub(
     const staleResult =
       precomputedStale ?? (await executeStaleCheck(settings.value, lastKnownCommitSha.value))
 
-    // リモートに変更なし & Pull完了済み → 実Pullは走らないので dirty 警告も不要
-    if (staleResult.status === 'up_to_date' && appState.isPullCompleted) {
+    // リモートに変更なし & Pull完了済み → 実Pullは走らないので dirty 警告も不要。
+    // ただし端末の内容が完全でない（欠けうる・記録なし）ときは取り直す。取り直さないと、
+    // 手動 Push の確認で「Pull を先に」を選んでも、欠けた内容のまま変わらない（#332 B）
+    if (
+      staleResult.status === 'up_to_date' &&
+      appState.isPullCompleted &&
+      getLocalCompleteness() === 'complete'
+    ) {
       showPullToast($_('github.noRemoteChanges'), 'success')
       return
     }

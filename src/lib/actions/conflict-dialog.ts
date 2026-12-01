@@ -106,10 +106,11 @@ async function buildDiagnostic(
   return $_('modal.staleEditDiagnostic', { values })
 }
 
-function bodyKey(kind: ConflictDialogKind): string {
+function bodyKey(kind: ConflictDialogKind, staleResult: StaleCheckResult | undefined): string {
   switch (kind) {
     case 'stale-push':
-      return 'modal.staleEdit'
+      // #332 B: リモートが進んでいない（stale でない）のに出るのは、端末の内容が完全か分からないとき
+      return staleResult?.status === 'stale' ? 'modal.staleEdit' : 'modal.pushLocalMaybeIncomplete'
     case 'pull-dirty':
       return 'modal.unsavedChangesChoice'
     case 'startup-dirty':
@@ -309,7 +310,11 @@ export async function showConflictDialog(
   // なぜ聞かれているのかが分かるようにする（#321）
   const body =
     (mergeInfo ? mergeInfo.summary + '\n\n' : '') +
-    $_(bodyKey(kind)) +
+    $_(bodyKey(kind, staleResult)) +
+    // #332 B: 判定不能（check_failed）のときは、どの選択もネットワークが要ることを添える
+    (kind === 'stale-push' && staleResult?.status === 'check_failed'
+      ? '\n\n' + $_('modal.pushNeedsNetwork')
+      : '') +
     diagnostic +
     '\n\n' +
     $_('modal.conflictBugReportHint')
