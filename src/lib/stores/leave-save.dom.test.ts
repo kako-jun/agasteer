@@ -86,6 +86,16 @@ describe('setupLeaveSave (#325)', () => {
     }
   )
 
+  it('部分的な間に見送った保留分は、書ける状態になった次の離脱で保存する', () => {
+    canSave = false
+    scheduleLeavesSave()
+    setVisibility('hidden')
+    expect(mocks.saveLeaves).not.toHaveBeenCalled()
+    canSave = true
+    window.dispatchEvent(new Event('pagehide'))
+    expect(mocks.saveLeaves).toHaveBeenCalledTimes(1)
+  })
+
   it('cleanup 後は保存しない', () => {
     cleanup()
     setVisibility('hidden')
