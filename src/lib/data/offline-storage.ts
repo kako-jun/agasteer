@@ -144,7 +144,7 @@ function putLatest(db: IDBDatabase): Promise<void> {
         notifyOfflineChanged()
       }
       resolve()
-      if (conflictFound) listener?.incomingHeld()
+      if (conflictFound || combined) listener?.incomingHeld()
     }
     tx.onerror = () => reject(tx.error)
     tx.onabort = () => reject(tx.error ?? new Error('Transaction aborted'))
@@ -171,7 +171,8 @@ function putLatest(db: IDBDatabase): Promise<void> {
   const read = store.get(OFFLINE_LEAF_ID)
   read.onsuccess = () => {
     const current = read.result as StoredOfflineLeaf | undefined
-    if (!incoming && current && !isOwnOrKnown(current)) {
+    // 保持している内容より後に保存されていれば、新しい方と合わせる
+    if (current && !isOwnOrKnown(current) && current.rev !== incoming?.rev) {
       incoming = current
       conflictFound = true
     }
@@ -241,17 +242,23 @@ export function hasIncomingOfflineLeaf(): boolean {
 /**
  * 保持している内容を画面の内容 mine に反映する。戻り値を画面に表示すること。
  * combined は、両方が変わっていたので両方の内容をつなげたことを表す。
+ *
+ * 保存に失敗している間は反映しない（null）。画面は自分の内容のままにして、保存には両方を
+ * 含め、書き込みが成功した時に反映する。失敗中に反映すると、相手が保存するたびに、
+ * つないだ内容をもう一度つなぐことになる。
  */
 export function releaseIncomingOfflineLeaf(mine: Leaf): { leaf: Leaf; combined: boolean } | null {
   const theirs = incoming
-  if (!theirs) return null
+  if (!theirs || failed) return null
   const leaf = reconcileOfflineLeaf(base, mine, theirs)
   const combined = !isSameOfflineLeaf(leaf, mine) && !isSameOfflineLeaf(leaf, theirs)
   const needsWrite = wroteWhileHolding || !isSameOfflineLeaf(leaf, theirs)
   incoming = null
   wroteWhileHolding = false
-  // 相手の版は反映済みとして覚える。直後の版の確認で、同じ内容をもう一度合わせないため
-  base = needsWrite ? { ...leaf, rev: theirs.rev } : theirs
+  // base は DB に保存されたレコードだけにする。合わせた内容は、下の書き込みが成功した
+  // 時点で base になる。先に base にすると、書き込みが失敗した場合、次の相手の内容を
+  // 「相手だけが変えた」とみなして、このタブの内容を捨ててしまう
+  base = theirs
   baseSequence = ++sequence
   if (needsWrite) void writeOfflineLeaf(leaf)
   return { leaf, combined }

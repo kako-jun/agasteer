@@ -183,6 +183,99 @@ describe('複数タブのオフラインリーフ (#325)', () => {
     expect(b.editor.content).toBe(both)
   })
 
+  describe('保存に失敗している間に、相手が 2 回保存する', () => {
+    async function failingA() {
+      const a = await openTab()
+      const b = await openTab()
+      await a.type('base')
+      await settle()
+      const broken = await breakWrites(a)
+      await a.type('base A unsaved')
+      await b.type('base B1')
+      await settle()
+      await b.type('base B1 more')
+      await settle()
+      return { a, b, broken }
+    }
+
+    async function expectEverywhere(a: Tab, b: Tab, content: string) {
+      await settle()
+      for (const text of [await saved(a), a.editor.content, a.shown(), b.editor.content]) {
+        expect(text).toBe(content)
+      }
+    }
+
+    it('失敗が続く間、自分の未保存の内容は画面に残る', async () => {
+      const { a } = await failingA()
+      expect(a.editor.content).toBe('base A unsaved')
+      expect(a.shown()).toBe('base A unsaved')
+      await a.type('base A unsaved still')
+      await a.offline.flushOfflineWrites()
+      await settle()
+      expect(a.editor.content).toBe('base A unsaved still')
+    })
+
+    it('相手の次の保存の通知で復旧しても、両方の入力が残る', async () => {
+      const { a, b, broken } = await failingA()
+      broken.mockRestore()
+      await b.type('base B1 more and more')
+      await expectEverywhere(a, b, 'base A unsaved\n\n---\n\nbase B1 more and more')
+    })
+
+    it('自分の次の入力で復旧しても、両方の入力が残る', async () => {
+      const { a, b, broken } = await failingA()
+      broken.mockRestore()
+      await a.type('base A unsaved!')
+      await expectEverywhere(a, b, 'base A unsaved!\n\n---\n\nbase B1 more')
+    })
+
+    it('背景化・離脱の flush で復旧しても、両方の入力が残る', async () => {
+      const { a, b, broken } = await failingA()
+      broken.mockRestore()
+      await a.offline.flushOfflineWrites()
+      await expectEverywhere(a, b, 'base A unsaved\n\n---\n\nbase B1 more')
+    })
+
+    it('相手の 2 回目の通知より先に書き直しても、2 回目の内容が消えない', async () => {
+      vi.stubGlobal('BroadcastChannel', undefined)
+      const a = await openTab()
+      const b = await openTab()
+      const broken = await breakWrites(a)
+      await a.type('A unsaved')
+      await b.type('B1')
+      // 1 回目の通知だけが届いている
+      a.offline.holdIncomingOfflineLeaf((await a.offline.readOfflineLeaf())!)
+      await b.type('B1 more')
+      broken.mockRestore()
+      await a.offline.flushOfflineWrites()
+      await settle()
+      expect(await saved(a)).toBe('A unsaved\n\n---\n\nB1 more')
+    })
+
+    it('相手の内容を反映した直後の保存が失敗しても、次の相手の保存で自分の入力が消えない', async () => {
+      vi.stubGlobal('BroadcastChannel', undefined)
+      const a = await openTab()
+      const b = await openTab()
+      await b.type('B1')
+      const record = (await a.offline.readOfflineLeaf())!
+      const broken = await breakWrites(a)
+      // 失敗が分かる前に、相手の内容を反映する
+      const writing = a.type('A typed')
+      a.offline.holdIncomingOfflineLeaf(record)
+      const merged = a.offline.releaseIncomingOfflineLeaf(leaf('A typed'))!.leaf.content
+      a.core.offlineLeafStore.value = { ...a.core.offlineLeafStore.value, content: merged }
+      await writing
+      await settle()
+      await b.type('B1 more')
+      a.offline.holdIncomingOfflineLeaf((await b.offline.readOfflineLeaf())!)
+      broken.mockRestore()
+      await a.offline.flushOfflineWrites()
+      await settle()
+      expect(await saved(a)).toContain('A typed')
+      expect(await saved(a)).toContain('B1 more')
+    })
+  })
+
   it('通知が届かなくても、失敗した内容の書き直しは新しい内容を上書きしない', async () => {
     vi.stubGlobal('BroadcastChannel', undefined)
     const a = await openTab()
