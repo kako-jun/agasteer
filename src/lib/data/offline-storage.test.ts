@@ -3,7 +3,7 @@
  * fake-indexeddb 上で実物を動かす。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { IDBFactory } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore, IDBTransaction } from 'fake-indexeddb'
 import type { Leaf } from '../types'
 
 const backing = new Map<string, string>()
@@ -17,6 +17,14 @@ const backing = new Map<string, string>()
     return backing.size
   },
 }
+
+// 読み込み側はトーストで失敗を知らせる。アプリでは i18n の初期化後に呼ぶ
+const toast = vi.hoisted(() => vi.fn())
+vi.mock('../ui/ui.svelte', () => ({ showPullToast: toast }))
+vi.mock('../i18n', async () => {
+  const { readable } = await import('svelte/store')
+  return { _: readable((key: string) => key) }
+})
 
 async function load() {
   vi.resetModules()
@@ -50,6 +58,7 @@ beforeEach(() => {
   ;(globalThis as any).indexedDB = new IDBFactory()
   vi.stubGlobal('navigator', {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  toast.mockClear()
 })
 
 afterEach(() => {
@@ -90,6 +99,40 @@ describe('offline-storage', () => {
     expect((await (await load()).offline.readOfflineLeaf())?.content).toBe('unsaved')
   })
 
+  it('put の後、commit の前に中断された内容は、未保存として残して書き直す', async () => {
+    const m = await load()
+    // 明示の commit() を止めないと、put の成功後の中断が効かない
+    const commit = vi.spyOn(IDBTransaction.prototype, 'commit').mockImplementation(() => {})
+    const put = IDBObjectStore.prototype.put
+    const broken = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+      this: IDBObjectStore,
+      value: any,
+      key?: IDBValidKey
+    ) {
+      const request = put.call(this, value, key)
+      request.addEventListener('success', () => this.transaction.abort())
+      return request
+    })
+    await m.offline.writeOfflineLeaf(leaf('not committed'))
+    broken.mockRestore()
+    commit.mockRestore()
+    // 中断が実際に効いたこと
+    expect(await m.offline.readOfflineLeaf()).toBeNull()
+    await m.offline.flushOfflineWrites()
+    expect((await (await load()).offline.readOfflineLeaf())?.content).toBe('not committed')
+  })
+
+  it('通常の書き込みは、読み出しを待たずに put まで発行する（離脱の直前でも出せる）', async () => {
+    const m = await load()
+    await m.offline.openOfflineDb()
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put')
+    const get = vi.spyOn(IDBObjectStore.prototype, 'get')
+    const done = m.offline.writeOfflineLeaf(leaf('1'))
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(get).not.toHaveBeenCalled()
+    await done
+  })
+
   it('読めなかった場合は「レコードなし」にせず例外にする', async () => {
     const m = await load()
     breakOpen()
@@ -121,6 +164,7 @@ describe('offline-leaf-loader', () => {
     const broken = breakOpen()
     await m.loader.loadOfflineLeafStore()
     expect(m.loader.isOfflineLeafAvailable()).toBe(false)
+    expect(toast).toHaveBeenCalledWith('toast.offlineLeafLoadFailed', 'error')
     broken.mockRestore()
     await m.loader.loadOfflineLeafStore()
     expect(m.loader.isOfflineLeafAvailable()).toBe(true)

@@ -1,10 +1,11 @@
 /**
  * 期間限定の移行コード（#325）: 旧保存先のオフラインリーフを `agasteer/offline` へ移す。
  *
- * 【削除予定: 2027-03-01 以降】消してよい範囲は次の 3 つ。
+ * 【削除予定: 2027-03-01 以降】消してよい範囲は次のとおり。
  *   - このファイル全体
  *   - offline-migration.test.ts
- *   - stores/offline-leaf-loader.ts の import と呼び出し（1 行）
+ *   - stores/offline-leaf-loader.ts の import と呼び出し（コメントで示す 2 行）
+ *   - i18n の toast.offlineLeafMigrationIncomplete
  * 削除後に初めて新版を開く端末では、旧保存先の内容は画面に出なくなる。
  *
  * 旧版はオフラインリーフをリポごとの DB（`agasteer/db/<owner>__<repo>` の `offline`
@@ -16,14 +17,13 @@
  *      （片方だけが残ることはない。再実行や別タブは記録を見て追記しない）
  *   3. 2 の complete を確認してから、旧レコードが読んだ時のままなら削除する
  *
- * 複数タブ: 移行は、他に新版のタブがないときだけ行う（Web Locks）。開いているタブの
- * 画面上の内容は移行を反映しないので、そのタブの次の保存が追記分を消してしまうため。
- * Web Locks がない環境ではこの保護はない。
+ * 複数タブ: 移行は、他に新版のタブがないときだけ行う（Web Locks）。追記した場合は他の
+ * タブへ通知するので、Web Locks がない環境でも開いているタブは読み直す。
  */
 
 import type { Leaf } from '../types'
 import { OFFLINE_LEAF_ID, getOfflineLeafInitialContent } from '../utils/offline'
-import { OFFLINE_DB_STORE, openOfflineDb } from './offline-storage'
+import { OFFLINE_DB_STORE, openOfflineDb, notifyOfflineChanged } from './offline-storage'
 
 const LEGACY_DB_PREFIX = 'agasteer/db/'
 const LEGACY_STORE = 'offline'
@@ -39,6 +39,25 @@ interface LegacyRecord {
   badgeIcon: string
   badgeColor: string
   updatedAt: number
+}
+
+/** 追記済みの記録。本文のコピーは持たず、同じ内容かを見分けるキーだけを持つ */
+interface LogEntry {
+  dbName: string
+  contentKey: string
+  badgeIcon: string
+  badgeColor: string
+}
+
+type KeyedRecord = LegacyRecord & { contentKey: string }
+
+/** crypto.subtle がない環境（安全でないコンテキスト）では、本文そのものをキーにする */
+async function contentKeyOf(content: string): Promise<string> {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) return `raw:${content}`
+  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(content))
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0'))
+  return `sha256:${hex.join('')}`
 }
 
 function toRecord(dbName: string, leaf: Leaf): LegacyRecord {
@@ -186,19 +205,25 @@ async function removeLegacy(source: LegacyRecord): Promise<void> {
 }
 
 /** 移行先の内容と追記済みの記録から、書き込む内容を作る。移すものがなければ null */
-function merge(saved: Leaf | undefined, log: LegacyRecord[], sources: LegacyRecord[]) {
-  const fresh = sources
-    .filter((source) => !log.some((entry) => isSameRecord(entry, source)))
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+function merge(saved: Leaf | undefined, log: LogEntry[], sources: KeyedRecord[]) {
+  const isLogged = (source: KeyedRecord) =>
+    log.some(
+      (entry) =>
+        entry.dbName === source.dbName &&
+        entry.contentKey === source.contentKey &&
+        entry.badgeIcon === source.badgeIcon &&
+        entry.badgeColor === source.badgeColor
+    )
+  const fresh = sources.filter((s) => !isLogged(s)).sort((a, b) => b.updatedAt - a.updatedAt)
   if (fresh.length === 0) return null
 
   // 移行先の内容は先頭に残し、その後ろに新しい順で追記する。完全に同じ内容は重ねない
   const parts = saved && hasUserContent(saved.content) ? [saved.content] : []
-  const known = new Set([...parts, ...log.map((entry) => entry.content)])
-  for (const { content } of fresh) {
-    if (hasUserContent(content) && !known.has(content)) {
+  const known = new Set(log.map((entry) => entry.contentKey))
+  for (const { content, contentKey } of fresh) {
+    if (hasUserContent(content) && !parts.includes(content) && !known.has(contentKey)) {
       parts.push(content)
-      known.add(content)
+      known.add(contentKey)
     }
   }
 
@@ -207,7 +232,7 @@ function merge(saved: Leaf | undefined, log: LegacyRecord[], sources: LegacyReco
     !!(b.badgeIcon || b.badgeColor)
   const badge = saved && hasBadge(saved) ? saved : (fresh.find(hasBadge) ?? saved)
 
-  const leaf: Leaf = {
+  const leaf: Leaf & { rev: string } = {
     id: OFFLINE_LEAF_ID,
     title: 'Offline',
     noteId: '',
@@ -216,13 +241,24 @@ function merge(saved: Leaf | undefined, log: LegacyRecord[], sources: LegacyReco
     badgeIcon: badge?.badgeIcon ?? '',
     badgeColor: badge?.badgeColor ?? '',
     updatedAt: Math.max(saved?.updatedAt ?? 0, ...fresh.map((s) => s.updatedAt)),
+    rev: `migration:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
   }
   // 利用者の内容もバッジもなければ、移行先のレコードは作らない・変えない
   const changesLeaf = parts.length > 0 || hasBadge(leaf)
-  return { leaf: changesLeaf ? leaf : null, log: [...log, ...fresh] }
+  const added: LogEntry[] = fresh.map(({ dbName, contentKey, badgeIcon, badgeColor }) => ({
+    dbName,
+    contentKey,
+    badgeIcon,
+    badgeColor,
+  }))
+  return { leaf: changesLeaf ? leaf : null, log: [...log, ...added] }
 }
 
 async function mergeIntoDestination(sources: LegacyRecord[]): Promise<void> {
+  // transaction の中では await できないので、キーは先に作る
+  const keyed: KeyedRecord[] = await Promise.all(
+    sources.map(async (s) => ({ ...s, contentKey: await contentKeyOf(s.content) }))
+  )
   const db = await openOfflineDb()
   // 旧レコードを消す前提なので、ディスクへの書き出しまで待つ
   const tx = db.transaction(OFFLINE_DB_STORE, 'readwrite', { durability: 'strict' })
@@ -230,11 +266,15 @@ async function mergeIntoDestination(sources: LegacyRecord[]): Promise<void> {
   const store = tx.objectStore(OFFLINE_DB_STORE)
   const savedRequest = store.get(OFFLINE_LEAF_ID)
   const logRequest = store.get(LOG_KEY)
+  let changed = false
   logRequest.onsuccess = () => {
     try {
-      const result = merge(savedRequest.result, logRequest.result?.entries ?? [], sources)
+      const result = merge(savedRequest.result, logRequest.result?.entries ?? [], keyed)
       if (!result) return
-      if (result.leaf) store.put(result.leaf)
+      if (result.leaf) {
+        store.put(result.leaf)
+        changed = true
+      }
       store.put({ id: LOG_KEY, entries: result.log })
     } catch (error) {
       console.error('Failed to merge legacy offline leaves:', error)
@@ -242,10 +282,17 @@ async function mergeIntoDestination(sources: LegacyRecord[]): Promise<void> {
     }
   }
   await done
+  if (changed) notifyOfflineChanged()
 }
 
-async function migrate(): Promise<void> {
+export interface MigrationResult {
+  /** 読めずに移せなかった旧 DB がある */
+  incomplete: boolean
+}
+
+async function migrate(): Promise<MigrationResult> {
   const sources: LegacyRecord[] = []
+  let incomplete = false
   for (const name of await listLegacyDbNames()) {
     try {
       const record = await readLegacy(name)
@@ -253,9 +300,10 @@ async function migrate(): Promise<void> {
     } catch (error) {
       // 1 つ読めなくても他は移す。旧レコードは残り、次の起動で再び試みる
       console.error(`Failed to read the legacy offline leaf in ${name}:`, error)
+      incomplete = true
     }
   }
-  if (sources.length === 0) return
+  if (sources.length === 0) return { incomplete }
 
   // 失敗は呼び出し元へ投げる（移行が終わるまでオフラインリーフを利用可能にしない）
   await mergeIntoDestination(sources)
@@ -268,6 +316,7 @@ async function migrate(): Promise<void> {
       console.warn(`Failed to remove the legacy offline leaf in ${source.dbName}:`, error)
     }
   }
+  return { incomplete }
 }
 
 /** このタブがページを閉じるまで共有ロックを持ち、後から開くタブに移行させない */
@@ -284,14 +333,16 @@ function holdSharedLock(locks: LockManager): Promise<void> {
 
 let lockHeld = false
 
-export async function migrateLegacyOfflineLeaves(): Promise<void> {
+export async function migrateLegacyOfflineLeaves(): Promise<MigrationResult> {
   const locks = globalThis.navigator?.locks
   if (!locks) return migrate()
-  if (lockHeld) return
+  let result: MigrationResult = { incomplete: false }
+  if (lockHeld) return result
   await locks.request(LOCK_NAME, { ifAvailable: true }, async (lock) => {
-    if (lock) await migrate()
+    if (lock) result = await migrate()
   })
   // 別のタブが移行中なら、終わるまでここで待つ
   await holdSharedLock(locks)
   lockHeld = true
+  return result
 }

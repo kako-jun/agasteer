@@ -782,12 +782,12 @@ export function initApp(deps: InitAppDeps): () => void {
       }
     }
 
-    // #325: オフラインリーフは GitHub 設定に関係なく読み込む。起動は待たせない
-    // （読み込みが終わるまでオフラインリーフは開けない）
-    void loadOfflineLeafStore()
-
     // i18n初期化（翻訳読み込み完了を待機）
     await initI18n(loadedSettings.locale)
+
+    // #325: オフラインリーフは GitHub 設定に関係なく読み込む。起動は待たせない
+    // （読み込みが終わるまでオフラインリーフは開けない。失敗はトーストで知らせるので i18n の後）
+    void loadOfflineLeafStore()
     appState.i18nReady = true
 
     applyTheme(loadedSettings.theme, loadedSettings)

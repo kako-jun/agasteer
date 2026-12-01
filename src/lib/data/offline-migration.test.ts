@@ -259,6 +259,45 @@ describe('旧保存先からの移行', () => {
     expect((await legacy(B)).offline).toBe('from B')
   })
 
+  const logEntries = async (tab: Tab) => {
+    const db = await tab.offline.openOfflineDb()
+    const store = db.transaction('offline').objectStore('offline')
+    return (await req<any>(store.get('__legacy-migration__'))).entries
+  }
+
+  it('追記済みの記録は旧本文のコピーを持たない', async () => {
+    await seedLegacy(A, leaf('secret memo'))
+    const tab = await load()
+    await tab.migration.migrateLegacyOfflineLeaves()
+    const entries = await logEntries(tab)
+    expect(entries[0].contentKey).toMatch(/^sha256:[0-9a-f]{64}$/)
+    expect(JSON.stringify(entries)).not.toContain('secret memo')
+  })
+
+  it('crypto.subtle がない環境でも移行でき、二重にならない', async () => {
+    vi.stubGlobal('crypto', {})
+    await seedLegacy(A, leaf('memo'))
+    const tab = await load()
+    await tab.migration.migrateLegacyOfflineLeaves()
+    await seedLegacy(A, leaf('memo'))
+    await tab.migration.migrateLegacyOfflineLeaves()
+    expect((await moved(tab))?.content).toBe('memo')
+    expect((await legacy(A)).offline).toBeNull()
+  })
+
+  it('移行先で外したバッジは、旧レコードを消せないまま再実行しても戻らない', async () => {
+    await seedLegacy(A, leaf('memo', 1, { badgeIcon: 'star', badgeColor: 'red' }))
+    const broken = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(() => {
+      throw new Error('killed before delete')
+    })
+    const tab = await load()
+    await tab.migration.migrateLegacyOfflineLeaves()
+    await tab.offline.writeOfflineLeaf(leaf('memo', 5, { badgeIcon: '', badgeColor: '' }))
+    broken.mockRestore()
+    await tab.migration.migrateLegacyOfflineLeaves()
+    expect(await moved(tab)).toMatchObject({ content: 'memo', badgeIcon: '' })
+  })
+
   it('列挙 API がない環境では localStorage のリポ名から探し、空の DB を作らない', async () => {
     await seedLegacy(A, leaf('current', 3))
     await seedLegacy(B, leaf('history', 2))
