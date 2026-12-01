@@ -629,8 +629,16 @@ describe('診断ログの安全性（統合）', () => {
         data[k] = `${SECRET_TOKEN} ${SECRET_REPO} ${SECRET_TITLE} ${SECRET_PATH}`
       ;(recordDiag as any)(kind, data)
     }
+    // 書き込みは裏で進む。件数の静止を待つだけだと、高負荷で1件目が遅れたときに 0 件のまま
+    // 検査へ進むので、全種別ぶんが揃うのを待つ
+    vi.useRealTimers()
+    const { readDiagEntries } = await import('./log-store')
+    await vi.waitFor(
+      async () => expect(await readDiagEntries()).toHaveLength(Object.keys(DIAG_SCHEMA).length),
+      { interval: 15 }
+    )
     const entries = await assertSafe([])
-    expect(entries.length).toBeGreaterThan(0)
+    expect(entries).toHaveLength(Object.keys(DIAG_SCHEMA).length)
     for (const e of entries) expect(e.data).toEqual({})
   })
 })
