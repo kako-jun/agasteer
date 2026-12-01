@@ -4,13 +4,15 @@
 
 エディタ内で変更された行（ダーティ行）に視覚的なマーカーを表示する機能。VSCodeやPHPStormのように、最後にPushした状態から変更された行を識別できる。
 
+オフラインリーフは Push 対象外で比較基準がないため、対象外（行マーカー拡張そのものを付けない。#324）。`getLastPushedContent()` が常に `null` を返し、付けると全行が新規扱いになるため。詳細は [offline.md](../special/offline.md)。
+
 ## 実装ファイル
 
 | ファイル                                      | 役割                                                                          |
 | --------------------------------------------- | ----------------------------------------------------------------------------- |
 | `src/lib/editor/dirty-lines.ts`               | 差分計算とCodeMirror拡張のファクトリ                                          |
 | `src/lib/stores/dirty-tracking.ts`            | `getLastPushedContent()` 基準コンテンツ取得（#300でstores.svelte.tsから分割） |
-| `src/components/editor/MarkdownEditor.svelte` | 拡張機能の統合（常時有効）                                                    |
+| `src/components/editor/MarkdownEditor.svelte` | 拡張機能の統合（オフラインリーフ以外で有効）                                  |
 | `src/App.css`                                 | テーマ別CSS変数とマーカースタイル                                             |
 
 ## 既存のダーティチェック機能との連携
@@ -195,7 +197,7 @@ CSS変数 `--dirty-line` を使用：
 
 ### 設定オプション
 
-常時有効。設定画面からの切り替えは不可。
+オフラインリーフ以外のエディタで常時有効。設定画面からの切り替えは不可。
 
 ## 実装タスク
 
@@ -208,7 +210,7 @@ CSS変数 `--dirty-line` を使用：
 
 ### Phase 2: 統合 [完了]
 
-- [x] MarkdownEditor.svelteへの統合（常時有効）
+- [x] MarkdownEditor.svelteへの統合（オフラインリーフ以外で有効）
 - [x] EditorView.svelte / PaneView.svelte との連携
 
 ### Phase 3: 最適化 [完了]
