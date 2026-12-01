@@ -23,7 +23,6 @@
 
 import type { Leaf } from '../types'
 import { OFFLINE_LEAF_ID, getOfflineLeafInitialContent } from '../utils/offline'
-import { loadStorageData } from './storage'
 import { OFFLINE_DB_STORE, openOfflineDb } from './offline-storage'
 
 const LEGACY_DB_PREFIX = 'agasteer/db/'
@@ -82,6 +81,21 @@ function transactionDone(tx: IDBTransaction): Promise<void> {
   })
 }
 
+/** localStorage に残るリポ名（現在・履歴・リポ単位の状態）。読むだけで、書き換えない */
+function knownRepoNames(): string[] {
+  try {
+    const data = JSON.parse(localStorage.getItem('agasteer') ?? '{}')
+    return [
+      data.settings?.repoName,
+      ...(data.settings?.repoHistory ?? []),
+      ...Object.keys(data.byRepo ?? {}),
+    ].filter((repo): repo is string => typeof repo === 'string' && repo !== '')
+  } catch (error) {
+    console.warn('Failed to read known repository names:', error)
+    return []
+  }
+}
+
 /**
  * 旧 DB の候補名。列挙 API（indexedDB.databases()）がない環境では、localStorage に残る
  * リポ名（現在・履歴・リポ単位の状態）から作る。どれにも残っていないリポは見つからない。
@@ -95,14 +109,8 @@ async function listLegacyDbNames(): Promise<string[]> {
       console.warn('indexedDB.databases() failed; using known repository names:', error)
     }
   }
-  const data = loadStorageData()
-  const repos = [
-    data.settings.repoName,
-    ...(data.settings.repoHistory ?? []),
-    ...Object.keys(data.byRepo),
-  ]
   return Array.from(
-    new Set(repos.filter(Boolean).map((repo) => LEGACY_DB_PREFIX + repo!.replace(/\//g, '__')))
+    new Set(knownRepoNames().map((repo) => LEGACY_DB_PREFIX + repo.replace(/\//g, '__')))
   )
 }
 

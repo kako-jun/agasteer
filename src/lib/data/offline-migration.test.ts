@@ -269,7 +269,6 @@ describe('旧保存先からの移行', () => {
         settings: { repoName: 'owner/a', repoHistory: ['owner/b', 'owner/never'] },
         globalState: {},
         byRepo: { 'owner/c': { isDirty: false } },
-        v131Migrated: true,
       })
     )
     const databases = indexedDB.databases.bind(indexedDB)
