@@ -88,11 +88,12 @@ export const DIAG_SCHEMA = {
   /**
    * Push の POST /git/trees が 422 を返した（#326）。reason は応答の固定分類（本文は記録しない）。
    * retry は同じ内容の再送の結果: success = tree を作成できた（Push の成否は push-success / push-failure）、
-   * failed = 再送も失敗、rejected = 再送が通信例外、skipped = Push のタイムアウトを過ぎたので再送しない
+   * failed = 再送も失敗、rejected = 再送が通信例外、skipped = Push のタイムアウトを過ぎたので再送しない、
+   * expired = 再送は成功したが応答がタイムアウト後だったので commit に進まない
    */
   'tree-unprocessable': {
     reason: ['validation-failed', 'git-rpc', 'other', 'unreadable'],
-    retry: ['success', 'failed', 'rejected', 'skipped'],
+    retry: ['success', 'failed', 'rejected', 'skipped', 'expired'],
     retryStatus: 'int',
     retryReason: ['validation-failed', 'git-rpc', 'other', 'unreadable'],
   },

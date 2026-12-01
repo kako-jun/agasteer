@@ -1591,6 +1591,73 @@ describe('pullFromGitHub pullIncomplete partial cache (#207)', () => {
   })
 })
 
+describe('pullFromGitHub: 読み取り失敗の Pull は途中状態を残さない (#326)', () => {
+  const backupNote = { id: 'n-keep', name: 'Keep', parentId: null, order: 0 }
+  const backupLeaf = { id: 'l-keep', noteId: 'n-keep', content: 'keep', order: 0 }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stores.isPulling.value = false
+    stores.isPushing.value = false
+    stores.isPushingBackground.value = false
+    stores.isDirty.value = false
+    stores.lastKnownCommitSha.value = 'synced-sha'
+    stores.lastPulledPushCount.value = 5
+    stores.metadata.value = { version: 1, notes: {}, leaves: {}, pushCount: 5 }
+    stores.notes.value = [backupNote] as any
+    stores.leaves.value = [backupLeaf] as any
+    appState.isArchiveLoading = false
+    appState.isPullCompleted = true
+    mocks.getPersistedDirtyFlag.mockReturnValue(false)
+    mocks.executeStaleCheck.mockResolvedValue({
+      status: 'stale',
+      localCommitSha: 'synced-sha',
+      remoteCommitSha: 'remote-sha',
+    })
+    mocks.createBackup.mockResolvedValueOnce({ notes: [backupNote], leaves: [backupLeaf] } as any)
+    mocks.executePull.mockResolvedValue({
+      success: false,
+      message: 'github.metadataFetchFailed',
+      variant: 'error',
+      notes: [],
+      leaves: [],
+      metadata: { version: 1, notes: {}, leaves: {}, pushCount: 0 },
+      errorCode: 'E-2012',
+    })
+  })
+
+  it('バックアップに戻し、metadata・同期済み SHA・ベースラインを変えない', async () => {
+    await pullFromGitHub(false)
+
+    expect(mocks.restoreFromBackup).toHaveBeenCalledWith({
+      notes: [backupNote],
+      leaves: [backupLeaf],
+    })
+    expect(stores.notes.value).toEqual([backupNote])
+    expect(stores.leaves.value).toEqual([backupLeaf])
+    expect(stores.metadata.value.pushCount).toBe(5)
+    expect(stores.lastKnownCommitSha.value).toBe('synced-sha')
+    expect(stores.lastPulledPushCount.value).toBe(5)
+    expect(mocks.setLastPushedSnapshot).not.toHaveBeenCalled()
+    expect(mocks.saveNotes).not.toHaveBeenCalled()
+    expect(mocks.saveLeaves).not.toHaveBeenCalled()
+    expect(appState.isPullCompleted).toBe(false)
+    expect(stores.isPulling.value).toBe(false)
+  })
+
+  it('起動時の Pull が失敗した場合は IndexedDB だけを戻し、同期済み SHA を進めない', async () => {
+    appState.isPullCompleted = false
+
+    await pullFromGitHub(true)
+
+    expect(mocks.restoreFromBackup).toHaveBeenCalledTimes(1)
+    expect(stores.notes.value).toEqual([])
+    expect(stores.lastKnownCommitSha.value).toBe('synced-sha')
+    expect(appState.isFirstPriorityFetched).toBe(false)
+    expect(mocks.setLastPushedSnapshot).not.toHaveBeenCalled()
+  })
+})
+
 describe('pullFromGitHub リポ切替時のスクロールリセット (#147 綻び2)', () => {
   // Pull 成功分岐まで到達させるための最小成功結果
   const pullSuccessResult = {

@@ -212,3 +212,14 @@ describe('fetchCommitSnapshot', () => {
     expect(await pending).toEqual({ status: 'error', reason: 'timeout' })
   })
 })
+
+describe('fetchCommitSnapshot: tree 配列の無い応答 (#326)', () => {
+  it('200 でも tree 配列が無ければ、空のコミットではなくエラーにする', async () => {
+    vi.stubGlobal('fetch', routes({ [`${API}/trees/t1?recursive=1`]: () => json({}) }))
+    const result = await fetchCommitSnapshot(settings, 'c1', {
+      includeArchive: false,
+      contentCache: new Map(),
+    })
+    expect(result).toMatchObject({ status: 'error', reason: 'network' })
+  })
+})

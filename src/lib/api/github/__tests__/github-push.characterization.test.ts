@@ -990,3 +990,120 @@ describe('pushAllWithTreeAPI: POST /git/trees の 422 再試行 (#326)', () => {
     expect(diag422()).toHaveLength(0)
   })
 })
+
+// ============================================
+// #326: 中止すべき読み取りと、引き継ぐべきエントリ
+// ============================================
+describe('pushAllWithTreeAPI: 中止と保持 (#326)', () => {
+  const writes = () => mock.calls.filter((c) => c.method !== 'GET')
+
+  it('既存 tree が truncated なら E-1017 で中止し、何も書き込まない', async () => {
+    stageExistingRepo({ treeEntries: [{ path: 'README.md', sha: 'r' }], truncated: true })
+    stageWriteSequence({})
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.success).toBe(false)
+    expect(res.errorCode).toBe('E-1017')
+    expect(writes()).toHaveLength(0)
+  })
+
+  it.each([
+    ['tree が無い', {}],
+    ['tree.sha が無い', { tree: {} }],
+    ['tree.sha が空', { tree: { sha: '' } }],
+  ])('commit の応答に %s なら E-1020 で中止し、何も書き込まない', async (_label, json) => {
+    mock
+      .on('GET', REPO, { json: { default_branch: 'main' } })
+      .on('GET', '/git/ref/heads/main', { json: { object: { sha: 'h' } } })
+      .on('GET', '/git/commits/h', { json })
+    stageWriteSequence({})
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res).toEqual({
+      success: false,
+      message: 'github.commitFetchFailed',
+      errorCode: 'E-1020',
+    })
+    expect(writes()).toHaveLength(0)
+  })
+
+  it('空リポ初期化の応答に tree.sha が無ければ E-1020 で中止する', async () => {
+    mock
+      .on('GET', REPO, { json: { default_branch: 'main' } })
+      .on('GET', '/git/ref/heads/main', { status: 404, json: {} })
+      .on('PUT', '/contents/.gitkeep', { json: { commit: { sha: 'ic', tree: {} } } })
+    stageWriteSequence({})
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.errorCode).toBe('E-1020')
+    expect(mock.callsMatching('POST', '/git/')).toHaveLength(0)
+    expect(mock.callsMatching('PATCH', '/git/refs/')).toHaveLength(0)
+  })
+
+  it('.agasteer の外の submodule（gitlink）を新しい tree に引き継ぐ', async () => {
+    stageExistingRepo({
+      treeEntries: [
+        { path: '.gitmodules', sha: 'gm' },
+        { path: 'vendor', type: 'tree', mode: '040000', sha: 'dir' },
+        { path: 'vendor/lib', type: 'commit', mode: '160000', sha: 'sub-sha' },
+      ],
+    })
+    stageWriteSequence({})
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.success).toBe(true)
+    const items: any[] = mock.firstCall('POST', '/git/trees')!.body.tree
+    expect(items.filter((i) => i.path === 'vendor/lib')).toEqual([
+      { path: 'vendor/lib', mode: '160000', type: 'commit', sha: 'sub-sha' },
+    ])
+    // ディレクトリのエントリは従来どおり送らない
+    expect(items.some((i) => i.path === 'vendor')).toBe(false)
+  })
+
+  describe('再送の応答が遅れた場合', () => {
+    const unprocessable = { status: 422, json: { message: 'Validation Failed' } }
+
+    /** 再送の応答を返す直前に、時刻を Push 開始から elapsed ミリ秒後まで進める */
+    async function pushWithRetryRespondingAt(elapsed: number) {
+      const start = 1_000_000
+      let now = start
+      vi.spyOn(Date, 'now').mockImplementation(() => now)
+      stageExistingRepo({ treeEntries: [] })
+      mock.on('POST', '/git/trees', unprocessable)
+      stageWriteSequence({})
+      let posts = 0
+      const inner = mock.fn
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const res = await inner(input, init)
+        if (init?.method === 'POST' && String(input).endsWith('/git/trees')) {
+          posts++
+          // 1 回目（422）は 20 秒、再送は elapsed の時点で応答する
+          now = start + (posts === 1 ? 20_000 : elapsed)
+        }
+        return res
+      })
+      return pushAllWithTreeAPI([leaf], notes, makeSettings())
+    }
+
+    it('30 秒前に再送し、応答が 30 秒以降なら commit に進まず失敗にする', async () => {
+      const res = await pushWithRetryRespondingAt(40_000)
+      expect(res).toMatchObject({ success: false, errorCode: 'E-1012', httpStatus: 422 })
+      expect(mock.callsMatching('POST', '/git/trees')).toHaveLength(2)
+      expect(mock.callsMatching('POST', '/git/commits')).toHaveLength(0)
+      expect(mock.callsMatching('PATCH', '/git/refs/')).toHaveLength(0)
+      expect(recordDiagMock).toHaveBeenCalledWith('tree-unprocessable', {
+        reason: 'validation-failed',
+        retry: 'expired',
+        retryStatus: 200,
+      })
+    })
+
+    it('ちょうど 30 秒の応答も失敗にする', async () => {
+      const res = await pushWithRetryRespondingAt(PUSH_TIMEOUT_MS)
+      expect(res.success).toBe(false)
+      expect(mock.callsMatching('POST', '/git/commits')).toHaveLength(0)
+    })
+
+    it('30 秒未満の応答なら Push を完了する', async () => {
+      const res = await pushWithRetryRespondingAt(PUSH_TIMEOUT_MS - 1)
+      expect(res.success).toBe(true)
+      expect(mock.callsMatching('PATCH', '/git/refs/')).toHaveLength(1)
+    })
+  })
+})

@@ -1,34 +1,37 @@
-import { describe, expect, it } from 'vitest'
-import { classifyTree422 } from './create-tree'
-import { buildEntry } from '../../diagnostics/schema'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-describe('classifyTree422 (#326)', () => {
-  it.each([
-    [JSON.stringify({ message: 'Validation Failed' }), 'validation-failed'],
-    [JSON.stringify({ message: 'GitRPC::Something' }), 'git-rpc'],
-    [JSON.stringify({ message: 'anything else' }), 'other'],
-    [JSON.stringify({ errors: [] }), 'unreadable'],
-    ['null', 'unreadable'],
-    ['<html></html>', 'unreadable'],
-    ['', 'unreadable'],
-  ])('%s -> %s', (body, expected) => {
-    expect(classifyTree422(body)).toBe(expected)
-  })
+const recordDiagMock = vi.hoisted(() => vi.fn())
+vi.mock('../../diagnostics/record', () => ({ recordDiag: recordDiagMock }))
+
+const { postTreeWithRetry } = await import('./create-tree')
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
-describe('tree-unprocessable の診断ログ許可リスト (#326)', () => {
-  it('固定候補と整数だけが残り、自由文字列は捨てる', () => {
-    const entry = buildEntry(
-      'tree-unprocessable',
-      {
-        reason: 'tree.path contains a malformed path component: secret/title.md',
-        retry: 'failed',
-        retryStatus: 422,
-        retryReason: 'other',
-        body: 'secret',
-      },
-      0
+describe('postTreeWithRetry (#326)', () => {
+  it('422 の応答本文が読めなくても例外にせず、unreadable として 1 回再送する', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failure = new Error('body stream error')
+    const unreadable = { status: 422, ok: false, text: () => Promise.reject(failure) }
+    const created = { status: 201, ok: true }
+    const fetchMock = vi.fn().mockResolvedValueOnce(unreadable).mockResolvedValueOnce(created)
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await postTreeWithRetry('https://example.test/git/trees', {}, '{}', Date.now())
+
+    expect(res).toBe(created)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(warn).toHaveBeenCalledWith(
+      'POST /git/trees returned 422 (failed to read body):',
+      failure
     )
-    expect(entry?.data).toEqual({ retry: 'failed', retryStatus: 422, retryReason: 'other' })
+    expect(recordDiagMock).toHaveBeenCalledWith('tree-unprocessable', {
+      reason: 'unreadable',
+      retry: 'success',
+      retryStatus: 201,
+      retryReason: undefined,
+    })
   })
 })
