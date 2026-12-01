@@ -263,6 +263,19 @@ afterEach(() => {
   vi.resetModules()
 })
 
+describe('#325 起動時のオフラインリーフ', () => {
+  it('i18n の初期化後に読み込みを始める（失敗をトーストで知らせるため）', async () => {
+    const { initApp } = await import('./app-state.svelte')
+    const { loadOfflineLeafStore } = await import('./stores')
+    const { initI18n } = await import('./i18n')
+    track(initApp(makeDeps(async () => {})))
+    await vi.waitFor(() => expect(loadOfflineLeafStore).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(initI18n).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(loadOfflineLeafStore).mock.invocationCallOrder[0]
+    )
+  })
+})
+
 describe('#321 起動時の先読み込み', () => {
   it('dirty なら Pull の前に dirty キャッシュ（ベースラインにしない）をストアへ読み込み、URL 復元は省く', async () => {
     const { initApp } = await import('./app-state.svelte')
