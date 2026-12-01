@@ -91,8 +91,12 @@ since the last sync (the common base).
   the lines, and both sides' content so you can decide
 - If one side rewrote a leaf very heavily and the other side also edited it, it is treated as a conflict for safety, even when the edits are far apart
 - **If the comparison is not possible** (the last synced content cannot be fetched, the network failed or took too long,
-  there are files added outside the app, the loaded archive is newer than the last sync, or the local notes or leaves are empty),
+  there are files added outside the app, the loaded archive is newer than the last sync, the local notes or leaves are empty, the previous Pull did not complete,
+  or the app was reopened after an unsaved move to the archive),
   the reason is shown and you choose in the confirmation dialog
+- If you deleted something locally, it is merged automatically only when the app can confirm that the local content is complete.
+  Right after updating the app, before any Pull, the confirmation dialog may appear instead
+- While the previous Pull has not completed, auto-push is paused. It resumes once a Pull succeeds
 - If another device pushed, or your local content changed, after the comparison, it compares again.
   If the content keeps changing, the confirmation dialog appears. Choose "Cancel" to compare again on the next sync
 - If the check or the save after the comparison fails, nothing is merged and you are told. Your local changes stay
