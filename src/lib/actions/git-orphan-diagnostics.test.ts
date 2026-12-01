@@ -115,6 +115,7 @@ vi.mock('../stores', () => ({
   addNotesToBaseline: vi.fn(),
   refreshDirtyState: mocks.refreshDirtyState,
   flushPendingSaves: mocks.flushPendingSaves,
+  discardPendingCacheSaves: vi.fn(),
   leafStatsStore: { addLeaf: vi.fn() },
   pullProgressStore: { start: vi.fn(), increment: vi.fn(), reset: vi.fn() },
   flushAllEditors: mocks.flushAllEditors,

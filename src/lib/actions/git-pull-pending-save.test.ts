@@ -6,7 +6,7 @@
  * 置き換えるのは GitHub API・UI・app-state だけ。
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import type { Leaf, Note } from '../types'
 
@@ -109,6 +109,11 @@ const cache = async (m: Modules) =>
 /** デバウンス（1 秒）が発火するのを待つ */
 const waitDebounce = () => new Promise((resolve) => setTimeout(resolve, 1200))
 
+// 初回のモジュール変換（数秒かかる）を、最初のテストの時間制限に含めない
+beforeAll(async () => {
+  await import('./git-pull')
+}, 60_000)
+
 beforeEach(() => {
   backing.clear()
   backing.set(
@@ -197,5 +202,24 @@ describe('Pull 中の編集と、失敗後に残ったデバウンス保存 (#32
     pullThatEditsThenEnds(m, 'github.networkError')
     await m.pullFromGitHub(true, undefined, { status: 'check_failed' } as any)
     expect(appState.isFirstPriorityFetched).toBe(false)
+  })
+
+  it('Pull 開始直前の未保存の編集も、失敗時に戻すバックアップに入る', async () => {
+    const m = await load()
+    m.stores.leaves.value = cachedLeaves.map((l) => ({ ...l }))
+    m.stores.notes.value = [note]
+    // デバウンスが発火する前に Pull を始める
+    m.stores.mutateLeavesItem('l2', { content: 'edited just before pull', updatedAt: 2 })
+    executePull.mockResolvedValue({
+      success: false,
+      message: 'github.networkError',
+      variant: 'error',
+      notes: [],
+      leaves: [],
+      metadata: { version: 1, notes: {}, leaves: {}, pushCount: 2 },
+    })
+    await m.pullFromGitHub(false, undefined, { status: 'check_failed' } as any)
+    await waitDebounce()
+    expect(await cache(m)).toEqual(['l1:one', 'l2:edited just before pull'])
   })
 })

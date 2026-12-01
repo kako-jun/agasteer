@@ -38,7 +38,7 @@ import {
 } from '../data/storage'
 // #295 S4: metadata 永続化はstorage.tsから分離済み
 import { getPersistedMetadata, flushPersistedMetadata } from '../data/metadata-storage'
-import { flushPendingSaves } from './auto-save.svelte'
+import { flushPendingSaves, discardPendingCacheSaves } from './auto-save.svelte'
 import { leafStatsStore } from './leaf-stats.svelte'
 // #254: リポ切替前にメディア添付の挿入着地を待つ（詳細は insert-phase.ts）
 import { waitForPendingMediaInserts } from '../api/media/insert-phase'
@@ -69,6 +69,9 @@ async function applyRehydrateForRepo(repoKey: string): Promise<void> {
   } catch (error) {
     console.error('Failed to flush pending saves before repo switch:', error)
   }
+  // #325: 旧リポの保存に失敗して保留が残っていても、この後は新リポの DB と store になる。
+  // 残すと、空の store や新リポの store で再試行してしまう
+  discardPendingCacheSaves()
 
   // 旧リポのインメモリをクリア（視覚的な残留を防ぐ）
   notes.value = []
