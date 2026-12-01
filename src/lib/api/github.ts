@@ -457,32 +457,40 @@ export async function pushAllWithTreeAPI(
           httpStatus: existingTreeRes.status,
         }
       }
-      if (existingTreeRes.ok) {
-        const existingTreeData = await existingTreeRes.json()
-        if (existingTreeData.truncated) {
-          throw new Error(
-            'Repository tree is too large (truncated). Push aborted to prevent data loss.'
-          )
-        }
-        const entries: { path: string; mode: string; type: string; sha: string }[] =
-          existingTreeData.tree || []
-        for (const entry of entries) {
-          if (entry.type === 'blob') {
-            if (entry.path.startsWith(`${NOTES_PATH}/`)) {
-              // .agasteer/notes/以下のファイルのSHAを記録
-              existingNotesFiles.set(entry.path, entry.sha)
-            } else if (entry.path.startsWith(`${ARCHIVE_PATH}/`)) {
-              // .agasteer/archive/以下のファイルのSHAを記録
-              existingArchiveFiles.set(entry.path, entry.sha)
-            } else {
-              // .agasteer/以外のファイルを全て保持
-              preserveItems.push({
-                path: entry.path,
-                mode: entry.mode,
-                type: entry.type,
-                sha: entry.sha,
-              })
-            }
+      // #326: 既存ツリーが読めないまま続行すると、保持対象が空の tree になり
+      // .agasteer/ 以外のファイルや未ロードのアーカイブが消えるので、ここで中止する
+      const treeFetchFailed: SaveResult = {
+        success: false,
+        message: 'github.treeFetchFailed',
+        errorCode: 'E-1019',
+        httpStatus: existingTreeRes.status,
+      }
+      if (!existingTreeRes.ok) return treeFetchFailed
+      const existingTreeData = await existingTreeRes.json()
+      if (existingTreeData.truncated) {
+        throw new Error(
+          'Repository tree is too large (truncated). Push aborted to prevent data loss.'
+        )
+      }
+      if (!Array.isArray(existingTreeData.tree)) return treeFetchFailed
+      const entries: { path: string; mode: string; type: string; sha: string }[] =
+        existingTreeData.tree
+      for (const entry of entries) {
+        if (entry.type === 'blob') {
+          if (entry.path.startsWith(`${NOTES_PATH}/`)) {
+            // .agasteer/notes/以下のファイルのSHAを記録
+            existingNotesFiles.set(entry.path, entry.sha)
+          } else if (entry.path.startsWith(`${ARCHIVE_PATH}/`)) {
+            // .agasteer/archive/以下のファイルのSHAを記録
+            existingArchiveFiles.set(entry.path, entry.sha)
+          } else {
+            // .agasteer/以外のファイルを全て保持
+            preserveItems.push({
+              path: entry.path,
+              mode: entry.mode,
+              type: entry.type,
+              sha: entry.sha,
+            })
           }
         }
       }

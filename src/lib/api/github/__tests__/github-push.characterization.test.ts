@@ -794,3 +794,86 @@ describe('pushAllWithTreeAPI: 診断ログ連携 (#317)', () => {
     expect(refGets()).toHaveLength(1)
   })
 })
+
+// ============================================
+// #326: 既存 tree の取得失敗は中止する
+// ============================================
+describe('pushAllWithTreeAPI: 既存 tree の取得失敗 (#326)', () => {
+  /** 既存 tree の GET だけ指定の応答にし、書き込み系は成功する状態を仕込む */
+  function stageTreeResponse(spec: Parameters<FetchMock['on']>[2]) {
+    mock
+      .on('GET', REPO, { json: { default_branch: 'main' } })
+      .on('GET', '/git/ref/heads/main', { json: { object: { sha: 'h' } } })
+      .on('GET', '/git/commits/h', { json: { tree: { sha: 'bt' } } })
+      .on('GET', '/git/trees/bt?recursive=1', spec)
+    stageWriteSequence({})
+  }
+  const writes = () => mock.calls.filter((c) => c.method !== 'GET')
+
+  it.each([403, 404, 409, 422, 500, 502])(
+    'HTTP %i なら E-1019 で中止し、何も書き込まない',
+    async (status) => {
+      stageTreeResponse({ status, json: { message: 'x' } })
+      const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+      expect(res).toEqual({
+        success: false,
+        message: 'github.treeFetchFailed',
+        errorCode: 'E-1019',
+        httpStatus: status,
+      })
+      expect(writes()).toHaveLength(0)
+    }
+  )
+
+  it('レート制限は従来どおり E-1008', async () => {
+    stageTreeResponse({ status: 429, json: {} })
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.errorCode).toBe('E-1008')
+    expect(writes()).toHaveLength(0)
+  })
+
+  it('200 でも tree 配列が無ければ E-1019 で中止する', async () => {
+    stageTreeResponse({ json: {} })
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.errorCode).toBe('E-1019')
+    expect(writes()).toHaveLength(0)
+  })
+
+  it('200 の本文が JSON でなければ中止する（E-1017）', async () => {
+    stageTreeResponse({ text: '<html>' })
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.errorCode).toBe('E-1017')
+    expect(writes()).toHaveLength(0)
+  })
+
+  it('空リポ初期化の直後の tree 取得失敗も中止する', async () => {
+    mock
+      .on('GET', REPO, { json: { default_branch: 'main' } })
+      .on('GET', '/git/ref/heads/main', { status: 404, json: {} })
+      .on('PUT', '/contents/.gitkeep', {
+        json: { commit: { sha: 'ic', tree: { sha: 'it' } } },
+      })
+      .on('GET', '/git/trees/it?recursive=1', { status: 500, json: {} })
+    stageWriteSequence({})
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.errorCode).toBe('E-1019')
+    expect(mock.callsMatching('POST', '/git/')).toHaveLength(0)
+    expect(mock.callsMatching('PATCH', '/git/refs/')).toHaveLength(0)
+  })
+
+  it('archive metadata の取得に失敗しても、未ロードの archive は既存 sha のまま保持される', async () => {
+    stageExistingRepo({
+      treeEntries: [
+        { path: '.agasteer/archive/metadata.json', sha: 'am-sha' },
+        { path: '.agasteer/archive/Old/keep.md', sha: 'old-sha' },
+      ],
+    })
+    mock.on('GET', '/git/blobs/am-sha', { status: 500, json: {} })
+    stageWriteSequence({})
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.success).toBe(true)
+    const items: any[] = mock.firstCall('POST', '/git/trees')!.body.tree
+    expect(items.find((i) => i.path === '.agasteer/archive/metadata.json').sha).toBe('am-sha')
+    expect(items.find((i) => i.path === '.agasteer/archive/Old/keep.md').sha).toBe('old-sha')
+  })
+})

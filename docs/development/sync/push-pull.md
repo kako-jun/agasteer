@@ -156,6 +156,8 @@ noChangesで`lastKnownCommitSha`を更新するのは、SHAがリモートHEAD�
 
 ### Push処理の原子性と失敗時の安全性
 
+書き込み内容の元になる読み取りに失敗した場合は、何も書き込まずに中止します（詳細は [github-api.md](./github-api.md#push中の読み取り失敗)、#326）。
+
 **PullとPushの構造的な違い:**
 
 | 処理 | 構造                 | API呼び出し数                  | 部分的失敗                     |

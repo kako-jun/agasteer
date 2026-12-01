@@ -56,12 +56,29 @@ Push時は`.agasteer/notes/`と`.agasteer/archive/`の両方を処理します�
 1. デフォルトブランチを取得
 2. 現在のブランチのHEADを取得
 3. 現在のコミットからTreeのSHAを取得
-4. 既存ツリーを取得（`.agasteer/`以外のファイルと必要に応じて`archive/`のSHAを記録）
+4. 既存ツリーを取得（`.agasteer/`以外のファイルと必要に応じて`archive/`のSHAを記録。取得できなければ中止。[後述](#push中の読み取り失敗)）
 5. 既存ツリーからmetadata.jsonのblob SHAを取得し、Blob APIで読み取り（pushCount等）
 6. 新しいTreeを構築（全ファイルを明示的に指定）
 7. 新しいTreeを作成
 8. 新しいコミットを作成
 9. ブランチのリファレンスを更新（`force: true`）
+
+### Push中の読み取り失敗
+
+書き込む内容の元になる読み取りに失敗した場合は、何も書き込まずに Push を中止します。
+
+| 読み取り                          | 失敗時                                                                                                                  |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| repo / ref / commit               | 中止（E-1001〜E-1007）                                                                                                  |
+| 既存ツリー                        | 中止。レート制限は E-1008、その他の HTTP エラーと `tree` 配列の無い応答は E-1019。`truncated` と通信例外は E-1017       |
+| `.agasteer/notes/metadata.json`   | 中止（E-1009 / E-1010、通信例外は E-1017）                                                                              |
+| `.agasteer/archive/metadata.json` | 続行。変更の有無の判定にだけ使い、書き込む内容には使わない（ロード済みはローカルから生成、未ロードは既存の SHA を保持） |
+
+既存ツリーを読めないまま続行すると、保持対象が空のツリーになり、`.agasteer/` 以外のファイルや未ロードのアーカイブがコミットから消え、`pushCount` も巻き戻ります（#326）。
+
+archive の metadata の読み取りに失敗した場合、アーカイブがロード済みで空でなければ「変更あり」と判定されるため、実際には変更が無くてもコミットが作られることがあります。
+
+この表は `pushAllWithTreeAPI` 内の読み取りが対象です。その前段の stale 判定が失敗した場合（`check_failed`）の扱いは [stale-detection.md](./stale-detection.md) を参照してください。
 
 ### SHA最適化
 
@@ -117,7 +134,7 @@ Push時は`.agasteer/notes/`と`.agasteer/archive/`の両方を処理します�
 
 #### 原子性（Atomicity）
 
-Push処理は以下の3段階で構成され、各段階で失敗した場合は即座に`success: false`を返します：
+Push処理は以下の3段階で構成され、各段階で失敗した場合は`success: false`を返します：
 
 1. **Tree作成** (`POST /git/trees`): 全ファイルを1つのJSONで送信
 2. **Commit作成** (`POST /git/commits`): 上記Treeを指すCommitオブジェクトを作成
@@ -500,7 +517,7 @@ Gitにはディレクトリの概念がないため、空のノート（リー�
 
 | 範囲           | 関数                   | 説明                   |
 | -------------- | ---------------------- | ---------------------- |
-| E-1001〜E-1018 | `pushAllWithTreeAPI`   | Push処理のエラー       |
+| E-1001〜E-1019 | `pushAllWithTreeAPI`   | Push処理のエラー       |
 | E-2001〜E-2010 | `pullFromGitHub`       | Pull処理のエラー       |
 | E-3001〜E-3009 | `testGitHubConnection` | 接続テストのエラー     |
 | E-4001〜E-4009 | `pullArchive`          | アーカイブPullのエラー |
