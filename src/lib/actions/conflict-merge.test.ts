@@ -317,7 +317,10 @@ describe('applyConflictMerge', () => {
     expect(mocks.saveLeaves).toHaveBeenCalledWith(stores.leaves.value)
     // 開いていたリーフの参照は新しいオブジェクトに差し替わり、エディタへ本文を流す
     expect(stores.leftLeaf.value?.content).toBe('ONE\ntwo\nthree\nFOUR')
-    expect(mocks.syncLeafEditors).toHaveBeenCalledWith('a', 'ONE\ntwo\nthree\nFOUR')
+    // 聞かずに反映するので、エディタの取り消しの対象にしない
+    expect(mocks.syncLeafEditors).toHaveBeenCalledWith('a', 'ONE\ntwo\nthree\nFOUR', undefined, {
+      undoable: false,
+    })
   })
 
   it('比較後にリモートが進んでいたら何も書き換えずに changed(remote)', async () => {

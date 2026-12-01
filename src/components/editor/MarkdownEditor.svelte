@@ -97,6 +97,7 @@
 
   // 動的インポート用の変数
   let EditorState: any
+  let Transaction: any
   let EditorView: any
   let EditorSelection: any
   let StateEffect: any
@@ -309,7 +310,7 @@
   // CodeMirrorモジュールを動的ロード
   async function loadCodeMirror() {
     const [
-      { EditorState: ES, StateEffect: SE, StateField: SF, EditorSelection: ESel },
+      { EditorState: ES, Transaction: Tr, StateEffect: SE, StateField: SF, EditorSelection: ESel },
       {
         EditorView: EV,
         keymap: km,
@@ -340,6 +341,7 @@
     ])
 
     EditorState = ES
+    Transaction = Tr
     EditorView = EV
     EditorSelection = ESel
     StateEffect = SE
@@ -811,7 +813,7 @@
     }
   }
 
-  function updateEditorContent(newContent: string) {
+  function updateEditorContent(newContent: string, undoable = true) {
     if (!editorView) return
 
     const currentContent = editorView.state.doc.toString()
@@ -842,11 +844,16 @@
         insert: newContent,
       },
       selection: nextSelection,
+      annotations: undoable ? [] : Transaction.addToHistory.of(false),
     })
     // 注意: isDirtyはリセットしない（Push成功時のみリセットされる）
   }
 
-  function applyExternalContent(newContent: string) {
+  // undoable=false は自動マージの反映（#321）。聞かずに反映するので取り消しの対象にしない。
+  // 取り消せると本文がマージ前に戻り、次の Push が競合にならずにリモート側の変更を消す。
+  // IME 変換中の保留（下の pendingExternalContent）には引き継がない: 本文が変わるリーフを
+  // 変換中の場合、マージは反映されない
+  function applyExternalContent(newContent: string, options: { undoable?: boolean } = {}) {
     if (!editorView) return
     if (editorView.state.doc.toString() === newContent) return
     if (isComposing || editorView.composing || pendingCompositionChange) {
@@ -855,7 +862,7 @@
     }
     isApplyingExternalContent = true
     try {
-      updateEditorContent(newContent)
+      updateEditorContent(newContent, options.undoable !== false)
     } finally {
       isApplyingExternalContent = false
     }

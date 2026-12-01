@@ -550,7 +550,7 @@ export async function applyConflictMerge(
   for (const leaf of allLeaves) {
     const before = previousContent.get(leaf.id)
     if (before !== undefined && before !== leaf.content) {
-      syncLeafEditors(leaf.id, leaf.content)
+      syncLeafEditors(leaf.id, leaf.content, undefined, { undoable: false })
     }
   }
   return { status: 'applied' }
