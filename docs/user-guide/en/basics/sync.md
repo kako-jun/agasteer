@@ -110,7 +110,7 @@ When notes or leaves you deleted locally (including ones in the archive) would a
 - "Merge, including deletions" merges with those deletions. "Cancel" changes nothing
 - If the list is long, scroll inside the box. Moving items between Home and Archive does not count as deleting
 - If the content changes after you press the button and a deletion that was not listed appears, you are asked again
-- After cancelling, auto-push is paused so the same deletions are not sent automatically, and you are told. It resumes after a successful
+- After cancelling, auto-push is paused so the same deletions are not sent automatically, and you are told (it stays paused after reopening the app). It resumes after a successful
   manual Push or Pull. A manual Push sends the deletions to the remote as they are
 - The startup check also asks this when you have unsaved deletions, even if the remote has not changed
 
