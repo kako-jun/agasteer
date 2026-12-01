@@ -27,6 +27,7 @@ const stores = vi.hoisted(() => ({
   archiveMetadata: createStore({ pushCount: 0 }),
   isArchiveLoaded: createStore(false),
   isDirty: createStore(false),
+  isStructureDirty: createStore(false),
   settings: createStore({ token: 't', repoName: 'owner/repo' }),
 }))
 
@@ -43,6 +44,10 @@ const mocks = vi.hoisted(() => ({
   loadArchiveNotes: vi.fn(async () => [] as unknown[]),
   loadArchiveLeaves: vi.fn(async () => [] as unknown[]),
   showPullToast: vi.fn(),
+  choiceAsync: vi.fn(),
+  hasUnpushedArchive: vi.fn(() => false),
+  setUnpushedArchive: vi.fn(),
+  refreshDirtyState: vi.fn(),
   translateGitHubMessage: vi.fn((m: string) => m),
   // M3 の核: runPendingRepoSyncIfIdle をテストから制御可能な Promise にする。
   runPendingRepoSyncIfIdle: vi.fn(),
@@ -52,6 +57,12 @@ vi.mock('./stores', () => ({
   ...stores,
   archiveLeafStatsStore: mocks.archiveLeafStatsStore,
   setArchiveBaseline: mocks.setArchiveBaseline,
+  refreshDirtyState: mocks.refreshDirtyState,
+}))
+
+vi.mock('./data/archive-unpushed', () => ({
+  hasUnpushedArchive: mocks.hasUnpushedArchive,
+  setUnpushedArchive: mocks.setUnpushedArchive,
 }))
 
 vi.mock('./app-state.svelte', () => ({ appState }))
@@ -70,6 +81,7 @@ vi.mock('./api', () => ({
 
 vi.mock('./ui', () => ({
   showPullToast: mocks.showPullToast,
+  choiceAsync: mocks.choiceAsync,
 }))
 
 vi.mock('./actions/git-pull', () => ({
@@ -164,5 +176,153 @@ describe('performArchiveLoad の archiveLoadInFlight 寿命（#314 M3）', () =>
     await performArchiveLoad()
 
     expect(mocks.runPendingRepoSyncIfIdle).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('performArchiveLoad: 同期できていないアーカイブをロード済みにしない (#326)', () => {
+  const note = { id: 'n', name: 'N', order: 0 }
+  const leafOf = (id: string, content: string) => ({
+    id,
+    noteId: 'n',
+    title: id,
+    content,
+    order: 0,
+    updatedAt: 1,
+    blobSha: `sha-${id}`,
+  })
+  const cached = [leafOf('a', 'cached edit')]
+  const remote = [leafOf('a', 'remote'), leafOf('b', 'added elsewhere')]
+  const ok = { success: true, notes: [note], leaves: remote, metadata: { pushCount: 3 } }
+  const failure = {
+    success: false,
+    message: 'github.metadataFetchFailed',
+    errorCode: 'E-4011',
+    httpStatus: 500,
+  }
+
+  beforeEach(() => {
+    mocks.runPendingRepoSyncIfIdle.mockResolvedValue(undefined)
+    mocks.loadArchiveNotes.mockResolvedValue([note])
+    mocks.loadArchiveLeaves.mockResolvedValue(cached)
+    mocks.hasUnpushedArchive.mockReturnValue(false)
+  })
+
+  function expectNotLoaded() {
+    expect(stores.isArchiveLoaded.value).toBe(false)
+    expect(stores.archiveNotes.value).toEqual([])
+    expect(stores.archiveLeaves.value).toEqual([])
+    // キャッシュは書き換えない
+    expect(mocks.saveArchiveNotes).not.toHaveBeenCalled()
+    expect(mocks.saveArchiveLeaves).not.toHaveBeenCalled()
+    expect(mocks.setUnpushedArchive).not.toHaveBeenCalled()
+  }
+
+  it.each([false, true])(
+    'pull が失敗したら、キャッシュがあってもロード済みにせず知らせる（未 Push=%s）',
+    async (unpushed) => {
+      mocks.hasUnpushedArchive.mockReturnValue(unpushed)
+      mocks.pullArchive.mockResolvedValueOnce(failure)
+      await performArchiveLoad()
+      expectNotLoaded()
+      expect(mocks.showPullToast).toHaveBeenCalledWith('github.metadataFetchFailed', 'error')
+    }
+  )
+
+  it('pull が例外でも同じ', async () => {
+    mocks.pullArchive.mockRejectedValueOnce(new Error('boom'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await performArchiveLoad()
+    expectNotLoaded()
+    expect(mocks.showPullToast).toHaveBeenCalledWith('toast.pullFailed', 'error')
+  })
+
+  it('pull の完了前は、キャッシュを編集できる状態にしない', async () => {
+    let resolve!: (v: unknown) => void
+    mocks.pullArchive.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    const loading = performArchiveLoad()
+    await vi.waitFor(() => expect(mocks.pullArchive).toHaveBeenCalled())
+    expectNotLoaded()
+    resolve(ok)
+    await loading
+    expect(stores.isArchiveLoaded.value).toBe(true)
+  })
+
+  it('未 Push の変更が無ければ、リモートの内容でロードする（確認は出さない）', async () => {
+    mocks.pullArchive.mockResolvedValueOnce(ok)
+    await performArchiveLoad()
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(stores.archiveLeaves.value).toEqual(remote)
+    expect(mocks.pullArchive.mock.calls[0][1].cachedLeaves.has('sha-a')).toBe(true)
+  })
+
+  it('未 Push の変更があるときは、blob キャッシュを使わずリモートの本文を読む', async () => {
+    mocks.hasUnpushedArchive.mockReturnValue(true)
+    mocks.pullArchive.mockResolvedValueOnce(ok)
+    mocks.choiceAsync.mockResolvedValueOnce('cancel')
+    await performArchiveLoad()
+    expect(mocks.pullArchive.mock.calls[0][1].cachedLeaves).toBeUndefined()
+  })
+
+  it('未 Push の変更とリモートが違えば確認し、キャンセルならロードせず何も書き換えない', async () => {
+    mocks.hasUnpushedArchive.mockReturnValue(true)
+    mocks.pullArchive.mockResolvedValueOnce(ok)
+    mocks.choiceAsync.mockResolvedValueOnce(null)
+    await performArchiveLoad()
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    expectNotLoaded()
+  })
+
+  it('端末の内容を選ぶと、端末の内容を未 Push のまま表示し、基準はリモートにする', async () => {
+    mocks.hasUnpushedArchive.mockReturnValue(true)
+    mocks.pullArchive.mockResolvedValueOnce(ok)
+    mocks.choiceAsync.mockResolvedValueOnce('local')
+    await performArchiveLoad()
+    expect(stores.isArchiveLoaded.value).toBe(true)
+    expect(stores.archiveLeaves.value).toEqual(cached)
+    expect(mocks.setArchiveBaseline).toHaveBeenCalledWith([note], remote)
+    expect(mocks.refreshDirtyState).toHaveBeenCalled()
+    expect(stores.isStructureDirty.value).toBe(true)
+    expect(mocks.setUnpushedArchive).not.toHaveBeenCalled()
+    expect(mocks.saveArchiveLeaves).not.toHaveBeenCalled()
+  })
+
+  it('GitHub の内容を選ぶと、リモートの内容を保存して未 Push の記録を消す', async () => {
+    mocks.hasUnpushedArchive.mockReturnValue(true)
+    mocks.pullArchive.mockResolvedValueOnce(ok)
+    mocks.choiceAsync.mockResolvedValueOnce('remote')
+    await performArchiveLoad()
+    expect(stores.archiveLeaves.value).toEqual(remote)
+    expect(mocks.saveArchiveLeaves).toHaveBeenCalledWith(remote)
+    expect(mocks.setUnpushedArchive).toHaveBeenCalledWith(false)
+  })
+
+  it.each(['pull の実行中', '確認の表示中'])(
+    '%sにリポが切り替わったら、旧リポの結果を反映しない',
+    async (when) => {
+      const switchRepo = () => {
+        stores.settings.value = { token: 't', repoName: 'owner/other' }
+      }
+      mocks.hasUnpushedArchive.mockReturnValue(true)
+      mocks.pullArchive.mockImplementationOnce(async () => {
+        if (when === 'pull の実行中') switchRepo()
+        return ok
+      })
+      mocks.choiceAsync.mockImplementationOnce(async () => {
+        if (when === '確認の表示中') switchRepo()
+        return 'remote'
+      })
+      await performArchiveLoad()
+      expectNotLoaded()
+    }
+  )
+
+  it('未 Push の記録があっても内容が同じなら、確認せず記録を消す', async () => {
+    mocks.hasUnpushedArchive.mockReturnValue(true)
+    mocks.loadArchiveLeaves.mockResolvedValue(remote)
+    mocks.pullArchive.mockResolvedValueOnce(ok)
+    await performArchiveLoad()
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(stores.isArchiveLoaded.value).toBe(true)
+    expect(mocks.setUnpushedArchive).toHaveBeenCalledWith(false)
   })
 })

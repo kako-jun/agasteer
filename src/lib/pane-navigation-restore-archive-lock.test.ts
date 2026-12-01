@@ -200,6 +200,11 @@ vi.mock('./utils', () => ({
   isOfflineLeaf: vi.fn(() => false),
 }))
 
+vi.mock('./data/archive-unpushed', () => ({
+  hasUnpushedArchive: vi.fn(() => false),
+  setUnpushedArchive: vi.fn(),
+}))
+
 vi.mock('./data', () => ({
   saveOfflineLeaf: vi.fn(),
   // loadArchiveIntoStores の成功パスは戻り値に .catch() を呼ぶため、
@@ -302,7 +307,7 @@ afterEach(() => {
 
 describe('restoreStateFromUrl の前段ガード（デシジョンテーブル、#307）', () => {
   // needsArchive && !isArchiveLoaded && token && repoName の4条件が揃わない限り
-  // アーカイブロード（loadArchiveCacheFromDB 内の loadArchiveNotes/loadArchiveLeaves、
+  // アーカイブロード（アーカイブキャッシュの読込 内の loadArchiveNotes/loadArchiveLeaves、
   // 続く pullArchive）を開始しないことを1条件ずつ縛る。
 
   it('archive 不要な URL（left/right とも archive でない）ではロードしない', async () => {
@@ -385,7 +390,7 @@ describe('restoreStateFromUrl の正常系（#307: performArchiveLoad 統合後�
 })
 
 describe('restoreStateFromUrl のロック窓（#307: IndexedDB 読込中も isArchiveLoading が true）', () => {
-  // 修正前は `await loadArchiveCacheFromDB()` の完了後にロックを立てていたため、
+  // 修正前は `await アーカイブキャッシュの読込()` の完了後にロックを立てていたため、
   // IndexedDB 読込中（loadArchiveNotes/loadArchiveLeaves が未解決の間）は
   // isArchiveLoading が false のままで、Pull がここに割り込める窓があった。
   // performArchiveLoad への統合後は IndexedDB 読込前（await の前）に同期でロックを
@@ -439,7 +444,7 @@ describe('restoreStateFromUrl の異常系（#307: ログ文言の出し分け�
 })
 
 describe('restoreStateFromUrl の異常系（#307 nit3: IndexedDB 読出し失敗は伝播する）', () => {
-  // loadArchiveCacheFromDB（Promise.all(loadArchiveNotes(), loadArchiveLeaves())）の
+  // アーカイブキャッシュの読込（Promise.all(loadArchiveNotes(), loadArchiveLeaves())）の
   // 呼び出しは loadArchiveIntoStores の try/catch の外にあるため、ここでの reject は
   // 捕捉されずそのまま呼び出し元へ伝播する（pullArchive の失敗が内部で catch されて
   // 揉み消されるのとは異なる経路）。performArchiveLoad の finally（ロック解除 +

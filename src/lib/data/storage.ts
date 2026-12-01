@@ -89,6 +89,7 @@ export interface PerRepoState {
   pushInFlightAt?: number // Push API呼び出し中のタイムスタンプ（スリープによるレスポンス消失検出用）
   metadata?: Metadata // 旧形式のみ。起動時に IndexedDB へ移行する
   lastPulledPushCount?: number // 直近同期済みの pushCount（skip 起動時の統計復元用）
+  archiveUnpushed?: boolean // アーカイブに未 Push の変更がある（#326。archive-unpushed.ts）
 }
 
 const defaultPerRepoState: PerRepoState = {

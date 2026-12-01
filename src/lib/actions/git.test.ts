@@ -167,6 +167,13 @@ vi.mock('../app-state.svelte', () => ({
   },
 }))
 
+// #326: 未 Push のアーカイブ変更の記録
+const archiveFlag = vi.hoisted(() => ({
+  hasUnpushedArchive: vi.fn(() => false),
+  setUnpushedArchive: vi.fn(),
+}))
+vi.mock('../data/archive-unpushed', () => archiveFlag)
+
 // #321: 3方向マージの比較・反映。既定は「判定できない」（従来の3択だけが出る）
 const mergeMocks = vi.hoisted(() => ({
   analyzeConflictMerge: vi.fn(
@@ -1588,6 +1595,95 @@ describe('pullFromGitHub pullIncomplete partial cache (#207)', () => {
 
     expect(mocks.saveLeaves).not.toHaveBeenCalled()
     expect(mocks.saveNotes).not.toHaveBeenCalled()
+  })
+})
+
+describe('pushToGitHub: 同期できていないアーカイブの未 Push の変更 (#326)', () => {
+  const archiveNote = { id: 'an', name: 'A', order: 0 }
+  const archiveLeaf = { id: 'al', noteId: 'an', title: 'L', content: 'x', order: 0 }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stores.isPulling.value = false
+    stores.isPushing.value = false
+    stores.isPushingBackground.value = false
+    stores.isArchiveLoaded.value = false
+    stores.archiveNotes.value = []
+    stores.archiveLeaves.value = []
+    appState.isArchiveLoading = false
+    appState.isFirstPriorityFetched = true
+    archiveFlag.hasUnpushedArchive.mockReturnValue(true)
+    mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
+    mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 1 })
+    mocks.flushPendingSaves.mockResolvedValue(undefined)
+    mocks.executePush.mockResolvedValue({
+      success: true,
+      message: 'github.pushOk',
+      variant: 'success',
+      commitSha: 'c',
+    })
+  })
+
+  afterEach(() => {
+    stores.isArchiveLoaded.value = false
+    stores.archiveNotes.value = []
+    stores.archiveLeaves.value = []
+    archiveFlag.hasUnpushedArchive.mockReturnValue(false)
+  })
+
+  function loadArchive() {
+    stores.isArchiveLoaded.value = true
+    stores.archiveNotes.value = [archiveNote] as any
+    stores.archiveLeaves.value = [archiveLeaf] as any
+  }
+
+  it('アーカイブが未ロードなら Push を中止し、理由を知らせる', async () => {
+    await pushToGitHub()
+    expect(mocks.executePush).not.toHaveBeenCalled()
+    expect(mocks.showPushToast).toHaveBeenCalledWith(
+      'toast.pushBlockedArchiveUnsynced (E-5003)',
+      'error'
+    )
+    expect(stores.isPushing.value).toBe(false)
+    expect(mocks.setLastPushedSnapshot).not.toHaveBeenCalled()
+    expect(archiveFlag.setUnpushedArchive).not.toHaveBeenCalled()
+  })
+
+  it('自動 Push では通知を出さずに中止する', async () => {
+    await pushToGitHub({ abortIfStaleCheckFailed: true })
+    expect(mocks.executePush).not.toHaveBeenCalled()
+    expect(mocks.showPushToast).not.toHaveBeenCalled()
+  })
+
+  it('アーカイブを含めて Push できたら、未 Push の記録を消す', async () => {
+    loadArchive()
+    await pushToGitHub()
+    expect(mocks.executePush).toHaveBeenCalledTimes(1)
+    expect(archiveFlag.setUnpushedArchive).toHaveBeenCalledWith(false)
+  })
+
+  it('送信中にアーカイブが編集されたら、記録を残す', async () => {
+    loadArchive()
+    mocks.executePush.mockImplementation(async () => {
+      stores.archiveLeaves.value = [{ ...archiveLeaf, content: 'edited during push' }] as any
+      return { success: true, message: 'github.pushOk', variant: 'success', commitSha: 'c' }
+    })
+    await pushToGitHub()
+    expect(archiveFlag.setUnpushedArchive).not.toHaveBeenCalled()
+  })
+
+  it('Push が失敗したら記録を残す', async () => {
+    loadArchive()
+    mocks.executePush.mockResolvedValue({ success: false, message: 'x', variant: 'error' })
+    await pushToGitHub()
+    expect(archiveFlag.setUnpushedArchive).not.toHaveBeenCalled()
+  })
+
+  it('記録が無ければ、アーカイブ未ロードでも従来どおり Push する', async () => {
+    archiveFlag.hasUnpushedArchive.mockReturnValue(false)
+    await pushToGitHub()
+    expect(mocks.executePush).toHaveBeenCalledTimes(1)
+    expect(mocks.executePush.mock.calls[0][0].isArchiveLoaded).toBe(false)
   })
 })
 

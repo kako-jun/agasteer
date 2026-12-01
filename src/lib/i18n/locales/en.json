@@ -269,7 +269,8 @@
     "pushTimeout": "Push response timed out. Watching for the result in the background; sync will recover automatically if it succeeded.",
     "pushLateSuccess": "The delayed push turned out to have succeeded. Sync state recovered.",
     "pushInProgress": "Pushing… don't close or switch apps yet.",
-    "archiveOpenBlocked": "Couldn't open the archive because a sync is in progress"
+    "archiveOpenBlocked": "Couldn't open the archive because a sync is in progress",
+    "pushBlockedArchiveUnsynced": "There are unpushed archive changes. Open the archive to load it before pushing"
   },
   "media": {
     "uploading": "Uploading {name}...",
@@ -393,7 +394,10 @@
     "archiveNote": "Archive this note?",
     "archiveLeaf": "Archive this leaf?",
     "restoreNote": "Restore this note?",
-    "restoreLeaf": "Restore this leaf?"
+    "restoreLeaf": "Restore this leaf?",
+    "archiveUnpushedMessage": "This device has archive changes that have not been pushed, and they differ from the archive on GitHub. \"Use this device\" replaces the GitHub archive on the next push. \"Use GitHub\" discards the changes on this device.",
+    "archiveUnpushedUseRemote": "Use GitHub",
+    "archiveUnpushedUseLocal": "Use this device"
   },
   "loading": {
     "pulling": "Pulling...",

@@ -30,6 +30,7 @@ const stores = vi.hoisted(() => ({
   isPushing: createStore(false),
   isPushingBackground: createStore(false),
   isArchiveLoaded: createStore(false),
+  isDirty: createStore(false),
   isStructureDirty: createStore(false),
   leftWorld: createStore('home'),
   rightWorld: createStore('home'),
@@ -79,8 +80,15 @@ vi.mock('../data', () => ({
   saveLeaves: vi.fn(),
   saveArchiveNotes: vi.fn(),
   saveArchiveLeaves: vi.fn(),
+  loadArchiveNotes: vi.fn(async () => [{ id: 'cached-note' }]),
+  loadArchiveLeaves: vi.fn(async () => [{ id: 'cached-leaf', content: 'c' }]),
   moveLeafTo: vi.fn(),
   moveNoteTo: vi.fn(),
+}))
+
+vi.mock('../data/archive-unpushed', () => ({
+  hasUnpushedArchive: vi.fn(() => false),
+  setUnpushedArchive: vi.fn(),
 }))
 
 vi.mock('../api', () => ({
@@ -261,5 +269,22 @@ describe('moveLeafToWorld の rehydrate 待機 (#297 T12 / should5)', () => {
     await movePromise
 
     expect(mocks.pullArchive).not.toHaveBeenCalled()
+  })
+})
+
+describe('アーカイブを読み込めないときの移動 (#326)', () => {
+  it.each([
+    ['moveNoteToWorld', () => moveNoteToWorld({ id: 'n' } as never, 'archive', 'left')],
+    ['moveLeafToWorld', () => moveLeafToWorld({ id: 'l' } as never, 'archive', 'left')],
+  ])('%s: キャッシュがあっても移動せず、失敗を知らせる', async (_name, move) => {
+    const storeFns = await import('../stores')
+    await move()
+    expect(stores.isArchiveLoaded.value).toBe(false)
+    expect(stores.archiveNotes.value).toEqual([])
+    expect(storeFns.updateNotes).not.toHaveBeenCalled()
+    expect(storeFns.updateLeaves).not.toHaveBeenCalled()
+    expect(storeFns.updateArchiveNotes).not.toHaveBeenCalled()
+    expect(storeFns.updateArchiveLeaves).not.toHaveBeenCalled()
+    expect(mocks.showPullToast).toHaveBeenCalledWith('github.pullFailed', 'error')
   })
 })
