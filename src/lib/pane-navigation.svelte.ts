@@ -41,7 +41,9 @@ import {
   getDialogPositionForPane,
   getNotesForWorld as _getNotesForWorld,
   getLeavesForWorld as _getLeavesForWorld,
-  scheduleOfflineSave,
+  persistOfflineLeaf,
+  isOfflineLeafAvailable,
+  retryOfflineLeaf,
   waitForRehydrate,
 } from './stores'
 import {
@@ -58,7 +60,6 @@ import {
   createOfflineLeaf,
   isOfflineLeaf,
 } from './utils'
-import { saveOfflineLeaf } from './data'
 import {
   showPushToast,
   showPullToast,
@@ -148,7 +149,19 @@ export function openPriorityView(pane: Pane) {
   }
 }
 
+/**
+ * リポ切替先のオフラインリーフを読み込めるまでは、開くことも変更することもできない（#325）。
+ * 読み込みに失敗していた場合はここで読み直す。
+ */
+function ensureOfflineLeafAvailable(): boolean {
+  if (isOfflineLeafAvailable()) return true
+  retryOfflineLeaf()
+  showPullToast(get(_)('toast.offlineLeafUnavailable'), 'error')
+  return false
+}
+
 export function openOfflineView(pane: Pane) {
+  if (!ensureOfflineLeafAvailable()) return
   if (pane === 'left') {
     leftNote.value = null
     leftLeaf.value = derivedState.currentOfflineLeaf
@@ -161,15 +174,20 @@ export function openOfflineView(pane: Pane) {
 }
 
 export function updateOfflineBadge(icon: string, color: string) {
+  if (!ensureOfflineLeafAvailable()) return
   offlineLeafStore.value = { ...offlineLeafStore.value, badgeIcon: icon, badgeColor: color }
   const leaf = createOfflineLeaf(offlineLeafStore.value.content, icon, color)
-  saveOfflineLeaf(leaf)
+  persistOfflineLeaf(leaf)
 }
 
 export function updateOfflineContent(content: string) {
-  const now = Date.now()
-  offlineLeafStore.value = { ...offlineLeafStore.value, content, updatedAt: now }
-  scheduleOfflineSave()
+  // 利用不可の間はエディタを開けないので、ここに来るのは閉じる途中のエディタだけ
+  if (!isOfflineLeafAvailable()) return
+  const updatedAt = Date.now()
+  offlineLeafStore.value = { ...offlineLeafStore.value, content, updatedAt }
+  const { badgeIcon, badgeColor } = offlineLeafStore.value
+  // GitHub から復元できないので、デバウンスせず変更のたびに保存する（#325）
+  persistOfflineLeaf({ ...createOfflineLeaf(content, badgeIcon, badgeColor), updatedAt })
 }
 
 export function navigateToLeafFromPriority(leafId: string, pane: Pane) {

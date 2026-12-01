@@ -269,7 +269,8 @@
     "pushTimeout": "Push response timed out. Watching for the result in the background; sync will recover automatically if it succeeded.",
     "pushLateSuccess": "The delayed push turned out to have succeeded. Sync state recovered.",
     "pushInProgress": "Pushing… don't close or switch apps yet.",
-    "archiveOpenBlocked": "Couldn't open the archive because a sync is in progress"
+    "archiveOpenBlocked": "Couldn't open the archive because a sync is in progress",
+    "offlineLeafUnavailable": "The Offline leaf isn't loaded yet. Wait a moment, then open it again"
   },
   "media": {
     "uploading": "Uploading {name}...",

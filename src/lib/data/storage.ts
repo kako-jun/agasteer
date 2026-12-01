@@ -213,7 +213,7 @@ export function saveStorageData(data: StorageData): void {
 const DB_VERSION = 2 // #242 で mediaPending/mediaCache を追加（v1→v2 は store 追加のみの後方互換移行）
 const LEAVES_STORE = 'leaves'
 const NOTES_STORE = 'notes'
-const OFFLINE_STORE = 'offline'
+export const OFFLINE_STORE = 'offline'
 const ARCHIVE_LEAVES_STORE = 'archiveLeaves'
 const ARCHIVE_NOTES_STORE = 'archiveNotes'
 // メディア同期層（#242）。アクセサは media-storage.ts に分離し、ここでは store 定義のみ持つ
@@ -621,6 +621,13 @@ export async function getCurrentDb(): Promise<IDBDatabase> {
 }
 
 /**
+ * 指定リポの DB が現在開いていれば同期的に返す（offline-storage.ts 用、#325）
+ */
+export function peekOpenRepoDb(repoKey: string): IDBDatabase | null {
+  return currentDb && currentDb.name === perRepoDbName(repoKey) ? currentDb : null
+}
+
+/**
  * 現在の per-repo DB を指定リポに切り替える
  * 既に開いている DB は閉じ、新しい DB を開く
  *
@@ -840,6 +847,14 @@ async function openPerRepoDB(repoKey: string, retryCount = 0): Promise<IDBDataba
       })
     }
   })
+}
+
+/**
+ * 現在の DB を切り替えずに、指定リポの DB へ別の接続を開く。呼び出し側で close() する
+ * （offline-storage.ts 用、#325）
+ */
+export function openRepoDb(repoKey: string): Promise<IDBDatabase> {
+  return openPerRepoDB(repoKey)
 }
 
 /**
@@ -1093,20 +1108,6 @@ async function putItemRepo<T>(storeName: string, item: T): Promise<void> {
 }
 
 /**
- * 汎用: per-repo ストアからアイテム読み込み
- */
-async function getItemRepo<T>(storeName: string, key: string): Promise<T | null> {
-  const db = await getCurrentDb()
-  const tx = db.transaction(storeName, 'readonly')
-  const store = tx.objectStore(storeName)
-  return await new Promise<T | null>((resolve, reject) => {
-    const request = store.get(key)
-    request.onsuccess = () => resolve((request.result as T) || null)
-    request.onerror = () => reject(request.error)
-  })
-}
-
-/**
  * 汎用: 共有DBへアイテム保存
  */
 async function putItemShared<T>(storeName: string, item: T): Promise<void> {
@@ -1253,18 +1254,6 @@ export async function saveOfflineLeaf(leaf: Leaf): Promise<void> {
   } catch (error) {
     console.error('Failed to save offline leaf to IndexedDB:', error)
     throw error
-  }
-}
-
-/**
- * オフラインリーフを読み込む（per-repo専用storeから読み込み）
- */
-export async function loadOfflineLeaf(id: string): Promise<Leaf | null> {
-  try {
-    return await getItemRepo<Leaf>(OFFLINE_STORE, id)
-  } catch (error) {
-    console.error('Failed to load offline leaf from IndexedDB:', error)
-    return null
   }
 }
 

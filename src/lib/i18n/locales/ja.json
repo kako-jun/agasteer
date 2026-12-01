@@ -270,7 +270,8 @@
     "pushTimeout": "Pushの応答が途切れました。裏で結果を見届け、成功していれば自動で回復します",
     "pushLateSuccess": "遅れていたPushの成功を確認しました。同期状態を回復しました",
     "pushInProgress": "Push中。アプリの切り替えや終了はしないでください",
-    "archiveOpenBlocked": "同期中のためアーカイブを開けませんでした"
+    "archiveOpenBlocked": "同期中のためアーカイブを開けませんでした",
+    "offlineLeafUnavailable": "オフラインリーフを読み込めていません。少し待ってから開き直してください"
   },
   "media": {
     "uploading": "{name} をアップロード中...",

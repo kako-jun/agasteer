@@ -70,7 +70,6 @@ vi.mock('./data', () => ({
   })),
   loadNotes: vi.fn(async () => []),
   loadLeaves: vi.fn(async () => []),
-  loadOfflineLeaf: vi.fn(async () => null),
   getPersistedLastPulledPushCount: vi.fn(() => null),
   getPersistedMetadata: vi.fn(() => null),
   shouldShowPwaInstallBanner: vi.fn(() => false),
@@ -84,7 +83,9 @@ vi.mock('./data', () => ({
 vi.mock('./stores', () => ({
   // init で必ず呼ばれ、cleanup 関数を返す（teardown で呼ばれる）
   initActivityDetection: vi.fn(() => vi.fn()),
-  setupBeforeUnloadSave: vi.fn(() => vi.fn()),
+  setupLeaveSave: vi.fn(() => vi.fn()),
+  attachOfflineLeaf: vi.fn(async () => {}),
+  isRehydrating: vi.fn(() => false),
   initStoreEffects: vi.fn(() => vi.fn()),
   startStaleChecker: vi.fn(),
   stopStaleChecker: vi.fn(),
@@ -316,5 +317,33 @@ describe('#191 initApp 統合挙動（ハートビート/サスペンド検出�
     await flush()
 
     expect(spies.alertAsync).not.toHaveBeenCalled()
+  })
+
+  it('#325: 離脱時の保存は、Pull の取得中・リポ切替中・Pull 失敗後はキャッシュを書かない', async () => {
+    const { initApp, appState } = await import('./app-state.svelte')
+    const stores = await import('./stores')
+    const teardown = initApp(makeDeps())
+    const canSave = vi.mocked(stores.setupLeaveSave).mock.lastCall![0]
+    const check = (fetched: boolean, pulling: boolean, completed: boolean, rehydrating = false) => {
+      appState.isFirstPriorityFetched = fetched
+      appState.isPullCompleted = completed
+      stores.isPulling.value = pulling
+      vi.mocked(stores.isRehydrating).mockReturnValue(rehydrating)
+      return canSave()
+    }
+
+    expect(check(true, false, true)).toBe(true)
+    // 起動時の Pull をキャンセルして dirty なキャッシュを開いた状態
+    expect(check(true, false, false)).toBe(true)
+    // Pull 前の確認中（ストアはまだ完全）
+    expect(check(true, true, true)).toBe(true)
+    // 第1優先の取得後も Pull 中はストアが部分的
+    expect(check(true, true, false)).toBe(false)
+    // Pull 失敗でストアを空にした後
+    expect(check(false, false, false)).toBe(false)
+    expect(check(true, false, true, true)).toBe(false)
+
+    stores.isPulling.value = false
+    teardown()
   })
 })

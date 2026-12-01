@@ -42,7 +42,9 @@ import {
   lastKnownCommitSha,
   initActivityDetection,
   initStoreEffects,
-  setupBeforeUnloadSave,
+  setupLeaveSave,
+  attachOfflineLeaf,
+  isRehydrating,
   flushPendingSaves,
   shouldAutoPush,
   resetAutoPushTimer,
@@ -66,18 +68,11 @@ import {
 import type { PaneState } from './stores'
 // #314 S1: isArchiveLoading の setter から restoreStateFromUrl の待機者へ通知する
 import { notifySyncActivityChanged } from './stores/sync-signal'
-import {
-  priorityItems,
-  createPriorityLeaf,
-  createOfflineLeaf,
-  PRIORITY_LEAF_ID,
-  OFFLINE_LEAF_ID,
-} from './utils'
+import { priorityItems, createPriorityLeaf, createOfflineLeaf, PRIORITY_LEAF_ID } from './utils'
 import {
   loadSettings,
   loadNotes,
   loadLeaves,
-  loadOfflineLeaf,
   getPersistedLastPulledPushCount,
   getPersistedMetadata,
   shouldShowPwaInstallBanner,
@@ -711,7 +706,14 @@ export function initApp(deps: InitAppDeps): () => void {
 
   // ユーザーアクティビティ検知を初期化（自動保存のデバウンス用）
   const cleanupActivityDetection = initActivityDetection()
-  const cleanupBeforeUnloadSave = setupBeforeUnloadSave()
+  // #325: 背景化・離脱時の保存。Pull の取得中、リポ切替中、Pull が失敗してストアを
+  // 空にした状態では、ノート/リーフのキャッシュを書き換えない
+  const cleanupLeaveSave = setupLeaveSave(
+    () =>
+      appState.isFirstPriorityFetched &&
+      !isRehydrating() &&
+      !(isPulling.value && !appState.isPullCompleted)
+  )
 
   // PWAインストールプロンプト（A2HS）
   const handleBeforeInstallPrompt = (e: Event) => {
@@ -780,6 +782,11 @@ export function initApp(deps: InitAppDeps): () => void {
       }
     }
 
+    // #325: オフラインリーフの読み込みは i18n と並行して始める（画面が出る時点で開けるように）
+    const offlineLeafLoaded = loadedSettings.repoName
+      ? attachOfflineLeaf(loadedSettings.repoName)
+      : Promise.resolve()
+
     // i18n初期化（翻訳読み込み完了を待機）
     await initI18n(loadedSettings.locale)
     appState.i18nReady = true
@@ -787,16 +794,7 @@ export function initApp(deps: InitAppDeps): () => void {
     applyTheme(loadedSettings.theme, loadedSettings)
     document.title = loadedSettings.toolName
 
-    // オフラインリーフを読み込み（GitHub設定に関係なく常に利用可能）
-    const savedOfflineLeaf = await loadOfflineLeaf(OFFLINE_LEAF_ID)
-    if (savedOfflineLeaf) {
-      offlineLeafStore.value = {
-        content: savedOfflineLeaf.content,
-        badgeIcon: savedOfflineLeaf.badgeIcon ?? '',
-        badgeColor: savedOfflineLeaf.badgeColor ?? '',
-        updatedAt: savedOfflineLeaf.updatedAt,
-      }
-    }
+    await offlineLeafLoaded
 
     // システム等幅Webフォントを読み込む（エディタ + codeブロック用）
     // カスタムフォントより先に読み込む（カスタムフォントが優先される）
@@ -1409,7 +1407,7 @@ export function initApp(deps: InitAppDeps): () => void {
     cleanupAutoPull()
     cleanupStoreEffects()
     cleanupActivityDetection()
-    cleanupBeforeUnloadSave()
+    cleanupLeaveSave()
     stopStaleChecker()
   }
 }
