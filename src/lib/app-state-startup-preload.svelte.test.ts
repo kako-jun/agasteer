@@ -117,7 +117,6 @@ vi.mock('./stores', () => ({
   executeStaleCheck: h.executeStaleCheck,
   applyStaleResult: h.applyStaleResult,
   flushPendingSaves: vi.fn(async () => {}),
-  discardPendingCacheSaves: vi.fn(),
   settings: vstore({ token: '', repoName: '', branch: 'main' }),
   isPulling: h.isPulling,
   isPushing: h.isPushing,

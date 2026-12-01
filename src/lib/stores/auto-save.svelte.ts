@@ -164,34 +164,6 @@ export async function flushPendingSaves(): Promise<void> {
   await executePendingSaves()
 }
 
-// ストアを置き換えるたびに増やす。置き換え前に始めた保存が失敗しても、再試行しない
-let storeGeneration = 0
-
-/**
- * ノート/リーフのストアを置き換える（Pull のクリア、Pull 失敗、リポ切替）ときに呼ぶ。
- * 保留フラグは「今のストアに未保存の変更がある」という意味なので、置き換え後のストアで
- * キャッシュを全置換しないように取り下げる。
- */
-export function discardPendingCacheSaves(): void {
-  storeGeneration++
-  pendingLeavesSave = false
-  pendingNotesSave = false
-  pendingArchiveLeavesSave = false
-  pendingArchiveNotesSave = false
-}
-
-/**
- * #325: 保存に失敗したら保留フラグを戻し、次の操作か背景化・離脱で再試行する
- * （タイマーはここでは張らない。失敗し続ける場合に 1 秒ごとに繰り返さないため）
- */
-function retryOnFailure(save: Promise<void>, label: string, restore: () => void): Promise<void> {
-  const generation = storeGeneration
-  return save.catch((err) => {
-    console.error(`Failed to persist ${label}:`, err)
-    if (generation === storeGeneration) restore()
-  })
-}
-
 /**
  * 保留中の保存を実行（内部用）
  */
@@ -200,34 +172,36 @@ async function executePendingSaves(): Promise<void> {
 
   if (pendingLeavesSave) {
     pendingLeavesSave = false
+    const currentLeaves = leaves.value
     promises.push(
-      retryOnFailure(saveLeaves(leaves.value), 'leaves', () => (pendingLeavesSave = true))
+      saveLeaves(currentLeaves).catch((err) => console.error('Failed to persist leaves:', err))
     )
   }
 
   if (pendingNotesSave) {
     pendingNotesSave = false
-    promises.push(retryOnFailure(saveNotes(notes.value), 'notes', () => (pendingNotesSave = true)))
+    const currentNotes = notes.value
+    promises.push(
+      saveNotes(currentNotes).catch((err) => console.error('Failed to persist notes:', err))
+    )
   }
 
   if (pendingArchiveLeavesSave) {
     pendingArchiveLeavesSave = false
+    const currentArchiveLeaves = archiveLeaves.value
     promises.push(
-      retryOnFailure(
-        saveArchiveLeaves(archiveLeaves.value),
-        'archive leaves',
-        () => (pendingArchiveLeavesSave = true)
+      saveArchiveLeaves(currentArchiveLeaves).catch((err) =>
+        console.error('Failed to persist archive leaves:', err)
       )
     )
   }
 
   if (pendingArchiveNotesSave) {
     pendingArchiveNotesSave = false
+    const currentArchiveNotes = archiveNotes.value
     promises.push(
-      retryOnFailure(
-        saveArchiveNotes(archiveNotes.value),
-        'archive notes',
-        () => (pendingArchiveNotesSave = true)
+      saveArchiveNotes(currentArchiveNotes).catch((err) =>
+        console.error('Failed to persist archive notes:', err)
       )
     )
   }
@@ -317,9 +291,8 @@ export function initActivityDetection(): () => void {
  * プロセスが強制終了された場合の完了は保証できない。
  *
  * @param canSaveCaches ノート/リーフのストアが IndexedDB キャッシュへ書き戻せる状態か。
- *   リポ切替の途中はストアが空で、DB は切替先に変わりうる。false の間は保留フラグを残し、
- *   何も書かない（オフラインリーフは別経路で常に保存する）。Pull 中は除外しない。保留が
- *   あるのは Pull 中に編集した場合で、デバウンスと同じく保存する。
+ *   Pull やリポ切替の途中はストアが空・部分的で、全置換で保存するとキャッシュが壊れる。
+ *   false の間は保留フラグを残し、何も書かない（オフラインリーフは別経路で常に保存する）。
  */
 export function setupLeaveSave(canSaveCaches: () => boolean): () => void {
   const save = () => {
