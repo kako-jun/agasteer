@@ -41,8 +41,13 @@ const storageBacking = new Map<string, string>()
   },
 }
 
+// #326: 診断ログは IndexedDB に書かず、呼び出しだけを観測する
+const recordDiagMock = vi.hoisted(() => vi.fn())
+vi.mock('../../../diagnostics/record', () => ({ recordDiag: recordDiagMock }))
+
 const { pushAllWithTreeAPI } = await import('../../github')
 const { calculateGitBlobSha } = await import('../sha')
+const { PUSH_TIMEOUT_MS } = await import('../../../sync/constants')
 
 let mock: FetchMock
 
@@ -51,6 +56,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', mock.fn)
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
+  recordDiagMock.mockClear()
 })
 
 afterEach(() => {
@@ -875,5 +881,112 @@ describe('pushAllWithTreeAPI: 既存 tree の取得失敗 (#326)', () => {
     const items: any[] = mock.firstCall('POST', '/git/trees')!.body.tree
     expect(items.find((i) => i.path === '.agasteer/archive/metadata.json').sha).toBe('am-sha')
     expect(items.find((i) => i.path === '.agasteer/archive/Old/keep.md').sha).toBe('old-sha')
+  })
+})
+
+// ============================================
+// #326: POST /git/trees の 422 は同じ内容で 1 回だけ再試行する
+// ============================================
+describe('pushAllWithTreeAPI: POST /git/trees の 422 再試行 (#326)', () => {
+  const treePosts = () => mock.callsMatching('POST', '/git/trees')
+  const diag422 = () => recordDiagMock.mock.calls.filter((c) => c[0] === 'tree-unprocessable')
+  const unprocessable = { status: 422, json: { message: 'Validation Failed' } }
+
+  it('1 回目 422・2 回目成功なら、同じ内容で再送して Push を完了する', async () => {
+    stageExistingRepo({ treeEntries: [{ path: 'README.md', sha: 'readme-sha' }] })
+    mock.on('POST', '/git/trees', unprocessable)
+    stageWriteSequence({ newTreeSha: 'tree-2', newCommitSha: 'commit-2' })
+
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+
+    expect(res.success).toBe(true)
+    expect(res.commitSha).toBe('commit-2')
+    expect(treePosts()).toHaveLength(2)
+    expect(treePosts()[1].rawBody).toBe(treePosts()[0].rawBody)
+    expect(treePosts()[1].headers).toEqual(treePosts()[0].headers)
+    expect(mock.firstCall('POST', '/git/commits')!.body.tree).toBe('tree-2')
+    expect(diag422()).toEqual([
+      ['tree-unprocessable', { reason: 'validation-failed', retry: 'success', retryStatus: 200 }],
+    ])
+    expect(console.warn).toHaveBeenCalledWith(
+      'POST /git/trees returned 422:',
+      JSON.stringify({ message: 'Validation Failed' })
+    )
+  })
+
+  it('2 回とも 422 なら E-1012/422 で終わり、再試行は 1 回だけ', async () => {
+    stageExistingRepo({ treeEntries: [] })
+    mock
+      .on('POST', '/git/trees', unprocessable)
+      .on('POST', '/git/trees', { status: 422, json: { message: 'something else' } })
+    // 3 回目があれば成功してしまう応答を置き、呼ばれないことを確かめる
+    stageWriteSequence({})
+
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+
+    expect(res.errorCode).toBe('E-1012')
+    expect(res.httpStatus).toBe(422)
+    expect(treePosts()).toHaveLength(2)
+    expect(mock.callsMatching('POST', '/git/commits')).toHaveLength(0)
+    expect(mock.callsMatching('PATCH', '/git/refs/')).toHaveLength(0)
+    expect(diag422()).toEqual([
+      [
+        'tree-unprocessable',
+        { reason: 'validation-failed', retry: 'failed', retryStatus: 422, retryReason: 'other' },
+      ],
+    ])
+  })
+
+  it('再試行がレート制限なら E-1011', async () => {
+    stageExistingRepo({ treeEntries: [] })
+    mock.on('POST', '/git/trees', unprocessable).on('POST', '/git/trees', { status: 429, json: {} })
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.errorCode).toBe('E-1011')
+    expect(diag422()[0][1]).toMatchObject({ retry: 'failed', retryStatus: 429 })
+  })
+
+  it('再試行が通信例外なら E-1017 で、rejected を記録する', async () => {
+    stageExistingRepo({ treeEntries: [] })
+    mock.on('POST', '/git/trees', unprocessable) // 2 回目は応答なし → throw
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.errorCode).toBe('E-1017')
+    expect(treePosts()).toHaveLength(2)
+    expect(diag422()).toEqual([
+      ['tree-unprocessable', { reason: 'validation-failed', retry: 'rejected' }],
+    ])
+  })
+
+  it('Push のタイムアウトを過ぎた 422 は再試行しない', async () => {
+    let now = 1_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    stageExistingRepo({ treeEntries: [] })
+    mock.on('POST', '/git/trees', unprocessable)
+    stageWriteSequence({})
+
+    const res = await pushAllWithTreeAPI({
+      leaves: [leaf],
+      notes,
+      settings: makeSettings(),
+      onProgress: (remaining) => {
+        // tree 送信の直前にタイムアウト分の時間が経過したことにする
+        if (remaining === 3) now += PUSH_TIMEOUT_MS
+      },
+    })
+
+    expect(res.errorCode).toBe('E-1012')
+    expect(treePosts()).toHaveLength(1)
+    expect(diag422()).toEqual([
+      ['tree-unprocessable', { reason: 'validation-failed', retry: 'skipped' }],
+    ])
+  })
+
+  it('422 以外の失敗は再試行せず、tree-unprocessable も記録しない', async () => {
+    stageExistingRepo({ treeEntries: [] })
+    mock.on('POST', '/git/trees', { status: 502, json: {} })
+    stageWriteSequence({})
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.errorCode).toBe('E-1012')
+    expect(treePosts()).toHaveLength(1)
+    expect(diag422()).toHaveLength(0)
   })
 })

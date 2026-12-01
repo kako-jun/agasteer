@@ -29,6 +29,7 @@ import {
 import { parseRateLimitResponse, type RateLimitInfo } from './github/rate-limit'
 import { calculateGitBlobSha } from './github/sha'
 import { recordRefVerification } from '../diagnostics/ref-verify'
+import { postTreeWithRetry } from './github/create-tree'
 import { encodeContent, decodeBase64ToString } from './github/encoding'
 import { fetchGitHubContents, runWithConcurrency, validateGitHubSettings } from './github/http'
 import { normalizeMetadata, normalizePulledMetadata, detectChanges } from './github/metadata'
@@ -309,6 +310,9 @@ export async function pushAllWithTreeAPI(
     Authorization: `Bearer ${settings.token}`,
     'Content-Type': 'application/json',
   }
+
+  // POST /git/trees を再試行してよいかの判定に使う（#326）
+  const pushStartedAt = Date.now()
 
   try {
     // ステージ5: repo / ref 取得（空リポジトリ初期化経路もここに含む）
@@ -636,13 +640,13 @@ export async function pushAllWithTreeAPI(
     notifyStage(PUSH_STAGE_UPLOAD)
 
     // 6. 新しいTreeを作成（base_treeなし、全ファイルを明示的に指定）
-    const newTreeRes = await fetch(`https://api.github.com/repos/${settings.repoName}/git/trees`, {
-      method: 'POST',
+    // 422 は同じ内容で 1 回だけ送り直す（#326）
+    const newTreeRes = await postTreeWithRetry(
+      `https://api.github.com/repos/${settings.repoName}/git/trees`,
       headers,
-      body: JSON.stringify({
-        tree: treeItems,
-      }),
-    })
+      JSON.stringify({ tree: treeItems }),
+      pushStartedAt
+    )
     // レート制限チェック
     const newTreeRateLimit = parseRateLimitResponse(newTreeRes)
     if (newTreeRateLimit.isRateLimited) {

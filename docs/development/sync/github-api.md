@@ -59,7 +59,7 @@ Push時は`.agasteer/notes/`と`.agasteer/archive/`の両方を処理します�
 4. 既存ツリーを取得（`.agasteer/`以外のファイルと必要に応じて`archive/`のSHAを記録。取得できなければ中止。[後述](#push中の読み取り失敗)）
 5. 既存ツリーからmetadata.jsonのblob SHAを取得し、Blob APIで読み取り（pushCount等）
 6. 新しいTreeを構築（全ファイルを明示的に指定）
-7. 新しいTreeを作成
+7. 新しいTreeを作成（422 は同じ内容で1回だけ再試行。[後述](#tree-作成の-422-再試行)）
 8. 新しいコミットを作成
 9. ブランチのリファレンスを更新（`force: true`）
 
@@ -79,6 +79,15 @@ Push時は`.agasteer/notes/`と`.agasteer/archive/`の両方を処理します�
 archive の metadata の読み取りに失敗した場合、アーカイブがロード済みで空でなければ「変更あり」と判定されるため、実際には変更が無くてもコミットが作られることがあります。
 
 この表は `pushAllWithTreeAPI` 内の読み取りが対象です。その前段の stale 判定が失敗した場合（`check_failed`）の扱いは [stale-detection.md](./stale-detection.md) を参照してください。
+
+### Tree 作成の 422 再試行
+
+`POST /git/trees` が 422 を返した場合は、同じリクエスト内容で1回だけ再試行します（`api/github/create-tree.ts`）。tree の作成は ref を動かしません。422 が返る原因は未確定で、再試行で解消するかどうかも実利用で確認中です（#326）。
+
+- 再試行も失敗した場合は、再試行の応答で判定します（レート制限は E-1011、その他は E-1012。再試行が通信例外なら E-1017）
+- 422 以外のステータスは再試行しません
+- Push 全体のタイムアウト（`PUSH_TIMEOUT_MS`、30秒。`sync/constants.ts`）は再試行を含めた全体にかかり、延長しません。再試行はリクエスト全体を送り直すため、その分の時間がかかります。Push の開始から 30 秒以上たって 422 が返った場合は再試行しません（UI は応答待ちをやめてロックを解除しているため）。30 秒より前に始めた再試行が 30 秒を超えた場合は、通常のタイムアウトと同じ扱いです（[stale-detection.md](./stale-detection.md) の遅延成功の追従）
+- 応答本文は `console.warn` に出します。診断ログには固定分類と再試行の結果だけを残します（[bug-report.md](../bug-report.md) の `tree-unprocessable`）
 
 ### SHA最適化
 
@@ -134,7 +143,7 @@ archive の metadata の読み取りに失敗した場合、アーカイブが�
 
 #### 原子性（Atomicity）
 
-Push処理は以下の3段階で構成され、各段階で失敗した場合は`success: false`を返します：
+Push処理は以下の3段階で構成され、各段階で失敗した場合は`success: false`を返します（Tree作成の422だけは、同じ内容で1回再試行してから判定します）：
 
 1. **Tree作成** (`POST /git/trees`): 全ファイルを1つのJSONで送信
 2. **Commit作成** (`POST /git/commits`): 上記Treeを指すCommitオブジェクトを作成
