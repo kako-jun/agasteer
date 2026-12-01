@@ -154,6 +154,9 @@ vi.mock('../ui', () => ({
 }))
 
 vi.mock('../data', () => ({
+  getPersistedCacheState: vi.fn(() => ({ pulledOnce: true, cacheBroken: false })),
+  setPersistedCacheBroken: vi.fn(),
+  setPersistedPulledOnce: vi.fn(),
   clearAllData: mocks.clearAllData,
   createBackup: mocks.createBackup,
   restoreFromBackup: mocks.restoreFromBackup,
@@ -421,9 +424,9 @@ describe('Push の開始・失敗 (#317)', () => {
     expect(diag.recordDiag.mock.calls[0][0]).toBe('push-start')
   })
 
-  it('push-start: abortIfStaleCheckFailed 付き（無人発火）は auto=true', async () => {
+  it('push-start: unattended 付き（無人発火）は auto=true', async () => {
     mocks.executePush.mockResolvedValue(SUCCESS)
-    await pushToGitHub({ abortIfStaleCheckFailed: true })
+    await pushToGitHub({ unattended: true })
     expect(diagCalls('push-start')[0][1].auto).toBe(true)
   })
 

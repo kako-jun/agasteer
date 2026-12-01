@@ -1,8 +1,13 @@
 import { type Leaf, type StaleCheckResult, buildBlobShaCache } from '../types'
 import type { PullOptions } from '../api'
 import { showPullToast } from '../ui'
-// #321: 競合ダイアログは全経路共通の resolveConflict（比較 → ダイアログ → マージ反映）を通す
-import { resolveConflict } from './conflict-resolve'
+// #321: 競合は全経路共通の resolveConflict（比較 → 自動マージ、できなければダイアログ）を通す
+import { resolveConflict, forgetNotifiedMergeFailure } from './conflict-resolve'
+import {
+  isLocalIncomplete,
+  setLocalCacheBroken,
+  markLocalPulled,
+} from '../stores/local-completeness'
 import {
   settings,
   notes,
@@ -17,6 +22,7 @@ import {
   lastPulledPushCount,
   archiveNotes,
   archiveLeaves,
+  isArchiveLoaded,
   leftNote,
   leftLeaf,
   rightNote,
@@ -33,7 +39,18 @@ import {
   waitForRehydrate,
   flushAllEditors,
 } from '../stores'
-import { clearAllData, createBackup, restoreFromBackup, saveNotes, saveLeaves } from '../data'
+import {
+  clearAllData,
+  createBackup,
+  restoreFromBackup,
+  saveNotes,
+  saveLeaves,
+  saveArchiveNotes,
+  saveArchiveLeaves,
+  getPersistedCacheState,
+  setPersistedCacheBroken,
+  setPersistedPulledOnce,
+} from '../data'
 import { executePull, translateGitHubMessage, canSync } from '../api'
 // #254: 添付フローの挿入フェーズ待ち（詳細は insert-phase.ts のモジュールコメント）
 import { waitForPendingMediaInserts } from '../api/media/insert-phase'
@@ -162,8 +179,8 @@ export async function pullFromGitHub(
     // ここから先は実際にPullが走る可能性があるパスのみ
     if (isDirty.value || getPersistedDirtyFlag()) {
       // #321: 起動時（startup-dirty）も通常時（pull-dirty）も、全経路共通の resolveConflict
-      // （3方向比較 → ダイアログ → マージ反映）を通す。起動時は push first を出さない
-      // （まだ Pull していないため disablePush。マージは出る）。起動時のローカルは、呼び出し側
+      // （3方向比較 → 自動マージ、できなければダイアログ）を通す。起動時のダイアログは
+      // push first を出さない（まだ Pull していないため disablePush）。起動時のローカルは、呼び出し側
       // （initApp）が dirty なキャッシュを先にストアへ読み込んでから Pull を始めている。
       // staleResult は precomputedStale 経由で「やや古い」値が来る可能性があるが、比較の
       // 反映直前にリモート HEAD を確かめ直すので、古ければ反映せずやり直しになる。
@@ -173,7 +190,6 @@ export async function pullFromGitHub(
         localPushCount: metadata.value.pushCount,
         settings: settings.value,
         disablePush: isInitialStartup,
-        toast: showPullToast,
       })
 
       if (resolution === 'merged') {
@@ -193,12 +209,6 @@ export async function pullFromGitHub(
             .catch((e) => console.error('restoreStateFromUrl failed:', e))
         }
         return
-      }
-      if (resolution === 'recompare') {
-        // 比較後にリモート/ローカルが変わった: ストア・SHA は進めていないので最初からやり直す
-        isPulling.value = false
-        lockReleased = true
-        return pullFromGitHub(isInitialStartup, onCancel)
       }
       if (resolution === 'push') {
         // Push first: isPullingロックを解放してPush→Pull
@@ -270,6 +280,14 @@ export async function pullFromGitHub(
     // blob SHAキャッシュ用: クリア前にバックアップのリーフからSHA→Leafのマップを構築
     // dirtyな状態ではキャッシュを使わない（編集後contentがリモート由来として扱われるのを防止）
     const cachedLeafMap = isDirty.value ? new Map<string, Leaf>() : buildBlobShaCache(backup.leaves)
+
+    // #321: ここから取得が終わるまで手元は欠けうる。このタブの状態と、アプリが終了しても次の起動で
+    // 区別できる永続の記録を、消す前に残す
+    const pullRepoName = settings.value.repoName
+    // 失敗してキャッシュを書き戻すときの値。永続の記録かこのタブのどちらかが欠けうるなら、欠けうる
+    const brokenBefore = getPersistedCacheState(pullRepoName).cacheBroken || isLocalIncomplete()
+    setPersistedCacheBroken(pullRepoName, true)
+    setLocalCacheBroken(true)
 
     // 重要: GitHubが唯一の真実の情報源（Single Source of Truth）
     await clearAllData()
@@ -348,6 +366,10 @@ export async function pullFromGitHub(
     })
 
     if (result.success) {
+      // #321: 手元は全件そろった（下の保存が失敗しても、メモリは完全）
+      markLocalPulled()
+      setPersistedPulledOnce(pullRepoName)
+      forgetNotifiedMergeFailure()
       appState.isPullCompleted = true
       appState.selectedIndexLeft = 0
       appState.selectedIndexRight = 0
@@ -394,15 +416,26 @@ export async function pullFromGitHub(
       // 閉じる / リロードされる経路で次回 createBackup() が空 IndexedDB を読み、
       // blobSha キャッシュが効かなくなる（pullIncomplete 経路と同じクラスの事故）。
       // 一方が失敗しても他方は続行できるように Promise.allSettled で握る。
-      const [notesResult, leavesResult] = await Promise.allSettled([
+      const [notesResult, leavesResult, ...archiveResults] = await Promise.allSettled([
         saveNotes(result.notes),
         saveLeaves(sortedLeaves),
+        // #321: 読み込み済みのアーカイブも保存し直す（以前の保存の失敗が残ったまま記録を解かない）
+        ...(isArchiveLoaded.value
+          ? [saveArchiveNotes(archiveNotes.value), saveArchiveLeaves(archiveLeaves.value)]
+          : []),
       ])
       if (notesResult.status === 'rejected') {
         console.error('Failed to persist notes:', notesResult.reason)
       }
       if (leavesResult.status === 'rejected') {
         console.error('Failed to persist leaves:', leavesResult.reason)
+      }
+      if (
+        notesResult.status === 'fulfilled' &&
+        leavesResult.status === 'fulfilled' &&
+        archiveResults.every((r) => r.status === 'fulfilled')
+      ) {
+        setPersistedCacheBroken(pullRepoName, false)
       }
 
       await tick()
@@ -448,6 +481,9 @@ export async function pullFromGitHub(
         console.log('Pull failed, restoring from backup...')
         try {
           await restoreFromBackup(backup)
+          // 手元もバックアップ（＝Pull 前のキャッシュ）に戻す。pulledOnce は変えない
+          setPersistedCacheBroken(pullRepoName, brokenBefore)
+          setLocalCacheBroken(brokenBefore)
           notes.value = backup.notes
           leaves.value = backup.leaves
           appActions.rebuildLeafStats(backup.leaves, backup.notes)
@@ -461,7 +497,9 @@ export async function pullFromGitHub(
         }
       } else if (hasBackupData && isInitialStartup) {
         // 初回Pull失敗: メモリにはリストアしない（UIはガラス状を維持）が、
-        // IndexedDBにはバックアップを書き戻す（次回PullのblobSHAキャッシュを保全）
+        // IndexedDBにはバックアップを書き戻す（次回PullのblobSHAキャッシュを保全）。
+        // #321: メモリは取得できた分のままで、編集があれば自動保存が IndexedDB を部分的な内容で
+        // 上書きするので、「欠けうる」の状態と記録は戻さない（次に Pull が成功するまで）
         console.log(
           `Initial pull failed, restoring IndexedDB for cache (${backup.notes.length} notes, ${backup.leaves.length} leaves, UI remains locked)`
         )

@@ -158,6 +158,9 @@ vi.mock('../ui', () => ({
 }))
 
 vi.mock('../data', () => ({
+  getPersistedCacheState: vi.fn(() => ({ pulledOnce: true, cacheBroken: false })),
+  setPersistedCacheBroken: vi.fn(),
+  setPersistedPulledOnce: vi.fn(),
   clearAllData: mocks.clearAllData,
   createBackup: mocks.createBackup,
   restoreFromBackup: mocks.restoreFromBackup,
@@ -621,14 +624,27 @@ describe('診断ログの安全性（統合）', () => {
   it('悪意ある直接呼び出し（全 kind に秘匿値）でも保存されない', async () => {
     const { recordDiag } = await import('./record')
     const { DIAG_SCHEMA } = await import('./schema')
-    for (const kind of Object.keys(DIAG_SCHEMA)) {
+    const kinds = Object.keys(DIAG_SCHEMA)
+    // 直前のテストが裏で始めた記録が、このテストの開始後に書き込まれることがある（それは値を持つ）。
+    // この呼び出しで書いた分は、記録時刻を目印にして区別する
+    const MARK = 1_000
+    const now = vi.spyOn(Date, 'now').mockReturnValue(MARK)
+    for (const kind of kinds) {
       const data: Record<string, unknown> = {}
       for (const k of Object.keys((DIAG_SCHEMA as any)[kind]))
         data[k] = `${SECRET_TOKEN} ${SECRET_REPO} ${SECRET_TITLE} ${SECRET_PATH}`
       ;(recordDiag as any)(kind, data)
     }
-    const entries = await assertSafe([])
-    expect(entries.length).toBeGreaterThan(0)
-    for (const e of entries) expect(e.data).toEqual({})
+    now.mockRestore()
+    // 書き込みは裏で進むので、全種別ぶんが揃うのを待つ
+    vi.useRealTimers()
+    const { readDiagEntries } = await import('./log-store')
+    const mine = async () => (await readDiagEntries()).filter((e) => e.at === MARK)
+    await vi.waitFor(async () => expect(await mine()).toHaveLength(kinds.length), {
+      interval: 15,
+    })
+    // 秘匿値の検査は、他のテストの記録を含む全件に対して行う
+    await assertSafe([])
+    for (const e of await mine()) expect(e.data).toEqual({})
   })
 })

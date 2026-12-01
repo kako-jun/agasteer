@@ -1,5 +1,5 @@
 /**
- * Pull / Push 競合時の「両方の変更をマージして解決する」（#321）
+ * Pull / Push 競合時の、両方の変更の自動マージ（#321）
  *
  * - `analyzeConflictMerge`: 共通の基準（lastKnownCommitSha のコミット）・ローカル・
  *   リモート HEAD を比較し、マージ可能か / 競合の一覧 / 判定できない理由を返す。
@@ -32,8 +32,18 @@ import {
   getArchiveBaseline,
   refreshDirtyState,
   syncLeafEditors,
+  getComposingLeafIds,
 } from '../stores'
-import { saveNotes, saveLeaves, saveArchiveNotes, saveArchiveLeaves } from '../data'
+import {
+  saveNotes,
+  saveLeaves,
+  saveArchiveNotes,
+  saveArchiveLeaves,
+  loadArchiveNotes,
+  loadArchiveLeaves,
+  setPersistedCacheBroken,
+} from '../data'
+import { getLocalCompleteness } from '../stores/local-completeness'
 import { fetchRemoteHeadSha, fetchCommitSnapshot, type WorldData } from '../api'
 import { calculateGitBlobSha } from '../api/github/sha'
 import { isLeafSaveable, isNoteSaveable, PRIORITY_LEAF_ID, PRIORITY_LEAF_NAME } from '../utils'
@@ -46,12 +56,24 @@ import {
 import { MERGE_COMPARE_TIMEOUT_MS, MERGE_HEAD_CHECK_TIMEOUT_MS } from '../sync/constants'
 import { appState, appActions } from '../app-state.svelte'
 
-/** 判定できない理由（ダイアログに表示する） */
+/** 自動マージしない理由（ダイアログに表示する） */
 export type MergeUnavailableReason =
   /** リモートの状態を確認できなかった（stale 判定が check_failed 等） */
   | 'remoteStateUnknown'
-  /** ローカルの読み込み（Pull）が終わっていない（欠けた分を削除と誤認しないため） */
+  /**
+   * ローカルの読み込み（Pull）が終わっていない。読み込み中と、Pull が完了していない内容
+   * （欠けや、基準と別の時点の本文が混ざりうる）の両方
+   */
   | 'localIncomplete'
+  /** 手元で消えた項目が未ロードのアーカイブのキャッシュにある（未 Push のアーカイブ移動） */
+  | 'archiveNotLoaded'
+  /** 手元がそろっている記録が無い（この記録を始める前からのキャッシュ。Pull が成功すれば解ける） */
+  | 'completenessUnknown'
+  /**
+   * 手元のノートかリーフが丸ごと空で、共通の基準にはある。IndexedDB の読み出し失敗は空に
+   * なるので、全削除として聞かずに反映しない
+   */
+  | 'localEmpty'
   /** 共通の基準（最後に同期したコミット）が無い・取得できない */
   | 'baseUnavailable'
   /** リモート HEAD の内容を取得できない */
@@ -66,6 +88,8 @@ export type MergeUnavailableReason =
    * 他の端末が消したものを「ローカルにある」と誤認して復活させるおそれがある
    */
   | 'archiveOutOfDate'
+  /** 自動の試行が上限に達した（比較のたびに内容が変わる）。resolveConflict が使う */
+  | 'keepsChanging'
   /** 比較の通信が時間内に終わらなかった */
   | 'timeout'
   /** tree が大きすぎる */
@@ -85,6 +109,8 @@ interface WorldPlan {
 }
 
 export interface MergePlan {
+  /** 反映で手元の内容が変わる（リモートから取り込むものがある） */
+  changesLocal: boolean
   baseSha: string
   remoteSha: string
   /** 比較に使ったローカルの内容（適用直前の変化検出用） */
@@ -97,7 +123,7 @@ export interface MergePlan {
 }
 
 export type MergeAnalysis =
-  | { status: 'mergeable'; plan: MergePlan; localChangeCount: number; remoteChangeCount: number }
+  | { status: 'mergeable'; plan: MergePlan }
   | { status: 'conflicts'; conflicts: WorldConflict[] }
   | { status: 'unavailable'; reason: MergeUnavailableReason }
 
@@ -105,7 +131,7 @@ export type ApplyMergeResult =
   | { status: 'applied' }
   /**
    * 比較後にリモートが進んだ / ローカルが変わった。ストア・ベースライン・SHA は
-   * 書き換えていない（IndexedDB はメモリの内容で保存し直してある）。再比較が必要
+   * 書き換えていない（IndexedDB はメモリの内容で保存し直してある）。再比較が必要（呼び出し元は resolveConflict）
    */
   | { status: 'changed'; side: 'remote' | 'local' }
   /**
@@ -131,7 +157,8 @@ function readLocal(): LocalSide {
   const archive: WorldSnapshot | undefined = isArchiveLoaded.value
     ? JSON.parse(JSON.stringify({ notes: archiveNotes.value, leaves: archiveLeaves.value }))
     : undefined
-  return { home, archive, fingerprint: JSON.stringify({ home, archive }) }
+  const priorityBadge = priorityBadgeKey(metadata.value)
+  return { home, archive, fingerprint: JSON.stringify({ home, archive, priorityBadge }) }
 }
 
 function snapshotReason(reason: string, side: 'base' | 'remote'): MergeUnavailableReason {
@@ -183,8 +210,10 @@ function mergeMetadata(
   return { metadata: result, priorityBadgeConflict: false }
 }
 
+const idsOf = (world: WorldSnapshot): string[] => [...world.notes, ...world.leaves].map((x) => x.id)
+
 /**
- * 競合ダイアログを出す前の比較。
+ * 自動マージできるかの比較。
  */
 export async function analyzeConflictMerge(
   staleResult: StaleCheckResult | undefined,
@@ -224,8 +253,18 @@ async function analyze(
   const remoteSha = staleResult.status === 'stale' ? staleResult.remoteCommitSha : baseSha
 
   try {
-    if (!appState.isFirstPriorityFetched || appState.loadingLeafIds.size > 0) {
+    // 欠けは削除として確認できるが、途中の Pull の内容には基準より新しい本文が混ざる。
+    // それは「手元の編集」に見え、削除が無くてもリモートを黙って巻き戻すので、マージしない
+    const completeness = getLocalCompleteness()
+    if (
+      !appState.isFirstPriorityFetched ||
+      appState.loadingLeafIds.size > 0 ||
+      completeness === 'incomplete'
+    ) {
       return { status: 'unavailable', reason: 'localIncomplete' }
+    }
+    if (completeness === 'unknown') {
+      return { status: 'unavailable', reason: 'completenessUnknown' }
     }
     const local = readLocal()
     // ローカルの本文から blob SHA を計算しておけば、変わっていない本文は取得を省ける
@@ -246,6 +285,12 @@ async function analyze(
       return { status: 'unavailable', reason: snapshotReason(base.reason, 'base') }
     }
     if (base.hasUntrackedEntries) return { status: 'unavailable', reason: 'untracked' }
+    if (
+      (local.home.notes.length === 0 && base.home.notes.length > 0) ||
+      (local.home.leaves.length === 0 && base.home.leaves.length > 0)
+    ) {
+      return { status: 'unavailable', reason: 'localEmpty' }
+    }
     // ロード済みアーカイブの出どころが base コミットかを確かめる。アーカイブはブランチの
     // 最新を読み込むため、ロード時のベースラインが base のアーカイブと違うなら、
     // ローカルのアーカイブを base からの変更として比べられない（判定不能にする）
@@ -292,11 +337,29 @@ async function analyze(
       return { status: 'conflicts', conflicts }
     }
 
+    const archiveMerged = archiveResult?.merged
+    // 未 Push のアーカイブ移動の後に再起動すると、アーカイブは未ロードに戻り、移動が home の削除に
+    // 見える。反映して Push すると home から消えたままリモートのアーカイブに入らないのでマージしない
+    if (!includeArchive) {
+      const kept = new Set(idsOf(homeResult.merged))
+      const removed = idsOf(remote.home).filter((id) => !kept.has(id))
+      if (removed.length > 0) {
+        const cached = (await Promise.all([loadArchiveNotes(), loadArchiveLeaves()])).flat()
+        const cachedIds = new Set(cached.map((x) => x.id))
+        if (removed.some((id) => cachedIds.has(id))) {
+          return { status: 'unavailable', reason: 'archiveNotLoaded' }
+        }
+      }
+    }
+    const changesLocal =
+      !sameWorldContent(local.home, homeResult.merged) ||
+      (!!local.archive && !!archiveMerged && !sameWorldContent(local.archive, archiveMerged)) ||
+      priorityBadgeKey(metadata.value) !== priorityBadgeKey(mergedMetadata.metadata)
+
     return {
       status: 'mergeable',
-      localChangeCount: homeResult.localChangeCount + (archiveResult?.localChangeCount ?? 0),
-      remoteChangeCount: homeResult.remoteChangeCount + (archiveResult?.remoteChangeCount ?? 0),
       plan: {
+        changesLocal,
         baseSha,
         remoteSha,
         localFingerprint: local.fingerprint,
@@ -327,10 +390,13 @@ function withUnsaveable(merged: WorldSnapshot): { notes: Note[]; leaves: Leaf[] 
 
 /**
  * IndexedDB を現在のメモリ上の内容で保存し直す（ベストエフォート。失敗はログのみ）。
- * マージ結果を先に保存した後で反映を取りやめたとき、IndexedDB だけがマージ結果に
- * なった不整合を残さないため。
+ * - マージ結果を先に保存した後で反映を取りやめたとき、IndexedDB だけがマージ結果に
+ *   なった不整合を残さない
+ * - 反映したとき、保存を待つ間に割り込んだ反映前の内容の保存を、マージ結果で上書きする
+ *
+ * すべて保存できたら true
  */
-async function restorePersistedFromMemory(): Promise<void> {
+async function persistFromMemory(): Promise<boolean> {
   const results = await Promise.allSettled([
     saveNotes(notes.value),
     saveLeaves(leaves.value),
@@ -341,6 +407,31 @@ async function restorePersistedFromMemory(): Promise<void> {
   for (const r of results) {
     if (r.status === 'rejected') console.error('Failed to restore persisted data:', r.reason)
   }
+  return results.every((r) => r.status === 'fulfilled')
+}
+
+/**
+ * 反映で書き始める前に立てた「欠けうる」の記録を、IndexedDB がメモリと同じ内容になったら解く。
+ * 保存できなければ残る（次の起動では、マージも無人の自動 Push もせず、Pull し直す）
+ */
+async function settleCacheRecord(repoName: string, persisted: Promise<boolean>): Promise<void> {
+  if (await persisted) setPersistedCacheBroken(repoName, false)
+}
+
+/**
+ * IME 変換中のエディタのうち、反映で本文が変わる（または消える）リーフがあるか。
+ * 変換中の文字はまだストアに無く fingerprint では検出できない。そのまま反映すると、
+ * 変換の確定で反映前の本文がマージ結果を上書きし、リモート側の変更が失われる。
+ */
+function isComposingOnMergedLeaf(plan: MergePlan, homeLeaves: Leaf[]): boolean {
+  const composing = getComposingLeafIds()
+  if (composing.length === 0) return false
+  const current = [...leaves.value, ...archiveLeaves.value]
+  const next = [...homeLeaves, ...(plan.archive?.merged.leaves ?? archiveLeaves.value)]
+  return composing.some((id) => {
+    const before = current.find((l) => l.id === id)
+    return !!before && next.find((l) => l.id === id)?.content !== before.content
+  })
 }
 
 /** リモート HEAD の確認（時間上限つき。超えたら通信を打ち切って null） */
@@ -367,12 +458,15 @@ async function fetchHeadWithTimeout(settings: Settings): Promise<string | null> 
  * マージ結果をローカルに反映する。
  *
  * 1. リモート HEAD が比較時の SHA のままか・ローカルが比較時の内容のままかを確かめる。
- *    変わっていれば何も書き換えずに `changed` を返す（呼び出し側で再比較）
+ *    変わっていれば何も書き換えずに `changed` を返す（resolveConflict が再比較）
  * 2. マージ結果を IndexedDB へ先に保存する。失敗したら SHA・ベースライン・ストアを
  *    進めずに `failed(save)` を返す（「SHA は新しいのに中身は古い」状態を作らない）。
  *    一部だけ保存できた場合や、保存の後でローカルが変わっていた場合は、IndexedDB が
  *    マージ結果のまま残るので、現在のメモリの内容をベストエフォートで保存し直してから返す
  * 3. メモリ上の状態（ストア・ベースライン・lastKnownCommitSha）を一度に書き換える
+ *
+ * 2 から保存し直しが済むまで、キャッシュの記録は「欠けうる」にする。保存の失敗や途中の終了で、
+ * 中身と最後の同期コミットが食い違うキャッシュを、次の起動で正常扱いにしないため
  */
 export async function applyConflictMerge(
   plan: MergePlan,
@@ -381,13 +475,14 @@ export async function applyConflictMerge(
   const headSha = await fetchHeadWithTimeout(settings)
   if (headSha === null) return { status: 'failed', reason: 'remote' }
   if (headSha !== plan.remoteSha) return { status: 'changed', side: 'remote' }
-  if (readLocal().fingerprint !== plan.localFingerprint) {
-    return { status: 'changed', side: 'local' }
-  }
-
+  const repoName = settings.repoName
   const home = withUnsaveable(plan.home.merged)
+  const localChanged = () =>
+    readLocal().fingerprint !== plan.localFingerprint || isComposingOnMergedLeaf(plan, home.leaves)
+  if (localChanged()) return { status: 'changed', side: 'local' }
 
   // ---- 先に IndexedDB へ保存する ----
+  setPersistedCacheBroken(repoName, true)
   const results = await Promise.allSettled([
     saveNotes(home.notes),
     saveLeaves(home.leaves),
@@ -398,13 +493,13 @@ export async function applyConflictMerge(
   const failed = results.find((r) => r.status === 'rejected')
   if (failed) {
     console.error('Failed to persist merged data:', (failed as PromiseRejectedResult).reason)
-    await restorePersistedFromMemory()
+    await settleCacheRecord(repoName, persistFromMemory())
     return { status: 'failed', reason: 'save' }
   }
   // 保存を待つ間にローカルが変わっていたら反映しない。IndexedDB はマージ結果を書いた後
   // なので、メモリ（＝実際の手元の内容）に戻しておく
-  if (readLocal().fingerprint !== plan.localFingerprint) {
-    await restorePersistedFromMemory()
+  if (localChanged()) {
+    await settleCacheRecord(repoName, persistFromMemory())
     return { status: 'changed', side: 'local' }
   }
 
@@ -433,6 +528,11 @@ export async function applyConflictMerge(
   lastPulledPushCount.value = plan.home.remote.metadata.pushCount
   isStale.value = false
   refreshDirtyState()
+  // マージ結果の保存を待つ間に、背景化・離脱時の保存（#325）や自動保存が反映前のメモリを書いて
+  // いることがある。そのままだと SHA だけ進んで中身が古くなり、次の比較でリモートの変更を
+  // 手元の巻き戻しと扱うので、書き換えた後のメモリを最後に書く（ここから先の保存は新しい内容になる）
+  // 保存はここで始める（以降の保存より先に並ぶ）。完了は、画面の更新を済ませてから待つ
+  const persisted = persistFromMemory()
   appActions.rebuildLeafStats(home.leaves, home.notes)
   if (plan.archive) {
     archiveLeafStatsStore.rebuild(plan.archive.merged.leaves, plan.archive.merged.notes)
@@ -476,8 +576,9 @@ export async function applyConflictMerge(
   for (const leaf of allLeaves) {
     const before = previousContent.get(leaf.id)
     if (before !== undefined && before !== leaf.content) {
-      syncLeafEditors(leaf.id, leaf.content)
+      syncLeafEditors(leaf.id, leaf.content, undefined, { undoable: false })
     }
   }
+  await settleCacheRecord(repoName, persisted)
   return { status: 'applied' }
 }

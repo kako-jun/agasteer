@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => ({
   // handleCloseSettings の queue/idle 分岐を制御する（既定 undefined=falsy=idle）
   shouldQueueRepoSync: vi.fn(),
   pullFromGitHub: vi.fn(async () => {}),
+  pushToGitHub: vi.fn(async (_options?: unknown) => {}),
 }))
 
 // handleSettingsChange が実際に触るモジュールだけ実体スタブを与える
@@ -84,7 +85,10 @@ vi.mock('svelte-i18n', () => ({ locale: { subscribe: () => () => {} } }))
 vi.mock('./sync/repo-sync-queue', () => ({ shouldQueueRepoSync: mocks.shouldQueueRepoSync }))
 vi.mock('./pane-navigation.svelte', () => ({}))
 vi.mock('./navigation', () => ({}))
-vi.mock('./actions/git', () => ({ pullFromGitHub: mocks.pullFromGitHub }))
+vi.mock('./actions/git', () => ({
+  pullFromGitHub: mocks.pullFromGitHub,
+  pushToGitHub: mocks.pushToGitHub,
+}))
 vi.mock('./actions/crud', () => ({}))
 vi.mock('./actions/move', () => ({}))
 vi.mock('./actions/io', () => ({}))
@@ -371,5 +375,16 @@ describe('handleCloseSettings はフラグを冒頭で退避してクリアす�
 
     await handleCloseSettings()
     expect(mocks.pullFromGitHub).toHaveBeenCalledTimes(1)
+  })
+})
+
+// initApp の deps と appActions に渡るのはこの pushToGitHub。引数を落とすと、自動 Push の
+// unattended と自動マージの回数上限が実アプリでだけ効かなくなる（#321）
+describe('pushToGitHub はオプションを actions へ渡す (#321)', () => {
+  it('unattended と autoMergeCount がそのまま届く', async () => {
+    const { pushToGitHub } = await import('./pane-actions-factory.svelte')
+    const options = { unattended: true, autoMergeCount: 2 }
+    await pushToGitHub(options)
+    expect(mocks.pushToGitHub).toHaveBeenCalledWith(options)
   })
 })

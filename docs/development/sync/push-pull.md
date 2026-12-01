@@ -28,7 +28,7 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
 `kind` は `'stale-push' | 'pull-dirty' | 'startup-dirty' | 'push-hang'` の4種で、
 ヘルパー内部で `fetchRemotePushCount` を呼びローカル/リモートの SHA + pushCount を
 本文末尾に常時付与する（#200 / #201 / #202）。#321 以降、4経路とも `resolveConflict()`
-（`src/lib/actions/conflict-resolve.ts`。3方向比較 → ダイアログ → マージ反映）から呼ばれる。
+（`src/lib/actions/conflict-resolve.ts`。3方向比較 → 自動マージ）を通る。ダイアログは競合・判定不能のときだけ呼ばれる。
 
 従来のコールバック版（`showConfirm`）では、ダイアログ表示中にロックを解放する必要がありましたが、Promise版では`await`で待機することでロックを保持したまま処理を継続できます。
 
@@ -47,7 +47,7 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
 3. **メディア添付の挿入フェーズ着地を待つ**（`waitForPendingMediaInserts()`、上限つき。#254）
 4. **全エディタの IME composition を強制 flush** + `tick()` で reactive 更新を 1 サイクル待つ（#186）
 5. 保留中の自動保存をフラッシュ
-6. Staleチェック（共通関数で時刻も更新）。`check_failed` のとき、`abortIfStaleCheckFailed` オプション指定時（auto-push）は中止（#235）
+6. Staleチェック（共通関数で時刻も更新）。`check_failed` のとき、`unattended` 指定時（auto-push）は中止（#235）
 7. Stale編集の場合はまず push-in-flight 救済（`tryRescueStalePush()`）を試し、成立すればダイアログなしで続行。不成立なら確認（ロックを保持したまま await）（#235）
 8. Push飛行中フラグを設定（`pushInFlightAt`。設定した stamp を控えておく）
 9. **Push実行を `Promise.race` で 30 秒タイムアウト付きで待つ**（`PUSH_TIMEOUT_MS`、#204）
@@ -63,7 +63,13 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
 
 **`PushToGitHubOptions`（#235）:**
 
-`pushToGitHub(options?: PushToGitHubOptions)` は `abortIfStaleCheckFailed` オプションを受け取る。`true` のとき、ステップ 6 の stale check が `check_failed`（ネットワーク断・認証エラー等で判定不能）なら Push を中止する。手動 Push（既定 `false`）は「ユーザーが押した」意思を尊重してそのまま続行するが、auto-push は無人発火のため中止し、オフライン中に 42 秒ごとのエラートースト連発になるのを防ぐ（auto-push の自前 stale check を preflight に一本化した後も、旧来の「check_failed は静かにスキップ」挙動を維持するためのオプション）。
+`pushToGitHub(options?: PushToGitHubOptions)` の `unattended` は「誰も操作していない Push」（auto-push と、その中で自動マージ後にやり直す Push）を表す。`true` のとき次の3つを行う。手動 Push（既定 `false`）はどれも行わない。
+
+1. ステップ 6 の stale check が `check_failed`（ネットワーク断・認証エラー等で判定不能）なら Push を中止する。手動 Push は「ユーザーが押した」意思を尊重して続行するが、無人発火は中止し、オフライン中に 42 秒ごとのエラートースト連発になるのを防ぐ（#235）
+2. 聞かずに送ってはいけない状態なら、ロックを取る前に中止する（[自動 Push を止める状態](#欠けうる内容と自動-push-の停止)。#321）
+3. 同じ反映失敗の通知を繰り返さない（#321）
+
+内部で使う `autoMergeCount` は、自動の反映を試した回数を再 Push に引き継ぐ。
 
 **ステップ 3（メディア挿入フェーズ待ち）の意義（#254）:**
 
@@ -109,15 +115,15 @@ flowchart TD
     MediaWait --> FlushIME[全エディタのIME composition flush<br/>+ tick]
     FlushIME --> Flush[保留中の保存をフラッシュ]
     Flush --> Stale[Staleチェック]
-    Stale --> CheckFail{check_failedかつ<br/>abortIfStaleCheckFailed?}
+    Stale --> CheckFail{check_failedかつ<br/>unattended?}
     CheckFail -->|Yes: auto-push経由 #235| Unlock
     CheckFail -->|No| Check2{Stale?}
     Check2 -->|Yes| Rescue{push-in-flight<br/>救済成立? #235}
     Check2 -->|No| Push
     Rescue -->|Yes: 誤検出→続行| Push
     Rescue -->|No| Analyze[3方向比較 #321<br/>base・ローカル・リモート]
-    Analyze --> Confirm[3択ダイアログ<br/>マージ可能ならマージを先頭に<br/>ロック保持]
-    Confirm -->|マージ| MergeApply[マージ結果を反映→再Push]
+    Analyze -->|マージ可能| MergeApply[聞かずに反映して通知→再Push]
+    Analyze -->|競合・判定不能| Confirm[3択ダイアログ<br/>ロック保持]
     Confirm -->|Pull first| PullFirst[Pull実行→再Push]
     Confirm -->|Push上書き| Push[Push実行]
     Confirm -->|Cancel| Unlock
@@ -247,9 +253,9 @@ flowchart TD
     Check3 -->|No & 初回| Check2
     Check3 -->|Yes| Check2{ダーティ?}
     Check2 -->|Yes| Analyze[3方向比較 #321<br/>stale / check_failed 時のみ]
-    Analyze --> Confirm[確認ダイアログ<br/>マージ可能ならマージを先頭に<br/>ロック保持]
+    Analyze -->|競合・判定不能| Confirm[確認ダイアログ<br/>ロック保持]
     Check2 -->|No| Pull[Pull実行]
-    Confirm -->|マージ| MergeApply[マージ結果を反映<br/>Pull完了・ローカル変更はdirty]
+    Analyze -->|マージ可能| MergeApply[聞かずに反映して通知<br/>Pull完了・ローカル変更はdirty]
     MergeApply --> Unlock
     Confirm -->|OK/Pull overwrite| Pull
     Confirm -->|Push first| PushFirst[Push→再帰Pull]
@@ -313,19 +319,24 @@ Pull処理中（第一優先完了後）にユーザーが編集を行った場�
 
 ## 競合時の3方向マージ（#321）
 
-競合ダイアログが出る**全経路**（Push の stale `stale-push`・Pull の dirty `pull-dirty`・起動時の未 Push 確認 `startup-dirty`・
+競合の**全経路**（Push の stale `stale-push`・Pull の dirty `pull-dirty`・起動時の未 Push 確認 `startup-dirty`・
 Push ハング復旧 `push-hang`）で、共通の入口 `resolveConflict()`（`conflict-resolve.ts`）が同じ手順を通す:
-ダイアログを出す前に **共通の基準（base）**・ローカル・リモートを比較し、両方の変更を安全に取り込めるときは
-「両方の変更をマージして解決する」を先頭の主ボタンとして出す（従来の主ボタンは副に下がる）。選ばれたら反映する。
-判定できないときだけ理由を出して従来の選択肢になる。経路ごとの特例は持たず、続き（再 Push / Pull 完了 / やり直し）だけを呼び出し側が結果で決める。
+**共通の基準（base）**・ローカル・リモートを比較し、両方の変更を安全に取り込めるときは**聞かずに反映**し、
+リモートから取り込むものがあればトースト（`modal.mergeDone`）で知らせる。ダイアログは出さない。
+手元の削除・リモートの削除も、競合（片側の削除と他方の編集など）が無ければ他の変更と同じに扱う。普段の Push は削除を聞かずに送るので、
+他の端末の変更があるときだけ確認することはしない。
+競合・判定不能のときは、ダイアログで従来の選択肢（理由または競合内容つき）から選んでもらう。
+経路ごとの特例は持たず、続き（再 Push / Pull 完了 / やり直し）だけを呼び出し側が結果で決める。
 手動 Push と auto-push は同じ preflight を通るので、どちらでも同じ比較が走る。
 
-| 経路            | 解決中のロック                                                                        | マージ以外の選択肢                                | マージ反映後                                                             |
-| --------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
-| `stale-push`    | `isPushing`（Push preflight のロック）                                                | Pull first / Push 上書き / キャンセル             | Push をやり直す                                                          |
-| `push-hang`     | `isPushing`（解決の間だけ立て、finally で落とす。他の同期中ならダイアログを出さない） | 同上                                              | ロックを解放してから Push をやり直す                                     |
-| `pull-dirty`    | `isPulling`（Pull のロック）                                                          | Pull 上書き / Push first / キャンセル             | Pull 完了（ローカル変更は dirty のまま）                                 |
-| `startup-dirty` | `isPulling`（起動時 Pull のロック）                                                   | Pull 上書き / キャンセル（Push first は出さない） | Pull 完了（Push はしない。ローカル変更は dirty のまま。Pull 経路と同じ） |
+トーストは Pull トーストの表示枠に出す。Push の枠は、反映直後に始まる再 Push の進捗トーストがすぐ上書きするため。
+
+| 経路            | 解決中のロック                                                              | ダイアログの選択肢（競合・判定不能のとき）        | 自動マージ後                                                             |
+| --------------- | --------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
+| `stale-push`    | `isPushing`（Push preflight のロック）                                      | Pull first / Push 上書き / キャンセル             | Push をやり直す（無人の自動 Push かどうかは引き継ぐ）                    |
+| `push-hang`     | `isPushing`（解決の間だけ立て、finally で落とす。他の同期中なら何もしない） | 同上                                              | ロックを解放してから Push をやり直す（状態を確認できなければ中止）       |
+| `pull-dirty`    | `isPulling`（Pull のロック）                                                | Pull 上書き / Push first / キャンセル             | Pull 完了（ローカル変更は dirty のまま）                                 |
+| `startup-dirty` | `isPulling`（起動時 Pull のロック）                                         | Pull 上書き / キャンセル（Push first は出さない） | Pull 完了（Push はしない。ローカル変更は dirty のまま。Pull 経路と同じ） |
 
 どの経路も、続きの Push / Pull を呼ぶ前に自分のロックを解放する（それぞれが自分でロックを取るため、二重ロック・相互待ちにならない）。
 解決中（比較・ダイアログ・マージ反映の間）は `isResolvingConflict()`（`conflict-resolve.ts`）が true になり、push-hang はロックを取ってから
@@ -333,6 +344,89 @@ Push ハング復旧 `push-hang`）で、共通の入口 `resolveConflict()`（`
 （解決中の経路が立てているロックを「ハング」と誤認して外から落とす・ダイアログを再入させて先の Promise を宙に浮かせる、を防ぐ）。
 マージ後の画面復元は、開いていたノート/リーフの差し替えと、それが消えたときの URL 復元を `applyConflictMerge` が全経路で行い、
 Pull 経路は起動時（先読み込みで URL 復元を省いた）だけ追加で復元する。
+
+### 聞かずにマージしてはいけない内容
+
+聞かずにマージすると、手元の欠けは確認なしでリモートの削除になる。途中で終わった Pull の内容には、基準より新しい時点の本文も混ざり、
+それは「手元の編集」に見えるので、削除が無くてもリモートを黙って巻き戻せる。次の場合はマージせず、従来の選択肢のダイアログにする
+（起動時は従来どおり Push を出さない）。
+
+| 理由                  | 状態                                                                                                                              | 無人の自動 Push |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `localIncomplete`     | 読み込みの途中、または Pull が完了していない内容（欠けうる）                                                                      | 止める          |
+| `completenessUnknown` | Pull で全件がそろった記録が無い（`pulledOnce` が無い）。リモートの内容を取り込む Pull が成功するまで                              | 止めない        |
+| `localEmpty`          | 手元のノートかリーフが丸ごと空で、base にはある（IndexedDB の読み出し失敗は空配列になる。本当に全部消した場合もダイアログになる） | 止めない        |
+| `archiveNotLoaded`    | 未 Push のアーカイブ移動の後に再起動した                                                                                          | 止めない        |
+
+- `archiveNotLoaded` はアーカイブの IndexedDB キャッシュを手がかりにするので、アーカイブへの移動（`move.ts`）は、移動先のアーカイブの
+  キャッシュを保存し終えてから home のキャッシュを保存する。逆順だと、間でアプリが終了すると移動先がどこにも残らない
+- `archiveNotLoaded`: 再起動でアーカイブは未ロードに戻り、移動が home の削除に見える。反映して Push すると home から消えたままリモートの
+  アーカイブに入らないので、マージで home から消えるものが IndexedDB のアーカイブキャッシュにあれば比較を打ち切る
+- ロード済みのアーカイブは、base と一致することを確かめる既存の条件（`archiveOutOfDate`）で、一部だけ読めた状態も比較しない
+
+#### そろっているかの状態
+
+状態は独立した2つの真偽値で持つ。リポごとの永続の記録（localStorage の `byRepo`）も同じ名前で、無ければ `false`。
+
+| 値            | 意味                               | 立てる                                                             | 下ろす                                              |
+| ------------- | ---------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------- |
+| `pulledOnce`  | Pull で全件がそろったことがある    | Pull の成功だけ                                                    | 下ろさない                                          |
+| `cacheBroken` | 欠けうる（別の時点の本文の混在も） | Pull がキャッシュを消す直前、自動マージの書き始め、保存の失敗 など | Pull か Push の後などに、全件がそろった・保存できた |
+
+判定は**このタブのメモリの状態**（`stores/local-completeness.ts`）で行う。`cacheBroken` なら `incomplete`、そうでなく `pulledOnce` で
+なければ `unknown`、他は `complete`。永続の記録は、IndexedDB のキャッシュをメモリに読み込むとき（起動時の読み込み・リポ切替の
+rehydrate）の初期値にだけ使う。記録は全タブで共有するので、他のタブの Pull の成功でこのタブの欠けた内容が完全扱いにならないように
+するため。起動時は、metadata が無いのにリーフがある場合もこのタブの `cacheBroken` を立てる。何も読み込んでいない間は `unknown`。
+
+| 出来事                                                            | このタブ（メモリ）                              | 永続の記録                                                       |
+| ----------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------- |
+| キャッシュの保存の失敗（自動保存・離脱時の保存・移動など）        | 変えない（メモリは完全）                        | `cacheBroken` を立てる                                           |
+| 自動マージが書き始める直前                                        | 変えない（`complete` の場合だけ通る）           | `cacheBroken` を立てる（保存し直せたら下ろす）                   |
+| Pull がキャッシュを消す直前                                       | `cacheBroken` を立てる                          | `cacheBroken` を立てる                                           |
+| Pull の成功                                                       | `pulledOnce` を立て、`cacheBroken` を下ろす     | `pulledOnce` を立てる。全件を保存できたら `cacheBroken` を下ろす |
+| `pullIncomplete`・取得中の例外・終了                              | `cacheBroken` のまま                            | `cacheBroken` のまま                                             |
+| 非初回の Pull の失敗で、バックアップをメモリと IndexedDB に戻せた | Pull 前の `cacheBroken`（下の注）に戻す         | 同じ値にする。`pulledOnce` は変えない                            |
+| 起動時の Pull の失敗（IndexedDB にだけ書き戻す。メモリは部分的）  | `cacheBroken` のまま                            | `cacheBroken` のまま                                             |
+| Push の成功（リモートと手元が揃う）                               | `cacheBroken` を下ろす。`pulledOnce` は変えない | `cacheBroken` が立っていれば、今の内容を保存し直せたときに下ろす |
+
+- 書き戻しの「Pull 前の `cacheBroken`」は、Pull 前の永続の記録かこのタブの状態の**どちらかが立っていれば立てる**。保存の失敗は永続の
+  記録にだけ、metadata の無い起動はこのタブにだけ残るため、片方の値で上書きすると解けてしまう
+- `pulledOnce` は Pull の成功でしか立たないので、記録の無い端末が欠けうる状態になってから Push に成功しても、`unknown` に戻るだけで
+  `complete` にはならない
+- ノート・リーフとアーカイブの保存はすべて `storage.ts` の4つの関数（`saveNotes` / `saveLeaves` / `saveArchiveNotes` / `saveArchiveLeaves`）を通り、
+  失敗したら保存先の DB のリポに記録する。中身が古いまま最後の同期コミットだけが進むと、再起動後に保存できなかった追加分が手元の削除に見える。
+  アーカイブも同じで、アーカイブへの移動でアーカイブ側の保存に失敗しても home は自動保存されるので、移動が削除に見える。
+  次の起動では記録が残っているので、欠けうる扱いになる。移動の操作は、アーカイブ側の保存に失敗してもログに出して後処理を続ける
+- 下ろすのは、Pull の成功で全件（読み込み済みならアーカイブも）を保存できたとき、Push の成功の後に全件（読み込み済みならアーカイブも）を保存し直せたとき、
+  自動マージの反映を保存し直せたときと、上の表の書き戻し。個々の保存が成功しただけでは下ろさない
+- 記録の保存先は localStorage。IndexedDB の容量とは別の枠だが、localStorage も満杯などで書けない場合がある。一度下ろした記録（`false`）を
+  `true` にする書き込みは値が短くなるので、満杯でも通る。`cacheBroken` のキーがまだ無いキャッシュ（この記録を始めてから Pull をしていない）に
+  足す書き込みは長くなるので失敗しうる（その場合も `pulledOnce` が無いので自動マージはしないが、再起動後の無人の自動 Push は止まらない）。
+  localStorage 自体が書けない環境では、どの記録も残せない
+- 保存に失敗しただけの Pull は、メモリは完全なので、そのタブでは何も止めない。次の起動では記録が残っているので、欠けうる扱いになる
+- `cacheBroken` の clean なキャッシュは、起動時の「同期済みなら full pull を省く」経路（`shouldUseStartupCache`）を使わず、Pull し直して解く。
+  記録の無いキャッシュは従来どおり省く
+- `pulledOnce` が立つのは、**リモートの内容を取り込む Pull** が成功したとき（clean なときにリモートの変更が見つかった自動 Pull、競合の
+  ダイアログで選んだ Pull など）。リモートに変更が無い手動の Pull は「変更なし」を知らせて早期終了し、何も取り込まないので立たない。
+  ダイアログで Push（上書き）を選んでも先へ進めるが、`pulledOnce` は立たないので、次の競合も同じダイアログになる
+- 無人の自動 Push を止めるのは `incomplete` だけ。止めたときは一度だけトースト（`toast.autoPushPaused`）で知らせ、診断ログ
+  `auto-push-paused` に残す。**手動の Push か Pull の成功で再開する**
+- Pull と Push の結果を記録するリポは、操作を始めた時点のもの（同期中のリポ切替は保留になり、その間は設定のリポ名とストア・現在の DB が食い違う）
+- 既知の限界: 手動の Push は、競合（stale）が無ければ確認なしで手元の内容を送る。欠けうる内容を開いた状態で手動 Push すると、手元に無いものは
+  リモートから消える（#321 以前からの挙動）
+
+### 比較後の変化と、自動の試行の上限
+
+- 反映の直前に変化が見つかった（`changed`）場合は、ロックを持ったまま `resolveConflict()` の中で stale 判定 → 比較 → 反映をやり直す
+- Push 経路は反映後に Push をやり直すので、その preflight がまた競合を見つけることもある。`resolveConflict()` は反映を試すたびに回数（`attempts`）を
+  増やし、呼び出し元はその値を `autoMergeCount` として再 Push に引き継ぐ（やり直しで使った分も含む）
+- 両方を合わせた反映の試行は `MERGE_MAX_AUTO_ATTEMPTS`（3回、`sync/constants.ts`）まで。超えてなおマージ可能なら、
+  理由 `keepsChanging` つきのダイアログに戻る（Pull / Push / キャンセル）。キャンセルすれば何も失わず、次の同期でもう一度試す。
+- 反映の失敗（`mergeFailed`）はやり直さずに終える。無人の自動 Push は 42 秒ごとに再試行されるので、
+  同じ失敗（同じリモート SHA と理由）が続く間は通知を出し直さない。手動の操作では毎回知らせる。反映の成功、ダイアログの表示、
+  通常の Pull / Push の成功で忘れる
+- `pane-actions-factory` の `pushToGitHub()` は `initApp` の deps と `appActions` に渡る入口なので、オプションをそのまま `actions` に渡す
+  （#321 までは引数を捨てていて、自動 Push の無人指定が実アプリで効いていなかった）
 
 - **起動時**: `initApp` は dirty なキャッシュ（前回の未 Push の変更）があると、先にそれをストアへ読み込んでから起動時 Pull を始める
   （従来はキャンセル時に読み込んでいた。キャンセル時はすでに読み込み済みなので、そのまま操作可能）。これで起動時も他の経路と同じく
@@ -394,13 +488,13 @@ Pull 経路は起動時（先読み込みで URL 復元を省いた）だけ追�
 - 同名衝突は表示名でなく、Push が実際に書き込むパス（`getFolderPath` / `buildPath`。リーフ名の `\/:*?"<>|#` を `-` に、連続空白を1つにし、80文字で切る）で判定する。
   表示名が違っても実パスが重なれば片方が黙って失われるため（例: 「TODO: x」と「TODO- x」）
 - Priority（仮想リーフ）のバッジは metadata にだけある。片側だけの変更ならその側、双方が別の値に変えたら競合
-- ダイアログの件数（ローカル N 件・リモート M 件）は並び順だけの変更も数える
 
 ### 判定できないとき（従来の選択肢のみ・理由を表示）
 
-`remoteStateUnknown`（stale 判定が check_failed）、`localIncomplete`（Pull の途中でローカルが揃っていない。欠けたリーフを削除と誤認しないため）、
+`remoteStateUnknown`（stale 判定が check_failed）、`localIncomplete`・`completenessUnknown`・`localEmpty`・`archiveNotLoaded`（上記の「聞かずにマージしてはいけない内容」）、
 `baseUnavailable`（base の SHA が無い・コミットが取れない）、`remoteUnavailable`、`metadataInvalid`（metadata.json が壊れている）、
 `untracked`（base に metadata.json の ID が無いファイルがあり、読むたびに ID が変わって対応づけられない）、`archiveOutOfDate`（上記）、
+`keepsChanging`（自動の試行が上限に達した）、
 `timeout`（比較の通信が上限内に終わらない）、`tooLarge`（tree が truncated）、`rateLimited`、`failed`（予期しない例外）。
 既知の限界: ノート名に `:` などサニタイズ対象の文字を含むリポでは、metadata のキー（Push 側の生の名前）と Pull 側の名前（サニタイズ後）が食い違い、
 base が `untracked` と判定されて毎回マージ不可になる（既存のパス処理の不一致による。結果は安全側）。
@@ -408,30 +502,48 @@ base が `untracked` と判定されて毎回マージ不可になる（既存�
 
 ### ダイアログの表示
 
-`showConflictDialog({ merge })`（`conflict-dialog.ts`）が本文に1行の要約（マージ可能な件数 / 競合の件数 / 判定できない理由）を足し、
+`showConflictDialog({ merge })`（`conflict-dialog.ts`）が本文の**先頭**に1行の要約（競合の件数 / 判定できない理由）を置く。経路ごとの説明、
+SHA と push 番号、バグレポートの案内はその後ろに続く（全経路で同じ順。なぜ聞かれているのかを最初に読めるようにする）。
 競合があるときは一覧（対象のパス・種類・該当行・ローカル/リモート双方の抜粋）を `choiceAsync` の `detail`（スクロール枠・等幅・テキスト描画）に出す。
-一覧は 10 件・各抜粋 3 行 80 文字で打ち切る。本文やタイトルを含むが、診断ログには記録しない（`conflict-choice` の `choice` に `merge` が増えただけ）。
+一覧は 10 件・各抜粋 3 行 80 文字で打ち切る。本文やタイトルを含むが、診断ログには記録しない。
+自動マージは診断ログに `auto-merge`（経路と結果だけ）を残す。
 
-### マージを選んだ後（`applyConflictMerge`）
+### マージの反映（`applyConflictMerge`）
 
-1. リモート HEAD を読み直し（上限 `MERGE_HEAD_CHECK_TIMEOUT_MS` = 10 秒。超えたら `failed(remote)`）、比較時の SHA と違えば何も書き換えずに `changed`。ローカルが比較時の内容から変わっていても同様
-2. マージ結果を **先に IndexedDB へ保存して待つ**。失敗したら SHA・ベースライン・ストアを一切進めずに `failed(save)`（保存失敗の文言で知らせる）。
+1. リモート HEAD を読み直し（上限 `MERGE_HEAD_CHECK_TIMEOUT_MS` = 10 秒。超えたら `failed(remote)`）、比較時の SHA と違えば何も書き換えずに `changed`。ローカルが比較時の内容（Priority のバッジを含む）から変わっていても同様。
+   IME 変換中の文字はストアに無く内容の比較では分からないので、反映で本文が変わる（消える）リーフを変換中のときも `changed` にする
+   （`getComposingLeafIds()`。そのまま反映すると、変換の確定が反映前の本文でマージ結果を上書きし、リモートの変更が失われる）。
+   この確認は保存の前と、保存の後でストアを書き換える直前の2回行う
+2. 書き始める前に、キャッシュの記録 `cacheBroken` を立てる。下の保存し直しまで含めて IndexedDB がメモリと同じ内容に
+   なったら下ろす。保存の失敗や途中の終了では記録が残り、中身と最後の同期コミットが食い違いうるキャッシュは、次の起動で
+   マージも無人の自動 Push もしない。そのうえで、マージ結果を **先に IndexedDB へ保存して待つ**。失敗したら SHA・ベースライン・ストアを一切進めずに `failed(save)`（保存失敗の文言で知らせる）。
    SHA を先に進めると、保存失敗や強制終了で「SHA は新しいのに中身は古い」状態になり、次の比較で相手の変更を失うため。
    一部だけ保存できた場合や、保存の後でローカルが変わっていた（`changed(local)`）場合は IndexedDB がマージ結果のまま残るので、
    現在のメモリ（ノート・リーフ・ロード済みならアーカイブ）でベストエフォートに保存し直してから返す
 3. ローカルのストア＝マージ結果（保存対象外の仮想ノート配下はそのまま残す）、ベースライン＝リモート、`lastKnownCommitSha`＝リモート SHA、
    `metadata`＝リモートの metadata を await を挟まずに一度に書き換える。`refreshDirtyState()` でローカル側の変更がリモートに対する dirty として残る
+   書き換えた後に、メモリの内容をもう一度 IndexedDB に保存する。2 の保存を待つ間に背景化・離脱時の保存（#325）や自動保存が反映前の
+   メモリを書くと、SHA だけが進んで中身が古いキャッシュになり、次の起動でリモートの変更を黙って巻き戻せるため
 4. 開いているペインのノート/リーフは新しいオブジェクトに差し替え、本文が変わったリーフはエディタへ流す。開いていたものがマージで消えた場合は Pull と同じく URL から復元する
 
 経路ごとの続き:
 
-- **Push**: 反映後に Push をやり直す（stale 判定から通常どおり）。`changed` のときもやり直し、再帰した Push の stale 判定で比較とダイアログがもう一度出る。リモート確認自体に失敗したら何もせず終える
-- **Pull**: 反映で Pull を完了する（`isPullCompleted = true`。全件の取り直しはしない）。ローカル側の変更は未 Push のまま残り、通常の Push / auto-push で送られる。`changed` のときは最初からやり直す
+- **Push**: 反映後に Push をやり直す（stale 判定から通常どおり）。リモート確認や保存に失敗したら何もせず終える
+- **Pull**: 反映で Pull を完了する（`isPullCompleted = true`。全件の取り直しはしない）。ローカル側の変更は未 Push のまま残り、通常の Push / auto-push で送られる
+
+pull-dirty の比較中は UI をロックしないので編集できる。その間の編集は上記の確認で検出してやり直す。
+開いているエディタは本文を差し替えるだけで開き直さない。カーソルは文字位置のまま（新しい長さに収める）なので、
+カーソルより前にリモートの行が増減すると、見た目の位置はずれる。
+この差し替えの後、そのエディタの**取り消し履歴を作り直す**（`syncLeafEditors(..., { undoable: false })`。CodeMirror の `history` を
+`Compartment` に入れ、一度外して入れ直す）。取り消せると本文がマージ前に戻り、基準はリモートに進んでいるので、次の Push が競合にならずに
+リモート側の変更を消すため。差し替えを履歴に入れないだけだと、それより前の履歴が全置換を通して写像され、取り消し・やり直しで別の位置に
+文字が混ざる。本文が変わったリーフでは、それより前の入力は取り消しもやり直しもできない（反映後の入力は取り消せる）。本文が変わらないリーフの
+履歴は残る。
 
 キャンセル・比較失敗・反映前のリモート確認失敗・保存失敗ではストア・ベースライン・SHA を書き換えない（IndexedDB は上記のとおりメモリの内容に戻す）。反映後の Push が失敗しても、マージ結果は dirty として手元に残る。
 
 テスト: `three-way-merge.test.ts`（diff3・ノート/リーフ単位）、`snapshot.test.ts`、`conflict-merge.test.ts`（比較・反映・比較後の変化）、
-`conflict-dialog.test.ts`（表示）、`conflict-resolve.test.ts`（4経路で同じ比較・マージ・判定不能の扱い）、`git.test.ts`（Push / Pull / 起動時の続き）。
+`conflict-dialog.test.ts`（表示）、`conflict-resolve.test.ts`（4経路で同じ自動マージ・ダイアログ・上限・通知の扱い）、`MarkdownEditor-merge-undo.dom.test.ts`（取り消し履歴）、`git.test.ts`（Push / Pull / 起動時の続き）。
 
 ## 自動Push処理
 
@@ -448,7 +560,7 @@ base が `untracked` と判定されて毎回マージ不可になる（既存�
 
 ### stale判定の preflight 一本化（#235）
 
-以前は auto-push 側でも自前の stale check + 衝突ダイアログを実行してから `pushToGitHub()` を呼んでいたが、「Pushでリモートを上書き」を選んでも preflight が再び同じ stale を検知して**同一ダイアログが2連続で表示**され、GitHub Refs API の二重呼び出しにもなっていた。現在は `pushToGitHub({ abortIfStaleCheckFailed: true })` の1呼び出しに一本化し、stale 判定・push-in-flight 救済・衝突ダイアログ（選択肢と診断情報を含む）はすべて preflight 側が担う。`abortIfStaleCheckFailed: true` は無人発火用のオプションで、`check_failed`（オフライン等）のときは Push を強行せず静かに中止する（旧実装の「静かにスキップ」挙動を維持）。
+以前は auto-push 側でも自前の stale check + 衝突ダイアログを実行してから `pushToGitHub()` を呼んでいたが、「Pushでリモートを上書き」を選んでも preflight が再び同じ stale を検知して**同一ダイアログが2連続で表示**され、GitHub Refs API の二重呼び出しにもなっていた。現在は `pushToGitHub({ unattended: true })` の1呼び出しに一本化し、stale 判定・push-in-flight 救済・衝突ダイアログ（選択肢と診断情報を含む）はすべて preflight 側が担う。`unattended: true` は無人発火を表すオプションで、`check_failed`（オフライン等）のときは Push を強行せず静かに中止する（旧実装の「静かにスキップ」挙動を維持）。
 
 タイマー（`resetAutoPushTimer()`）は Push 試行の**前に**リセットする。preflight のダイアログでキャンセルされたり Push が失敗して dirty のまま残っても、1秒ごとの再発火にならず次の試行は42秒後になる（旧実装の cancel / check_failed 時と同じ間隔）。
 
@@ -465,7 +577,7 @@ flowchart TD
     Sync -->|No| First{初回Pull完了?}
     First -->|No| Skip
     First -->|Yes| Reset[タイマーリセット]
-    Reset --> Push[pushToGitHub<br/>abortIfStaleCheckFailed: true]
+    Reset --> Push[pushToGitHub<br/>unattended: true]
     Push --> Note[stale判定・救済・衝突ダイアログは<br/>preflight側で実施 #235]
     Note --> End[完了]
 ```
@@ -1272,7 +1384,7 @@ export function resetForRepoSwitch(): void {
 `isPushing.value = true` の状態で実行する。PaneView のガラス効果オーバーレイで編集不可。
 
 1. `flushAllEditors()` → `tick()` → `flushPendingSaves()`（IME / 自動保存の確定）
-2. `executeStaleCheck()` でリモート差分を確認（`check_failed` + `abortIfStaleCheckFailed` オプション時は中止。#235）
+2. `executeStaleCheck()` でリモート差分を確認（`check_failed` + `unattended` 指定時は中止。#235）
 3. stale ならまず push-in-flight 救済（`tryRescueStalePush`）を試し、不成立なら 3 択ダイアログ（push / pull / cancel）（#235）
 4. **送信用 snapshot を JSON deep clone（`JSON.parse(JSON.stringify(...))`）で固定** — `notes` / `leaves` / `metadata` / archive 系すべて（`structuredClone` を使わない理由は `git.ts` のコメント参照: Svelte 5 の `$state` proxy が DataCloneError を投げる経路がある）
 5. `setPushInFlightAt(Date.now())`（設定した stamp を控えておく。#235）

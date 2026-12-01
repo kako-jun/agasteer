@@ -259,10 +259,6 @@ export interface WorldMergeResult {
   /** 競合が無いときのマージ結果（競合があるときは null） */
   merged: WorldSnapshot | null
   conflicts: MergeConflict[]
-  /** base からローカルで変わったノート/リーフの数 */
-  localChangeCount: number
-  /** base からリモートで変わったノート/リーフの数 */
-  remoteChangeCount: number
 }
 
 function noteFolder(noteId: string | undefined, notes: readonly Note[]): string {
@@ -303,15 +299,6 @@ function leafEdited(a: Leaf, b: Leaf): boolean {
   )
 }
 
-/** 件数表示用: 並び順だけの変更も「変更」として数える（0件表示にしない） */
-function noteChanged(a: Note, b: Note): boolean {
-  return noteEdited(a, b) || a.order !== b.order
-}
-
-function leafChanged(a: Leaf, b: Leaf): boolean {
-  return leafEdited(a, b) || a.order !== b.order
-}
-
 /**
  * 名前用の pick3。比較は正規化したキーで行い、採る値は元の名前（ローカルの表記を優先）。
  */
@@ -333,22 +320,6 @@ function pick3<T>(base: T, local: T, remote: T): { value: T; conflict: boolean }
   if (local === remote || remote === base) return { value: local, conflict: false }
   if (local === base) return { value: remote, conflict: false }
   return { value: local, conflict: true }
-}
-
-function countChanges<T extends { id: string }>(
-  base: readonly T[],
-  side: readonly T[],
-  edited: (a: T, b: T) => boolean
-): number {
-  const baseMap = new Map(base.map((x) => [x.id, x]))
-  const sideIds = new Set(side.map((x) => x.id))
-  let count = 0
-  for (const x of side) {
-    const b = baseMap.get(x.id)
-    if (!b || edited(b, x)) count++
-  }
-  for (const b of base) if (!sideIds.has(b.id)) count++
-  return count
 }
 
 /**
@@ -574,12 +545,6 @@ export function mergeWorld(
           }
         : null,
     conflicts,
-    localChangeCount:
-      countChanges(base.notes, local.notes, noteChanged) +
-      countChanges(base.leaves, local.leaves, leafChanged),
-    remoteChangeCount:
-      countChanges(base.notes, remote.notes, noteChanged) +
-      countChanges(base.leaves, remote.leaves, leafChanged),
   }
 }
 

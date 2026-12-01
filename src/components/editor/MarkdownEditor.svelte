@@ -104,6 +104,9 @@
   let keymap: any
   let defaultKeymap: any
   let history: any
+  // #321: 取り消し履歴を作り直せるように Compartment に入れる
+  let Compartment: any
+  let historyCompartment: any
   let historyKeymap: any
   let markdown: any
   let basicSetup: any
@@ -309,7 +312,13 @@
   // CodeMirrorモジュールを動的ロード
   async function loadCodeMirror() {
     const [
-      { EditorState: ES, StateEffect: SE, StateField: SF, EditorSelection: ESel },
+      {
+        EditorState: ES,
+        Compartment: Comp,
+        StateEffect: SE,
+        StateField: SF,
+        EditorSelection: ESel,
+      },
       {
         EditorView: EV,
         keymap: km,
@@ -340,6 +349,8 @@
     ])
 
     EditorState = ES
+    Compartment = Comp
+    historyCompartment = new Compartment()
     EditorView = EV
     EditorSelection = ESel
     StateEffect = SE
@@ -536,7 +547,7 @@
       // ネイティブの範囲選択が段落境界で強制解除されるバグがある
       ...(/android/i.test(navigator.userAgent) ? [] : [highlightActiveLine()]),
       markdown(),
-      history(),
+      historyCompartment.of(history()),
       keymap.of([...defaultKeymap, ...historyKeymap]),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
@@ -811,6 +822,13 @@
     }
   }
 
+  /** 履歴の状態は、構成から一度外して入れ直すと空になる */
+  function clearHistory() {
+    if (!editorView) return
+    editorView.dispatch({ effects: historyCompartment.reconfigure([]) })
+    editorView.dispatch({ effects: historyCompartment.reconfigure(history()) })
+  }
+
   function updateEditorContent(newContent: string) {
     if (!editorView) return
 
@@ -846,7 +864,12 @@
     // 注意: isDirtyはリセットしない（Push成功時のみリセットされる）
   }
 
-  function applyExternalContent(newContent: string) {
+  // undoable=false は自動マージの反映（#321）。反映後に取り消し履歴を作り直す。差し替えを履歴に
+  // 入れないだけだと、取り消しでマージ前に戻れなくなる代わりに、それより前の履歴が全置換を
+  // 通して写像され、取り消し・やり直しで別の位置に文字が混ざる。
+  // IME 変換中の保留（下の pendingExternalContent）には引き継がない: 本文が変わるリーフを
+  // 変換中の場合、マージは反映されない
+  function applyExternalContent(newContent: string, options: { undoable?: boolean } = {}) {
     if (!editorView) return
     if (editorView.state.doc.toString() === newContent) return
     if (isComposing || editorView.composing || pendingCompositionChange) {
@@ -856,6 +879,7 @@
     isApplyingExternalContent = true
     try {
       updateEditorContent(newContent)
+      if (options.undoable === false) clearHistory()
     } finally {
       isApplyingExternalContent = false
     }
@@ -924,7 +948,10 @@
   // #186: push 直前に全エディタの IME composition を flush するためのレジストリ登録用。
   // unregister 時に「自分が登録した関数」と一致確認するため、関数参照を保持しておく。
   const flushForRegistry = () => flushPendingCompositionChange(editorView)
-  const leafSyncHandle = { applyExternalContent }
+  const leafSyncHandle = {
+    applyExternalContent,
+    isComposing: () => isComposing || !!editorView?.composing || pendingCompositionChange,
+  }
 
   onMount(async () => {
     await loadCodeMirror()

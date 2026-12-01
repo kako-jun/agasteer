@@ -48,6 +48,10 @@ vi.mock('../data/storage', async (importOriginal) => {
     loadLeaves: mocks.loadLeaves,
     getPersistedCommitSha: mocks.getPersistedCommitSha,
     getPersistedLastPulledPushCount: mocks.getPersistedLastPulledPushCount,
+    getPersistedCacheState: (repo: string) => ({
+      pulledOnce: repo !== 'repoUnknown',
+      cacheBroken: repo === 'repoIncomplete',
+    }),
   }
 })
 
@@ -92,6 +96,35 @@ function deferred<T = void>() {
   })
   return { promise, resolve }
 }
+
+describe('rehydrate で読み込んだキャッシュの状態 (#321)', () => {
+  it('切替先のキャッシュの記録を、このタブのメモリの状態にする（前のリポの状態は持ち越さない）', async () => {
+    const { isLocalIncomplete } = await import('./local-completeness')
+    mocks.setCurrentRepo.mockImplementation(async () => {})
+    mocks.loadNotes.mockResolvedValue([])
+    mocks.loadLeaves.mockResolvedValue([])
+    mocks.getPersistedMetadata.mockResolvedValue(null)
+
+    await rehydrateForRepo('repoIncomplete')
+    expect(isLocalIncomplete()).toBe(true)
+
+    await rehydrateForRepo('repoComplete')
+    expect(isLocalIncomplete()).toBe(false)
+  })
+
+  it('記録の無いキャッシュのリポに切り替えると「分からない」になる', async () => {
+    const { getLocalCompleteness } = await import('./local-completeness')
+    mocks.setCurrentRepo.mockImplementation(async () => {})
+    mocks.loadNotes.mockResolvedValue([])
+    mocks.loadLeaves.mockResolvedValue([])
+    mocks.getPersistedMetadata.mockResolvedValue(null)
+
+    await rehydrateForRepo('repoComplete')
+    expect(getLocalCompleteness()).toBe('complete')
+    await rehydrateForRepo('repoUnknown')
+    expect(getLocalCompleteness()).toBe('unknown')
+  })
+})
 
 describe('rehydrateForRepo の直列化 (#297)', () => {
   // #297: rehydrateInFlight / nextRehydrateKey は rehydrate.svelte.ts のモジュール

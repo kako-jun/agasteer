@@ -79,7 +79,9 @@ import {
   setCurrentRepo,
   syncRepoNameCache,
   getPushInFlightAt,
+  getPersistedCacheState,
 } from './data'
+import { resetLocalCompleteness } from './stores/local-completeness'
 import { shouldUseStartupCache, type PersistedStartupCache } from './startup-cache'
 import {
   applyTheme,
@@ -90,7 +92,7 @@ import {
   showPullToast,
   alertAsync,
 } from './ui'
-// #321: 競合ダイアログは全経路共通の resolveConflict（比較 → ダイアログ → マージ反映）を通す
+// #321: 競合は全経路共通の resolveConflict（比較 → 自動マージ、できなければダイアログ）を通す
 import { resolveConflict, isResolvingConflict } from './actions/conflict-resolve'
 import type { PushToGitHubOptions } from './actions/git'
 import { PUSH_HANG_THRESHOLD_MS, RESUME_RETRY_BACKOFFS_MS } from './sync/constants'
@@ -214,7 +216,7 @@ let _repoChangePending = $state(false)
 // rehydrateForRepo を走らせてから pull を開始するため、ここで待機させる。
 let _pendingRehydrateRepo = $state<string | null>(null)
 // #204/#205: visibility 復帰時に「Push 中ハング」を検出して isPushing を強制解除した場合に立つフラグ。
-// 直後の stale check で push-hang の競合ダイアログ（resolveConflict）を表示するために使う（1 度だけ消費）。
+// 直後の stale check で push-hang の競合解決（resolveConflict）を行うために使う（1 度だけ消費）。
 let _pushHangRecovered = $state(false)
 
 export const appState = {
@@ -433,7 +435,7 @@ export interface AppActionsRegistry {
   resetLeafStats: () => void
   closeMoveModal: () => void
   updateOfflineContent: (content: string) => void
-  pushToGitHub: () => Promise<void>
+  pushToGitHub: (options?: PushToGitHubOptions) => Promise<void>
   pullFromGitHub: (
     isInitialStartup?: boolean,
     onCancel?: () => void | Promise<void>,
@@ -707,12 +709,14 @@ export function initApp(deps: InitAppDeps): () => void {
   // ユーザーアクティビティ検知を初期化（自動保存のデバウンス用）
   const cleanupActivityDetection = initActivityDetection()
   // #325: 背景化・離脱時の保存。Pull の取得中、リポ切替中、Pull が失敗してストアを
-  // 空にした状態では、ノート/リーフのキャッシュを書き換えない
+  // 空にした状態では、ノート/リーフのキャッシュを書き換えない。
+  // #321: Pull のロック中でも競合の解決中はキャッシュを消す前で、ストアは揃っている
+  // （起動時の比較の間は編集できるので、離脱時にも保存する）
   const cleanupLeaveSave = setupLeaveSave(
     () =>
       appState.isFirstPriorityFetched &&
       !isRehydrating() &&
-      !(isPulling.value && !appState.isPullCompleted)
+      !(isPulling.value && !appState.isPullCompleted && !isResolvingConflict())
   )
 
   // PWAインストールプロンプト（A2HS）
@@ -840,6 +844,8 @@ export function initApp(deps: InitAppDeps): () => void {
         await flushPendingSaves()
         return {
           wasDirty: getPersistedDirtyFlag(),
+          // 記録は内容より先に読む（読み込み中の他のタブの Pull の成功を、古い内容に適用しない）
+          ...getPersistedCacheState(settings.value.repoName),
           notes: await loadNotes(),
           leaves: await loadLeaves(),
           metadata: await getPersistedMetadata(),
@@ -859,6 +865,12 @@ export function initApp(deps: InitAppDeps): () => void {
       ): Promise<number> => {
         notes.value = cache.notes
         leaves.value = cache.leaves
+        // #321: このタブのメモリの状態を、読み込んだキャッシュに合わせる。metadata が無いのに
+        // リーフがある場合も欠けとして扱う（既定の metadata でマージすると Priority バッジが消える）
+        resetLocalCompleteness({
+          pulledOnce: !!cache.pulledOnce,
+          cacheBroken: !!cache.cacheBroken || (cache.metadata === null && cache.leaves.length > 0),
+        })
         // #168: pull スキップ経路でホーム右下のリーフ数・文字数が 0 のままに
         // ならないよう、pull 完了経路と同じ集計をここで通す。
         leafStatsStore.rebuild(cache.leaves, cache.notes)
@@ -934,7 +946,7 @@ export function initApp(deps: InitAppDeps): () => void {
         // stale チェックは既に実行済みなら pullFromGitHub に渡して再取得を省略（#158）
         // #321: 前回の未 Push の変更（dirty なキャッシュ）があるときは、先にストアへ読み込んで
         // から Pull を始める。起動時の確認ダイアログでも他の経路と同じく、ローカルとリモートを
-        // 比較して「両方の変更をマージして解決する」を出せるようにするため。キャンセル時は
+        // 比較して自動マージできるようにするため。ダイアログでのキャンセル時は
         // 読み込み済みなのでそのまま操作可能（従来のキャンセル時の読み込みと同じ状態）。
         // URL からの画面復元はここではしない（アーカイブ URL だと比較の前にアーカイブを
         // 読み込んでしまうため）。解決後に、キャンセルなら下の onCancel、マージなら Pull 成功と
@@ -1083,8 +1095,8 @@ export function initApp(deps: InitAppDeps): () => void {
   /**
    * #205: Push ハング復旧後にリモートが進んでいた場合、共通の競合ダイアログで判断を仰ぐ。
    * stale-push と同じ並び（pull primary / push secondary / cancel）。
-   * #321: 他の経路と同じ resolveConflict（3方向比較 → マージ可能ならマージを先頭 → 反映）を通す。
-   * マージを反映したら（比較後に変化があった場合も）Push をやり直す（stale-push と同じ）。
+   * #321: 他の経路と同じ resolveConflict（3方向比較 → 自動マージ、できなければダイアログ）を通す。
+   * 自動マージしたら Push をやり直す（stale-push と同じ）。
    * cancel/null・反映失敗は何もしない（applyStaleResult で立てた赤バッジに任せる）。
    */
   // push-hang の解決中（ロックを取ってから解放するまで）。resolveConflict 自身の
@@ -1114,13 +1126,14 @@ export function initApp(deps: InitAppDeps): () => void {
     isPushing.value = true
     resolvingPushHang = true
     let resolution: Awaited<ReturnType<typeof resolveConflict>>
+    const attempts = { used: 0 }
     try {
       resolution = await resolveConflict({
         kind: 'push-hang',
         staleResult,
         localPushCount: metadata.value.pushCount,
         settings: settings.value,
-        toast: (message, variant) => showPushToast(message, variant),
+        attempts,
       })
     } finally {
       // Push / Pull を呼ぶ前に必ず解放する（それぞれが自分でロックを取る）
@@ -1129,8 +1142,11 @@ export function initApp(deps: InitAppDeps): () => void {
     }
     if (resolution === 'pull') {
       await deps.pullFromGitHub(false)
-    } else if (resolution === 'push' || resolution === 'merged' || resolution === 'recompare') {
+    } else if (resolution === 'push') {
       await deps.pushToGitHub()
+    } else if (resolution === 'merged') {
+      // 誰も操作していないので、状態を確認できないときは Push を強行しない
+      await deps.pushToGitHub({ unattended: true, autoMergeCount: attempts.used })
     }
   }
 
@@ -1341,7 +1357,7 @@ export function initApp(deps: InitAppDeps): () => void {
         try {
           // 無人発火なので check_failed（オフライン等）では Push を強行しない
           // （旧実装の「静かにスキップ」を明示オプションで維持）
-          await deps.pushToGitHub({ abortIfStaleCheckFailed: true })
+          await deps.pushToGitHub({ unattended: true })
         } catch (e) {
           // pushToGitHub は想定外エラーを rethrow する設計（actions/git.ts）。
           // auto-push は fire-and-forget のため unhandledrejection にしない。

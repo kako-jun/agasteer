@@ -13,8 +13,15 @@ import type { Pane } from '../navigation'
  */
 const flushers = new Map<Pane, () => void>()
 
+export interface ExternalContentOptions {
+  undoable?: boolean
+}
+
 interface LeafEditorSyncHandle {
-  applyExternalContent: (content: string) => void
+  /** undoable=false は取り消し（Ctrl+Z）の対象にしない反映 */
+  applyExternalContent: (content: string, options?: ExternalContentOptions) => void
+  /** IME 変換中（確定した内容がまだストアに届いていない状態を含む）か */
+  isComposing?: () => boolean
 }
 
 const leafEditorSyncHandles = new Map<Pane, { leafId: string; handle: LeafEditorSyncHandle }>()
@@ -67,16 +74,29 @@ export function unregisterLeafEditorSync(
   leafEditorSyncHandles.delete(pane)
 }
 
-export function syncLeafEditors(leafId: string, content: string, sourcePane?: Pane): void {
+export function syncLeafEditors(
+  leafId: string,
+  content: string,
+  sourcePane?: Pane,
+  options?: ExternalContentOptions
+): void {
   for (const [pane, registration] of leafEditorSyncHandles) {
     if (registration.leafId !== leafId) continue
     if (sourcePane !== undefined && pane === sourcePane) continue
     try {
-      registration.handle.applyExternalContent(content)
+      if (options) registration.handle.applyExternalContent(content, options)
+      else registration.handle.applyExternalContent(content)
     } catch (e) {
       console.error('[editor-registry] leaf sync failed for pane', pane, e)
     }
   }
+}
+
+/** IME 変換中のエディタが開いているリーフの ID（#321: 自動マージの反映を見送る判定に使う） */
+export function getComposingLeafIds(): string[] {
+  return [...leafEditorSyncHandles.values()]
+    .filter((registration) => registration.handle.isComposing?.() === true)
+    .map((registration) => registration.leafId)
 }
 
 export function getActiveEditorPane(doc: Document = document): Pane | null {

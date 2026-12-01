@@ -1,43 +1,55 @@
 /**
- * 競合ダイアログが出る全経路（stale-push / pull-dirty / startup-dirty / push-hang）の共通入口（#321）
+ * 競合の全経路（stale-push / pull-dirty / startup-dirty / push-hang）の共通入口（#321）
  *
- * 3方向比較（conflict-merge.ts）→ ダイアログ（conflict-dialog.ts）→ マージ反映、を1か所で行う。
+ * 3方向比較（conflict-merge.ts）を行い、安全にマージできるなら、削除を含んでいても聞かずに反映して
+ * トーストで知らせる。競合・判定不能のときだけダイアログ（conflict-dialog.ts）で選んでもらう。
  * 経路ごとの続き（再 Push / Pull 完了 / やり直し）は呼び出し側が結果を見て決める。
  */
 
 import type { Settings, StaleCheckResult } from '../types'
 import { get } from 'svelte/store'
 import { _ } from '../i18n'
+import { showPullToast } from '../ui'
+import { executeStaleCheck, lastKnownCommitSha } from '../stores'
+import { MERGE_MAX_AUTO_ATTEMPTS } from '../sync/constants'
+import { recordDiag } from '../diagnostics/record'
 import { showConflictDialog, type ConflictDialogKind } from './conflict-dialog'
-import { analyzeConflictMerge, applyConflictMerge } from './conflict-merge'
+import { analyzeConflictMerge, applyConflictMerge, type MergeAnalysis } from './conflict-merge'
 
 /**
- * 競合ダイアログの結果。経路ごとの続き（再 Push / Pull 完了 など）は呼び出し側が決める。
- * - `merged`: マージを反映した（ローカルの変更はリモートに対する dirty として残る）
- * - `recompare`: 比較後にリモート/ローカルが変わったので反映しなかった（最初からやり直す）
+ * 競合の解決の結果。経路ごとの続き（再 Push / Pull 完了 など）は呼び出し側が決める。
+ * - `merged`: 自動マージを反映した（ローカルの変更はリモートに対する dirty として残る）
  * - `mergeFailed`: 反映前のリモート確認か保存に失敗した（ストア・SHA は進めていない）
- * - `pull` / `push` / `cancel`: 従来の選択肢（cancel は null＝モーダル外クリックも含む）
+ * - `pull` / `push` / `cancel`: ダイアログの選択（cancel は null＝モーダル外クリックも含む）
  */
-export type ConflictResolution = 'merged' | 'recompare' | 'mergeFailed' | 'pull' | 'push' | 'cancel'
+export type ConflictResolution = 'merged' | 'mergeFailed' | 'pull' | 'push' | 'cancel'
 
 export interface ResolveConflictParams {
   kind: ConflictDialogKind
   staleResult: StaleCheckResult | undefined
   localPushCount: number
   settings: Settings
-  /** 起動時の確認など、従来の「Push」を出さない経路（マージは出る） */
+  /** 起動時の確認など、「Push」を出さない経路 */
   disablePush?: boolean
-  /** 結果の通知（経路ごとにトーストの出し先が違う） */
-  toast: (message: string, variant: 'success' | 'error' | '') => void
+  /**
+   * この同期の中で自動の反映を試した回数（上限の判定に使う）。試すたびに増やすので、
+   * 呼び出し元は反映後の再 Push にこの値を引き継ぐ
+   */
+  attempts?: { used: number }
+  /** 無人の自動 Push から。同じ反映失敗が続く間は、同じ通知を出し直さない */
+  unattended?: boolean
 }
 
-/**
- * 競合ダイアログが出る全経路（stale-push / pull-dirty / startup-dirty / push-hang）で
- * 同じ手順を通す: 3方向比較 → ダイアログ（マージ可能ならマージを先頭）→ 選ばれたら反映。
- * 判定できないときだけ理由を出して従来の選択肢になる（経路ごとの特例は持たない）。
- */
 /** 実行中の resolveConflict の数（通常は 0 か 1） */
 let resolvingCount = 0
+
+/** 直前に通知した反映失敗（リモート SHA と理由）。成功かダイアログで忘れる */
+let lastNotifiedFailure: string | null = null
+
+/** 別の経路（通常の Pull / Push）が成功した。次の反映失敗はまた知らせる */
+export function forgetNotifiedMergeFailure(): void {
+  lastNotifiedFailure = null
+}
 
 /**
  * 競合の解決中（比較・ダイアログ・マージ反映の間）か。visibility 復帰時のハング検出などが、
@@ -56,34 +68,54 @@ export async function resolveConflict(params: ResolveConflictParams): Promise<Co
   }
 }
 
+/**
+ * 競合の全経路で同じ手順を通す: 3方向比較 → マージ可能なら反映。
+ * 比較の後に変化があれば stale 判定からやり直す。自動の試行が上限に達したら、
+ * 変更を捨てないようダイアログ（理由つき・従来の選択肢）に戻す。
+ */
 async function resolve(params: ResolveConflictParams): Promise<ConflictResolution> {
   const $_ = get(_)
-  const analysis = await analyzeConflictMerge(params.staleResult, params.settings)
-  const dialogParams = {
-    kind: params.kind,
-    staleResult: params.staleResult,
-    localPushCount: params.localPushCount,
-    settings: params.settings,
-    merge: analysis,
-    disablePush: params.disablePush === true,
-  }
-  const choice = await showConflictDialog(dialogParams as Parameters<typeof showConflictDialog>[0])
-  if (choice === 'merge' && analysis.status === 'mergeable') {
+  let staleResult = params.staleResult
+  const attempts = params.attempts ?? { used: 0 }
+  let analysis: MergeAnalysis = await analyzeConflictMerge(staleResult, params.settings)
+
+  while (analysis.status === 'mergeable' && attempts.used < MERGE_MAX_AUTO_ATTEMPTS) {
+    attempts.used++
     const applied = await applyConflictMerge(analysis.plan, params.settings)
+    recordDiag('auto-merge', { dialogKind: params.kind, result: applied.status })
     if (applied.status === 'applied') {
-      params.toast($_('modal.mergeDone'), 'success')
+      lastNotifiedFailure = null
+      if (analysis.plan.changesLocal) showPullToast($_('modal.mergeDone'), 'success')
       return 'merged'
     }
-    if (applied.status === 'changed') {
-      params.toast($_('modal.mergeRecompare'), '')
-      return 'recompare'
+    if (applied.status === 'failed') {
+      const failure = `${analysis.plan.remoteSha}:${applied.reason}`
+      if (!(params.unattended && failure === lastNotifiedFailure)) {
+        showPullToast(
+          $_(applied.reason === 'save' ? 'modal.mergeSaveFailed' : 'modal.mergeApplyFailed'),
+          'error'
+        )
+      }
+      lastNotifiedFailure = failure
+      return 'mergeFailed'
     }
-    params.toast(
-      $_(applied.reason === 'save' ? 'modal.mergeSaveFailed' : 'modal.mergeApplyFailed'),
-      'error'
-    )
-    return 'mergeFailed'
+    // changed: 比較後にリモート/ローカルが変わった。stale 判定からやり直す
+    staleResult = await executeStaleCheck(params.settings, lastKnownCommitSha.value)
+    analysis = await analyzeConflictMerge(staleResult, params.settings)
   }
+
+  lastNotifiedFailure = null
+  const choice = await showConflictDialog({
+    kind: params.kind,
+    staleResult,
+    localPushCount: params.localPushCount,
+    settings: params.settings,
+    merge:
+      analysis.status === 'mergeable'
+        ? { status: 'unavailable', reason: 'keepsChanging' }
+        : analysis,
+    disablePush: params.disablePush === true,
+  } as Parameters<typeof showConflictDialog>[0])
   if (choice === 'pull') return 'pull'
   if (choice === 'push' && params.disablePush !== true) return 'push'
   return 'cancel'

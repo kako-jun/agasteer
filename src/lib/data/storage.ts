@@ -80,12 +80,27 @@ const defaultGlobalState: GlobalState = {
 }
 
 /**
+ * キャッシュの状態（#321）。独立した2つの真偽値で、記録が無ければどちらも false。
+ * - pulledOnce: Pull で全件がそろったことがある。Pull の成功だけで立つ
+ * - cacheBroken: 欠けうる。Pull がキャッシュを消す直前と、キャッシュの保存の失敗で立ち、
+ *   全件を保存し直せたら下ろす
+ */
+export interface CacheState {
+  pulledOnce: boolean
+  cacheBroken: boolean
+}
+
+/**
  * リポジトリ単位の永続化状態
  */
 export interface PerRepoState {
   isDirty: boolean
   lastKnownCommitSha?: string | null // 最後に同期したリモートHEAD commit SHA（stale検出用）
   pushInFlightAt?: number // Push API呼び出し中のタイムスタンプ（スリープによるレスポンス消失検出用）
+  /** Pull で全件がそろったことがある（#321。CacheState） */
+  pulledOnce?: boolean
+  /** IndexedDB のキャッシュが欠けうる（#321。CacheState） */
+  cacheBroken?: boolean
   lastPulledPushCount?: number // 直近同期済みの pushCount（skip 起動時の統計復元用）
 }
 
@@ -452,6 +467,60 @@ export function getPersistedDirtyFlag(): boolean {
  */
 export function setPersistedDirtyFlag(isDirty: boolean): void {
   updateCurrentRepoState({ isDirty })
+}
+
+/**
+ * キャッシュの状態（#321。CacheState）。
+ * 書く側は、Pull の途中で設定上のリポが切り替わっても別のリポに記録しないよう、リポ名を明示して渡す。
+ */
+export function getPersistedCacheState(repoName: string): CacheState {
+  const state = repoName ? getPerRepoState(repoName) : undefined
+  return {
+    pulledOnce: state?.pulledOnce === true,
+    cacheBroken: state?.cacheBroken === true,
+  }
+}
+
+export function setPersistedCacheBroken(repoName: string, cacheBroken: boolean): void {
+  if (!repoName) return
+  setPerRepoState(repoName, { cacheBroken })
+}
+
+export function setPersistedPulledOnce(repoName: string): void {
+  if (!repoName) return
+  setPerRepoState(repoName, { pulledOnce: true })
+}
+
+/**
+ * キャッシュの保存に失敗した。中身が古いまま最後の同期コミットだけが進みうるので「欠けうる」と記録する。
+ * 記録も書けない場合（localStorage が満杯など）はログだけ残し、保存の失敗はそのまま呼び出し元へ返す。
+ * 一度下ろした記録（false）を true にする書き込みは値が短くなるので、満杯でも通る
+ */
+function recordCacheSaveFailure(repoName: string | null): void {
+  if (!repoName) return
+  try {
+    setPersistedCacheBroken(repoName, true)
+  } catch (error) {
+    console.error('Failed to record the cache save failure:', error)
+  }
+}
+
+/**
+ * 現在の DB の1つの store を全件置き換える。失敗したら「欠けうる」と記録する。
+ * 記録するリポは、保存先の DB のもの（リポ切替の保留中は、設定のリポ名と食い違う）
+ */
+async function saveCacheStore<T extends { id: string }>(
+  storeName: string,
+  items: T[]
+): Promise<void> {
+  const repoName = currentDbRepoKey ?? currentRepoKey()
+  try {
+    const db = await getCurrentDb()
+    await replaceAllInStore<T>(db, storeName, items)
+  } catch (error) {
+    recordCacheSaveFailure(repoName)
+    throw error
+  }
 }
 
 /**
@@ -903,8 +972,7 @@ export async function loadLeaves(): Promise<Leaf[]> {
  */
 export async function saveLeaves(newLeaves: Leaf[]): Promise<void> {
   try {
-    const db = await getCurrentDb()
-    await replaceAllInStore<Leaf>(db, LEAVES_STORE, newLeaves)
+    await saveCacheStore<Leaf>(LEAVES_STORE, newLeaves)
   } catch (error) {
     console.error('Failed to save leaves to IndexedDB:', error)
     throw error
@@ -931,8 +999,7 @@ export async function loadNotes(): Promise<Note[]> {
  */
 export async function saveNotes(notes: Note[]): Promise<void> {
   try {
-    const db = await getCurrentDb()
-    await replaceAllInStore<Note>(db, NOTES_STORE, notes)
+    await saveCacheStore<Note>(NOTES_STORE, notes)
   } catch (error) {
     console.error('Failed to save notes to IndexedDB:', error)
     throw error
@@ -971,8 +1038,7 @@ export async function loadArchiveLeaves(): Promise<Leaf[]> {
  */
 export async function saveArchiveLeaves(newLeaves: Leaf[]): Promise<void> {
   try {
-    const db = await getCurrentDb()
-    await replaceAllInStore<Leaf>(db, ARCHIVE_LEAVES_STORE, newLeaves)
+    await saveCacheStore<Leaf>(ARCHIVE_LEAVES_STORE, newLeaves)
   } catch (error) {
     console.error('Failed to save archive leaves to IndexedDB:', error)
     throw error
@@ -998,8 +1064,7 @@ export async function loadArchiveNotes(): Promise<Note[]> {
  */
 export async function saveArchiveNotes(notes: Note[]): Promise<void> {
   try {
-    const db = await getCurrentDb()
-    await replaceAllInStore<Note>(db, ARCHIVE_NOTES_STORE, notes)
+    await saveCacheStore<Note>(ARCHIVE_NOTES_STORE, notes)
   } catch (error) {
     console.error('Failed to save archive notes to IndexedDB:', error)
     throw error

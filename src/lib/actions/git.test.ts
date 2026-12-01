@@ -55,6 +55,9 @@ const appState = vi.hoisted(() => ({
   pendingRehydrateRepo: null as string | null,
 }))
 
+const diagnostics = vi.hoisted(() => ({ recordDiag: vi.fn() }))
+vi.mock('../diagnostics/record', () => ({ recordDiag: diagnostics.recordDiag }))
+
 const mocks = vi.hoisted(() => ({
   choiceAsync: vi.fn(),
   confirmAsync: vi.fn(),
@@ -100,6 +103,11 @@ const mocks = vi.hoisted(() => ({
   // #297 S-c: 同期中にリポ切替された場合、予約 pull 開始前に呼ばれる
   rehydrateForRepo: vi.fn(async () => {}),
   restoreStateFromUrl: vi.fn(async () => {}),
+  getPersistedCacheState: vi.fn((_repo: string) => ({ pulledOnce: true, cacheBroken: false })),
+  setPersistedCacheBroken: vi.fn((_repo: string, _value: boolean) => {}),
+  setPersistedPulledOnce: vi.fn((_repo: string) => {}),
+  saveArchiveNotes: vi.fn(),
+  saveArchiveLeaves: vi.fn(),
 }))
 
 vi.mock('../stores', () => ({
@@ -149,6 +157,11 @@ vi.mock('../data', () => ({
   saveLeaves: mocks.saveLeaves,
   getPushInFlightAt: mocks.getPushInFlightAt,
   setPushInFlightAt: mocks.setPushInFlightAt,
+  getPersistedCacheState: mocks.getPersistedCacheState,
+  setPersistedCacheBroken: mocks.setPersistedCacheBroken,
+  setPersistedPulledOnce: mocks.setPersistedPulledOnce,
+  saveArchiveNotes: mocks.saveArchiveNotes,
+  saveArchiveLeaves: mocks.saveArchiveLeaves,
 }))
 
 vi.mock('../utils', () => ({
@@ -758,7 +771,7 @@ describe('メディア挿入フェーズの待ち合わせ (#254)', () => {
   })
 })
 
-describe('pushToGitHub preflight rescue / abortIfStaleCheckFailed (#235)', () => {
+describe('pushToGitHub preflight rescue / unattended (#235)', () => {
   const staleResult = {
     status: 'stale',
     localCommitSha: 'local-sha',
@@ -823,10 +836,10 @@ describe('pushToGitHub preflight rescue / abortIfStaleCheckFailed (#235)', () =>
     expect(stores.isStale.value).toBe(true)
   })
 
-  it('abortIfStaleCheckFailed: check_failed なら Push を静かに中止する（auto-push の無人スキップ）', async () => {
+  it('unattended: check_failed なら Push を静かに中止する（auto-push の無人スキップ）', async () => {
     mocks.executeStaleCheck.mockResolvedValue(checkFailedResult)
 
-    await pushToGitHub({ abortIfStaleCheckFailed: true })
+    await pushToGitHub({ unattended: true })
 
     expect(mocks.executePush).not.toHaveBeenCalled()
     expect(mocks.choiceAsync).not.toHaveBeenCalled()
@@ -846,22 +859,22 @@ describe('pushToGitHub preflight rescue / abortIfStaleCheckFailed (#235)', () =>
     expect(mocks.choiceAsync).not.toHaveBeenCalled()
   })
 
-  it('abortIfStaleCheckFailed 指定でも up_to_date なら通常どおり Push する', async () => {
+  it('unattended 指定でも up_to_date なら通常どおり Push する', async () => {
     mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
     mocks.executePush.mockResolvedValue(pushSuccessResult)
 
-    await pushToGitHub({ abortIfStaleCheckFailed: true })
+    await pushToGitHub({ unattended: true })
 
     expect(mocks.executePush).toHaveBeenCalledTimes(1)
     expect(mocks.choiceAsync).not.toHaveBeenCalled()
   })
 
-  it('abortIfStaleCheckFailed + stale + 救済成立で、ダイアログなしに Push する（#235 主シナリオ）', async () => {
+  it('unattended + stale + 救済成立で、ダイアログなしに Push する（#235 主シナリオ）', async () => {
     mocks.executeStaleCheck.mockResolvedValue(staleResult)
     mocks.tryRescueStalePush.mockReturnValue(true)
     mocks.executePush.mockResolvedValue(pushSuccessResult)
 
-    await pushToGitHub({ abortIfStaleCheckFailed: true })
+    await pushToGitHub({ unattended: true })
 
     expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mocks.executePush).toHaveBeenCalledTimes(1)
@@ -1908,22 +1921,40 @@ describe('runPendingRepoSyncIfIdle は保留中の rehydrate を先に行って�
   })
 })
 
-describe('競合時の「両方の変更をマージして解決する」 (#321)', () => {
+const { resetLocalCompleteness, getLocalCompleteness, isLocalIncomplete, setLocalCacheBroken } =
+  await import('../stores/local-completeness')
+
+/** このタブ・永続の状態の組（pulledOnce, cacheBroken） */
+const COMPLETE = { pulledOnce: true, cacheBroken: false }
+const UNKNOWN = { pulledOnce: false, cacheBroken: false }
+const BROKEN = { pulledOnce: true, cacheBroken: true }
+const BROKEN_NEVER_PULLED = { pulledOnce: false, cacheBroken: true }
+
+describe('競合時の自動マージ (#321)', () => {
   const stale = {
     status: 'stale' as const,
     localCommitSha: 'local-sha',
     remoteCommitSha: 'remote-sha',
   }
-  const plan = { baseSha: 'local-sha', remoteSha: 'remote-sha' }
-  const mergeable = {
-    status: 'mergeable',
-    plan,
-    localChangeCount: 1,
-    remoteChangeCount: 2,
+  const plan = { baseSha: 'local-sha', remoteSha: 'remote-sha', changesLocal: true }
+  const mergeable = { status: 'mergeable', plan }
+  const conflicts = { status: 'conflicts', conflicts: [] }
+
+  /**
+   * 再 Push を実物につなぐ。回数の引き継ぎが壊れると再帰が止まらないので、
+   * テスト側でも打ち切り、ハングでなく呼び出し回数の失敗にする
+   */
+  function chainPushes() {
+    let depth = 0
+    mocks.pushToGitHub.mockImplementation(async (options) => {
+      if (++depth > 8) return
+      await pushToGitHub(options)
+    })
   }
 
   beforeEach(() => {
     vi.clearAllMocks()
+    resetLocalCompleteness(COMPLETE)
     stores.isPulling.value = false
     stores.isPushing.value = false
     stores.isPushingBackground.value = false
@@ -1942,46 +1973,135 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
     mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'applied' })
   })
 
-  it('Push: マージ可能なら先頭にマージボタンを出し、選ぶと反映してから Push をやり直す', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
-
+  it('Push: マージ可能なら聞かずに反映してから Push をやり直す', async () => {
     await pushToGitHub()
 
     expect(mergeMocks.analyzeConflictMerge).toHaveBeenCalledWith(stale, stores.settings.value)
-    const [, options] = mocks.choiceAsync.mock.calls[0]
-    expect(options.map((o: { value: string }) => o.value)).toEqual([
-      'merge',
-      'pull',
-      'push',
-      'cancel',
-    ])
-    expect(options[0].variant).toBe('primary')
-    expect(options[1].variant).toBe('secondary')
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mergeMocks.applyConflictMerge).toHaveBeenCalledWith(plan, stores.settings.value)
+    // Push の進捗トーストに上書きされないスロットで知らせる
+    expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeDone', 'success')
     // この呼び出しでは送信せず、反映後の再 Push（stale 判定から）に委ねる
     expect(mocks.executePush).not.toHaveBeenCalled()
-    expect(mocks.pushToGitHub).toHaveBeenCalledTimes(1)
+    expect(mocks.pushToGitHub).toHaveBeenCalledExactlyOnceWith({
+      unattended: undefined,
+      autoMergeCount: 1,
+    })
     expect(stores.isPushing.value).toBe(false)
   })
 
-  it('Push: 比較後にリモートが変わっていたら、やり直し（再比較）を知らせて Push をやり直す', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
-    mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'changed', side: 'remote' })
+  it('Push: 自動 Push の再実行は無人の扱いと回数を引き継ぐ', async () => {
+    await pushToGitHub({ unattended: true, autoMergeCount: 1 })
+
+    expect(mocks.pushToGitHub).toHaveBeenCalledExactlyOnceWith({
+      unattended: true,
+      autoMergeCount: 2,
+    })
+  })
+
+  it('Push: 反映後もリモートと競合し続けても、再 Push は上限で止まりダイアログに戻る', async () => {
+    chainPushes()
+    mocks.choiceAsync.mockResolvedValue('cancel')
+
+    await pushToGitHub()
+    await vi.waitFor(() => expect(mocks.choiceAsync).toHaveBeenCalled())
+
+    expect(mergeMocks.applyConflictMerge).toHaveBeenCalledTimes(3)
+    expect(mocks.pushToGitHub).toHaveBeenCalledTimes(3)
+    expect(mocks.executePush).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(stores.isPushing.value).toBe(false))
+    mocks.pushToGitHub.mockReset()
+  })
+
+  it('Push: 比較のやり直しで使った回数も再 Push に引き継ぎ、合わせて 3 回で止まる', async () => {
+    chainPushes()
+    mocks.choiceAsync.mockResolvedValue('cancel')
+    // 1回目の Push: 変化 → 変化 → 反映。以降の Push でも競合し続ける
+    mergeMocks.applyConflictMerge
+      .mockResolvedValueOnce({ status: 'changed', side: 'remote' })
+      .mockResolvedValueOnce({ status: 'changed', side: 'remote' })
+
+    await pushToGitHub()
+    await vi.waitFor(() => expect(mocks.choiceAsync).toHaveBeenCalled())
+
+    expect(mergeMocks.applyConflictMerge).toHaveBeenCalledTimes(3)
+    expect(mocks.pushToGitHub).toHaveBeenCalledExactlyOnceWith({
+      unattended: undefined,
+      autoMergeCount: 3,
+    })
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(stores.isPushing.value).toBe(false))
+    mocks.pushToGitHub.mockReset()
+  })
+
+  it.each([
+    [
+      'Pull',
+      async () => {
+        mocks.getPersistedDirtyFlag.mockReturnValue(false)
+        stores.isDirty.value = false
+        appState.isPullCompleted = false
+        mocks.executePull.mockResolvedValue({
+          success: true,
+          message: 'github.pullOk',
+          variant: 'success',
+          notes: [],
+          leaves: [],
+          metadata: { version: 1, notes: {}, leaves: {}, pushCount: 0 },
+        })
+        await pullFromGitHub(false)
+        stores.isDirty.value = true
+      },
+    ],
+    [
+      'Push',
+      async () => {
+        mocks.executeStaleCheck.mockResolvedValueOnce({ status: 'up_to_date' })
+        mocks.executePush.mockResolvedValue({
+          success: true,
+          message: 'github.pushOk',
+          variant: 'success',
+          commitSha: 'pushed-sha',
+        })
+        await pushToGitHub()
+      },
+    ],
+  ])('別の経路の %s が成功したら、反映失敗の通知の記憶を忘れる', async (_label, succeed) => {
+    mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'failed', reason: 'save' })
+    const notified = () =>
+      mocks.showPullToast.mock.calls.filter((c) => c[0] === 'modal.mergeSaveFailed').length
+    await pushToGitHub({ unattended: true })
+    await pushToGitHub({ unattended: true })
+    const before = notified()
+
+    await succeed()
+    await pushToGitHub({ unattended: true })
+
+    expect(notified()).toBe(before + 1)
+  })
+
+  it('Push: 比較後に変化していたら、ロックを持ったまま stale 判定からやり直して反映する', async () => {
+    const lockedAt: boolean[] = []
+    mergeMocks.applyConflictMerge.mockImplementation(async () => {
+      lockedAt.push(stores.isPushing.value)
+      return lockedAt.length === 1 ? { status: 'changed', side: 'remote' } : { status: 'applied' }
+    })
 
     await pushToGitHub()
 
-    expect(mocks.showPushToast).toHaveBeenCalledWith('modal.mergeRecompare')
+    expect(lockedAt).toEqual([true, true])
+    expect(mocks.executeStaleCheck).toHaveBeenCalledTimes(2)
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mocks.pushToGitHub).toHaveBeenCalledTimes(1)
-    expect(mocks.executePush).not.toHaveBeenCalled()
   })
 
   it('Push: 反映前のリモート確認に失敗したら何もせず終える（再 Push もしない）', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
-    mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'failed' })
+    mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'failed', reason: 'remote' })
 
     await pushToGitHub()
 
-    expect(mocks.showPushCompletionToast).toHaveBeenCalledWith('modal.mergeApplyFailed', 'error')
+    expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeApplyFailed', 'error')
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mocks.pushToGitHub).not.toHaveBeenCalled()
     expect(mocks.executePush).not.toHaveBeenCalled()
     expect(stores.isPushing.value).toBe(false)
@@ -1999,19 +2119,12 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
     expect(stores.isStale.value).toBe(true)
   })
 
-  it('Pull: マージを選ぶと反映して Pull を完了する（全件の取り直しはしない）', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
+  it('Pull: 聞かずに反映して Pull を完了する（全件の取り直しはしない）', async () => {
     appState.isPullCompleted = false
 
     await pullFromGitHub(false)
 
-    const [, options] = mocks.choiceAsync.mock.calls[0]
-    expect(options.map((o: { value: string }) => o.value)).toEqual([
-      'merge',
-      'pull',
-      'push',
-      'cancel',
-    ])
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mergeMocks.applyConflictMerge).toHaveBeenCalledWith(plan, stores.settings.value)
     expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeDone', 'success')
     // S1: 通常の Pull 成功と同じく完了扱いになる
@@ -2021,24 +2134,26 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
     expect(stores.isPulling.value).toBe(false)
   })
 
-  it('Pull: 比較後に変化があれば何も書き換えずに最初からやり直す（stale 判定・比較・ダイアログ）', async () => {
-    mocks.choiceAsync.mockResolvedValueOnce('merge').mockResolvedValueOnce('cancel')
-    mergeMocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'local' })
+  it('Pull: 内容が変化し続けたら上限でダイアログに戻り、キャンセルで何も消さない', async () => {
+    // 上限が壊れたときに無限ループでなく回数の失敗になるよう、10 回で打ち切る
+    let calls = 0
+    mergeMocks.applyConflictMerge.mockImplementation(async () =>
+      ++calls > 10 ? { status: 'applied' } : { status: 'changed', side: 'local' }
+    )
+    mocks.choiceAsync.mockResolvedValue('cancel')
 
     await pullFromGitHub(false)
 
-    expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeRecompare', '')
-    expect(mocks.executeStaleCheck).toHaveBeenCalledTimes(2)
-    expect(mergeMocks.analyzeConflictMerge).toHaveBeenCalledTimes(2)
-    expect(mocks.choiceAsync).toHaveBeenCalledTimes(2)
+    expect(mergeMocks.applyConflictMerge).toHaveBeenCalledTimes(3)
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
     expect(mocks.executePull).not.toHaveBeenCalled()
+    expect(mocks.clearAllData).not.toHaveBeenCalled()
     expect(stores.isPulling.value).toBe(false)
   })
 
   it('Pull: 初回 Pull 前（up_to_date）でも同じ比較を通す（判定は比較側に任せる）', async () => {
     appState.isPullCompleted = false
     mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
-    mocks.choiceAsync.mockResolvedValue('cancel')
 
     await pullFromGitHub(false)
 
@@ -2048,16 +2163,13 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
     )
   })
 
-  it('startup-dirty: マージ可能なら [マージ, Pull, キャンセル]（Push first は出さない）で、マージ後は Push せず Pull 完了', async () => {
+  it('startup-dirty: マージ可能なら聞かずに反映し、Push せず Pull 完了', async () => {
     appState.isPullCompleted = false
-    mocks.choiceAsync.mockResolvedValue('merge')
     const onCancel = vi.fn()
 
     await pullFromGitHub(true, onCancel, stale)
 
-    const [body, options] = mocks.choiceAsync.mock.calls[0]
-    expect(body).toContain('modal.unsavedChangesOnStartup')
-    expect(options.map((o: { value: string }) => o.value)).toEqual(['merge', 'pull', 'cancel'])
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mergeMocks.applyConflictMerge).toHaveBeenCalledWith(plan, stores.settings.value)
     expect(appState.isPullCompleted).toBe(true)
     expect(mocks.pushToGitHub).not.toHaveBeenCalled()
@@ -2068,8 +2180,9 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
     await vi.waitFor(() => expect(mocks.restoreStateFromUrl).toHaveBeenCalled())
   })
 
-  it('startup-dirty: Pull 上書きを選ぶとローカルは従来どおり消え、Pull が走る', async () => {
+  it('startup-dirty: 競合で Pull 上書きを選ぶとローカルは従来どおり消え、Pull が走る', async () => {
     appState.isPullCompleted = false
+    mergeMocks.analyzeConflictMerge.mockResolvedValue(conflicts)
     mocks.choiceAsync.mockResolvedValue('pull')
     mocks.executePull.mockResolvedValue({
       success: false,
@@ -2105,15 +2218,302 @@ describe('競合時の「両方の変更をマージして解決する」 (#321)
   })
 
   it('Push / Pull: 保存に失敗したら保存失敗の文言で知らせ、続きの Push はしない', async () => {
-    mocks.choiceAsync.mockResolvedValue('merge')
     mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'failed', reason: 'save' })
 
     await pushToGitHub()
-    expect(mocks.showPushCompletionToast).toHaveBeenCalledWith('modal.mergeSaveFailed', 'error')
+    expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeSaveFailed', 'error')
     expect(mocks.pushToGitHub).not.toHaveBeenCalled()
 
+    mocks.showPullToast.mockClear()
     await pullFromGitHub(false)
     expect(mocks.showPullToast).toHaveBeenCalledWith('modal.mergeSaveFailed', 'error')
+    expect(mocks.executePull).not.toHaveBeenCalled()
     expect(stores.isPulling.value).toBe(false)
+  })
+})
+
+// Pull はキャッシュを消してから取り直す。途中で終わった内容を、このタブと次の起動の両方で区別する (#321)
+describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
+  const meta = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
+  const ok = {
+    success: true,
+    message: 'github.pullOk',
+    variant: 'success',
+    notes: [],
+    leaves: [],
+    metadata: meta,
+    commitSha: 'new-sha',
+  }
+  const failed = (message: string) => ({
+    success: false,
+    message,
+    variant: 'error',
+    notes: [],
+    leaves: [],
+    metadata: meta,
+  })
+  const records = () => mocks.setPersistedCacheBroken.mock.calls.map((c) => c[1])
+  const pulled = () => mocks.setPersistedPulledOnce.mock.calls.length
+  /** 永続の状態とこのタブの状態を同じにする */
+  function load(state: { pulledOnce: boolean; cacheBroken: boolean }) {
+    mocks.getPersistedCacheState.mockReturnValue(state)
+    resetLocalCompleteness(state)
+  }
+  const pushed = () => mocks.executePush.mock.calls.length
+  const pausedToasts = () =>
+    mocks.showPushCompletionToast.mock.calls.filter((c) =>
+      String(c[0]).startsWith('toast.autoPushPaused')
+    ).length
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stores.isPulling.value = false
+    stores.isPushing.value = false
+    stores.isPushingBackground.value = false
+    stores.isDirty.value = false
+    appState.isArchiveLoading = false
+    appState.isFirstPriorityFetched = true
+    appState.isPullCompleted = false
+    appState.pendingRepoSync = false
+    mocks.getPersistedDirtyFlag.mockReturnValue(false)
+    load(COMPLETE)
+    mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
+    mocks.createBackup.mockResolvedValue({
+      notes: [{ id: 'n' }] as never[],
+      leaves: [] as never[],
+    })
+    mocks.saveNotes.mockResolvedValue(undefined)
+    mocks.saveLeaves.mockResolvedValue(undefined)
+    mocks.restoreFromBackup.mockResolvedValue(undefined)
+    mocks.flushPendingSaves.mockResolvedValue(undefined)
+    mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 1 })
+    mocks.executePush.mockResolvedValue({
+      success: true,
+      message: 'github.pushOk',
+      variant: 'success',
+      commitSha: 'pushed-sha',
+    })
+  })
+
+  it('キャッシュを消す前に「欠けうる」と記録し、全件を保存できたら解く', async () => {
+    mocks.executePull.mockImplementation(async () => {
+      expect(records()).toEqual([true])
+      expect(isLocalIncomplete()).toBe(true)
+      return ok
+    })
+    await pullFromGitHub(false)
+    expect(records()).toEqual([true, false])
+    expect(isLocalIncomplete()).toBe(false)
+    expect(mocks.setPersistedCacheBroken.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.clearAllData.mock.invocationCallOrder[0]
+    )
+    expect(mocks.setPersistedCacheBroken.mock.invocationCallOrder[1]).toBeGreaterThan(
+      mocks.saveLeaves.mock.invocationCallOrder[0]
+    )
+  })
+
+  it('S2: 保存に失敗しても手元は完全なので自動 Push は止めない。次の起動向けの記録は残す', async () => {
+    mocks.executePull.mockResolvedValue(ok)
+    mocks.saveLeaves.mockRejectedValue(new Error('quota'))
+    await pullFromGitHub(false)
+    expect(records()).toEqual([true])
+    expect(isLocalIncomplete()).toBe(false)
+
+    await pushToGitHub({ unattended: true })
+    expect(pushed()).toBe(1)
+  })
+
+  it.each([
+    ['pullIncomplete', () => mocks.executePull.mockResolvedValue(failed('github.pullIncomplete'))],
+    [
+      '取得中の例外（アプリ終了と同じく後処理が走らない）',
+      () => mocks.executePull.mockRejectedValue(new Error('x')),
+    ],
+  ])('%sなら、記録も手元も「欠けうる」のまま', async (_label, arrange) => {
+    arrange()
+    await pullFromGitHub(false).catch(() => {})
+    expect(records()).toEqual([true])
+    expect(isLocalIncomplete()).toBe(true)
+  })
+
+  it('Pull の成功だけが pulledOnce を立てる（保存に失敗しても全件はそろっている）', async () => {
+    load(UNKNOWN)
+    mocks.executePull.mockResolvedValue(ok)
+    mocks.saveLeaves.mockRejectedValue(new Error('quota'))
+    await pullFromGitHub(false)
+    expect(pulled()).toBe(1)
+    expect(getLocalCompleteness()).toBe('complete')
+  })
+
+  it.each(['github.pullIncomplete', 'github.networkError'])(
+    '失敗した Pull（%s）は pulledOnce を立てない',
+    async (message) => {
+      load(UNKNOWN)
+      mocks.executePull.mockResolvedValue(failed(message))
+      await pullFromGitHub(false)
+      expect(pulled()).toBe(0)
+    }
+  )
+
+  // 書き戻した内容は、Pull 前の IndexedDB のキャッシュ。このタブか永続のどちらかが
+  // 欠けうるとしていたら、欠けうるのまま（片方の値で上書きして解かない）
+  it.each([
+    ['どちらも欠けていない', COMPLETE, COMPLETE, false, 'complete'],
+    ['記録なし', UNKNOWN, UNKNOWN, false, 'unknown'],
+    ['保存の失敗が永続にだけ残る', BROKEN, COMPLETE, true, 'incomplete'],
+    ['このタブだけが欠けうる（metadata が無かった起動）', COMPLETE, BROKEN, true, 'incomplete'],
+    ['記録なしで、このタブだけが欠けうる', UNKNOWN, BROKEN_NEVER_PULLED, true, 'incomplete'],
+  ])(
+    '非初回の失敗でバックアップを手元に戻したら: %s',
+    async (_label, persisted, memory, broken, state) => {
+      mocks.getPersistedCacheState.mockReturnValue(persisted)
+      resetLocalCompleteness(memory)
+      mocks.executePull.mockResolvedValue(failed('github.networkError'))
+      await pullFromGitHub(false)
+      expect(records()).toEqual([true, broken])
+      expect(getLocalCompleteness()).toBe(state)
+    }
+  )
+
+  // 起動時の失敗は IndexedDB にだけバックアップを書き戻し、メモリは取得できた分のまま。
+  // そこで編集すると自動保存が部分的な内容で上書きするので、記録を戻してはいけない
+  it('起動時の失敗はバックアップを書き戻しても「欠けうる」のまま、次の起動でも解けない', async () => {
+    mocks.executePull.mockResolvedValue(failed('github.networkError'))
+    await pullFromGitHub(true)
+    expect(mocks.restoreFromBackup).toHaveBeenCalled()
+    expect(records()).toEqual([true])
+    expect(isLocalIncomplete()).toBe(true)
+  })
+
+  it('非初回の失敗でバックアップを戻せなければ「欠けうる」のまま', async () => {
+    mocks.executePull.mockResolvedValue(failed('github.networkError'))
+    mocks.restoreFromBackup.mockRejectedValue(new Error('x'))
+    await pullFromGitHub(false)
+    expect(records()).toEqual([true])
+    expect(isLocalIncomplete()).toBe(true)
+  })
+
+  it('欠けうる内容では無人の自動 Push をせず、画面と診断ログに一度だけ知らせる', async () => {
+    setLocalCacheBroken(true)
+    for (let i = 0; i < 3; i++) await pushToGitHub({ unattended: true })
+
+    expect(mocks.executeStaleCheck).not.toHaveBeenCalled()
+    expect(pushed()).toBe(0)
+    expect(stores.isPushing.value).toBe(false)
+    expect(pausedToasts()).toBe(1)
+    expect(diagnostics.recordDiag.mock.calls.filter((c) => c[0] === 'auto-push-paused')).toEqual([
+      ['auto-push-paused', {}],
+    ])
+  })
+
+  // 更新前から使っているキャッシュ。マージはしないが、これまで動いていた自動 Push は止めない
+  it('そろっている記録の無いキャッシュは自動 Push を止めず、Push の成功では記録を作らない', async () => {
+    load(UNKNOWN)
+
+    await pushToGitHub({ unattended: true })
+
+    expect(pushed()).toBe(1)
+    expect(pausedToasts()).toBe(0)
+    expect(records()).toEqual([])
+    expect(pulled()).toBe(0)
+    expect(getLocalCompleteness()).toBe('unknown')
+  })
+
+  // 記録の無い端末が欠けうる状態になった（保存の失敗・metadata の無い起動）後の Push の成功
+  it('記録の無い欠けうるキャッシュは止め、Push で保存し直せても complete にしない', async () => {
+    load(BROKEN_NEVER_PULLED)
+    await pushToGitHub({ unattended: true })
+    expect(pushed()).toBe(0)
+
+    await pushToGitHub()
+
+    expect(records()).toEqual([false])
+    expect(pulled()).toBe(0)
+    expect(getLocalCompleteness()).toBe('unknown')
+  })
+
+  it.each([
+    ['保存し直せたら解く', false, [false]],
+    ['アーカイブの保存に失敗したら解かない', true, []],
+  ])('Push の後の保存し直しは読み込み済みのアーカイブも含み、%s', async (_l, fails, expected) => {
+    load(BROKEN)
+    stores.isArchiveLoaded.value = true
+    mocks.saveArchiveNotes.mockResolvedValue(undefined)
+    mocks.saveArchiveLeaves.mockImplementation(async () => {
+      if (fails) throw new Error('quota')
+    })
+
+    await pushToGitHub()
+    stores.isArchiveLoaded.value = false
+
+    expect(mocks.saveArchiveNotes).toHaveBeenCalled()
+    expect(records()).toEqual(expected)
+  })
+
+  // アーカイブの保存に失敗した記録を、home だけの保存で解かない
+  it.each([
+    ['保存できたら解く', false, [true, false]],
+    ['保存に失敗したら解かない', true, [true]],
+  ])('Pull の成功は、読み込み済みのアーカイブも%s', async (_label, fails, expected) => {
+    stores.isArchiveLoaded.value = true
+    mocks.saveArchiveNotes.mockResolvedValue(undefined)
+    mocks.saveArchiveLeaves.mockImplementation(async () => {
+      if (fails) throw new Error('quota')
+    })
+    mocks.executePull.mockResolvedValue(ok)
+
+    await pullFromGitHub(false)
+    stores.isArchiveLoaded.value = false
+
+    expect(mocks.saveArchiveNotes).toHaveBeenCalled()
+    expect(records()).toEqual(expected)
+  })
+
+  it('記録の無いキャッシュは、Pull が成功すると記録ができる', async () => {
+    load(UNKNOWN)
+    mocks.executePull.mockResolvedValue(ok)
+
+    await pullFromGitHub(false)
+
+    expect(records()).toEqual([true, false])
+    expect(mocks.setPersistedPulledOnce).toHaveBeenCalledExactlyOnceWith('owner/repo')
+    expect(getLocalCompleteness()).toBe('complete')
+  })
+
+  it('背景の Push 中にリポ切替が保留になっても、記録は Push を始めたリポに行う', async () => {
+    const original = stores.settings.value
+    mocks.getPersistedCacheState.mockImplementation((repo: string) =>
+      repo === original.repoName ? BROKEN : COMPLETE
+    )
+    mocks.executePush.mockImplementation(async () => {
+      // 設定のリポ名だけが先に切り替わる（ストアと現在の DB は rehydrate まで元のリポ）
+      stores.settings.value = { ...original, repoName: 'owner/other' }
+      return { success: true, message: 'github.pushOk', variant: 'success', commitSha: 'sha' }
+    })
+
+    await pushToGitHub()
+    stores.settings.value = original
+
+    expect(mocks.setPersistedCacheBroken.mock.calls).toEqual([[original.repoName, false]])
+  })
+
+  it.each([
+    ['手動の Push の成功', async () => pushToGitHub()],
+    [
+      'Pull の成功',
+      async () => {
+        mocks.executePull.mockResolvedValue(ok)
+        await pullFromGitHub(false)
+      },
+    ],
+  ])('%sで自動 Push の停止が解ける', async (_label, recover) => {
+    load(BROKEN)
+
+    await recover()
+
+    expect(records().at(-1)).toBe(false)
+    mocks.executePush.mockClear()
+    await pushToGitHub({ unattended: true })
+    expect(pushed()).toBe(1)
   })
 })

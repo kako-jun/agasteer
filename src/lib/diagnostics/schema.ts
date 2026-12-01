@@ -118,7 +118,14 @@ export const DIAG_SCHEMA = {
   /** 衝突ダイアログでの選択（null＝モーダル外クリック等は cancel 扱い） */
   'conflict-choice': {
     dialogKind: ['stale-push', 'pull-dirty', 'startup-dirty', 'push-hang'],
-    choice: ['pull', 'push', 'merge', 'cancel'],
+    choice: ['pull', 'push', 'cancel'],
+  },
+  /** 欠けうる内容のため無人の自動 Push を止めたことを最初に知らせた（#321） */
+  'auto-push-paused': {},
+  /** 安全にマージできる場合の反映の結果（#321） */
+  'auto-merge': {
+    dialogKind: ['stale-push', 'pull-dirty', 'startup-dirty', 'push-hang'],
+    result: ['applied', 'changed', 'failed'],
   },
   /** rehydrate での lastKnownCommitSha 差し替え */
   'rehydrate-sha': { oldSha: 'sha', newSha: 'sha' },

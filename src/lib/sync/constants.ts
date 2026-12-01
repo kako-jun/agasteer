@@ -72,6 +72,12 @@ export const MEDIA_INSERT_PHASE_STALE_MS = 60_000
 export const RESUME_RETRY_BACKOFFS_MS = [2_000, 5_000] as const
 
 /**
+ * #321: 1回の同期の中で、聞かずに自動マージを試す回数の上限（比較後の変化によるやり直しと、
+ * マージ反映後の再 Push がまた競合した場合の両方を数える）。超えたらダイアログに戻す。
+ */
+export const MERGE_MAX_AUTO_ATTEMPTS = 3
+
+/**
  * #321: 競合時の3方向比較（共通の基準・リモートの読み出し）の時間上限。
  *
  * 比較は Push preflight（UI ロック中）とPull の確認ダイアログの前に走るため、

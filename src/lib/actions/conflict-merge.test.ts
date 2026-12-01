@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   getArchiveBaseline: vi.fn((): { notes: Note[]; leaves: Leaf[] } => ({ notes: [], leaves: [] })),
   refreshDirtyState: vi.fn(),
   syncLeafEditors: vi.fn(),
+  getComposingLeafIds: vi.fn((): string[] => []),
   archiveRebuild: vi.fn(),
   rebuildLeafStats: vi.fn(),
   restoreStateFromUrl: vi.fn(async () => {}),
@@ -38,6 +39,9 @@ const mocks = vi.hoisted(() => ({
   saveLeaves: vi.fn(async (_items?: unknown) => {}),
   saveArchiveNotes: vi.fn(async () => {}),
   saveArchiveLeaves: vi.fn(async () => {}),
+  loadArchiveNotes: vi.fn(async (): Promise<Note[]> => []),
+  loadArchiveLeaves: vi.fn(async (): Promise<Leaf[]> => []),
+  setPersistedCacheBroken: vi.fn(),
 }))
 
 const appState = vi.hoisted(() => ({
@@ -52,6 +56,7 @@ vi.mock('../stores', () => ({
   getArchiveBaseline: mocks.getArchiveBaseline,
   refreshDirtyState: mocks.refreshDirtyState,
   syncLeafEditors: mocks.syncLeafEditors,
+  getComposingLeafIds: mocks.getComposingLeafIds,
 }))
 // blob SHA の計算は本物の crypto.subtle だと fake timer 下で進み方が読めない（負荷で
 // fetchCommitSnapshot の呼び出しが時間を進めた後になり flaky になった）ため、決定的な値に差し替える
@@ -63,6 +68,9 @@ vi.mock('../data', () => ({
   saveLeaves: mocks.saveLeaves,
   saveArchiveNotes: mocks.saveArchiveNotes,
   saveArchiveLeaves: mocks.saveArchiveLeaves,
+  loadArchiveNotes: mocks.loadArchiveNotes,
+  loadArchiveLeaves: mocks.loadArchiveLeaves,
+  setPersistedCacheBroken: mocks.setPersistedCacheBroken,
 }))
 vi.mock('../api', () => ({
   fetchCommitSnapshot: mocks.fetchCommitSnapshot,
@@ -77,6 +85,7 @@ vi.mock('../app-state.svelte', () => ({
 }))
 
 const { analyzeConflictMerge, applyConflictMerge } = await import('./conflict-merge')
+const { resetLocalCompleteness, setLocalCacheBroken } = await import('../stores/local-completeness')
 
 const settings = { token: 't', repoName: 'o/r' } as never
 const stale = {
@@ -124,6 +133,10 @@ beforeEach(() => {
   stores.archiveNotes.value = []
   stores.archiveLeaves.value = []
   mocks.getArchiveBaseline.mockReturnValue({ notes: [], leaves: [] })
+  mocks.getComposingLeafIds.mockReturnValue([])
+  resetLocalCompleteness({ pulledOnce: true, cacheBroken: false })
+  mocks.loadArchiveNotes.mockResolvedValue([])
+  mocks.loadArchiveLeaves.mockResolvedValue([])
   stores.lastKnownCommitSha.value = 'base-sha'
   stores.isStale.value = true
   stores.leftNote.value = null
@@ -149,7 +162,7 @@ function setupMergeable() {
 }
 
 describe('analyzeConflictMerge', () => {
-  it('マージ可能: 結果と件数を返し、ストアは書き換えない', async () => {
+  it('マージ可能: 結果を返し、ストアは書き換えない', async () => {
     setupMergeable()
     const before = JSON.stringify(stores.leaves.value)
 
@@ -157,8 +170,6 @@ describe('analyzeConflictMerge', () => {
 
     expect(analysis.status).toBe('mergeable')
     if (analysis.status !== 'mergeable') return
-    expect(analysis.localChangeCount).toBe(1)
-    expect(analysis.remoteChangeCount).toBe(2)
     expect(analysis.plan.home.merged.leaves.find((l) => l.id === 'a')?.content).toBe(
       'ONE\ntwo\nthree\nFOUR'
     )
@@ -305,7 +316,10 @@ describe('applyConflictMerge', () => {
     expect(mocks.saveLeaves).toHaveBeenCalledWith(stores.leaves.value)
     // 開いていたリーフの参照は新しいオブジェクトに差し替わり、エディタへ本文を流す
     expect(stores.leftLeaf.value?.content).toBe('ONE\ntwo\nthree\nFOUR')
-    expect(mocks.syncLeafEditors).toHaveBeenCalledWith('a', 'ONE\ntwo\nthree\nFOUR')
+    // 聞かずに反映するので、エディタの取り消しの対象にしない
+    expect(mocks.syncLeafEditors).toHaveBeenCalledWith('a', 'ONE\ntwo\nthree\nFOUR', undefined, {
+      undoable: false,
+    })
   })
 
   it('比較後にリモートが進んでいたら何も書き換えずに changed(remote)', async () => {
@@ -619,5 +633,274 @@ describe('全経路対応・保存の整合（追加分）', () => {
 
     const analysis = await analyzeConflictMerge(stale, settings)
     expect(analysis.status).toBe('mergeable')
+  })
+})
+
+describe('聞かずに反映するための保護 (#321)', () => {
+  async function plan() {
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error(analysis.status)
+    return analysis.plan
+  }
+
+  it('比較後に Priority バッジが変わったら反映しない', async () => {
+    setupMergeable()
+    const p = await plan()
+    stores.metadata.value = {
+      ...meta(3),
+      leaves: { __priority__: { badgeIcon: 'star', badgeColor: 'red' } as never },
+    }
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'changed', side: 'local' })
+    expect(mocks.setLastPushedSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('反映で本文が変わるリーフを IME 変換中なら反映しない', async () => {
+    setupMergeable()
+    const p = await plan()
+    mocks.getComposingLeafIds.mockReturnValue(['a'])
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'changed', side: 'local' })
+    expect(mocks.setLastPushedSnapshot).not.toHaveBeenCalled()
+    expect(mocks.saveLeaves).not.toHaveBeenCalled()
+    expect(stores.lastKnownCommitSha.value).toBe('base-sha')
+  })
+
+  it('保存を待つ間に変換が始まっても反映せず、保存をメモリの内容に戻す', async () => {
+    setupMergeable()
+    const p = await plan()
+    mocks.saveLeaves.mockImplementationOnce(async () => {
+      mocks.getComposingLeafIds.mockReturnValue(['a'])
+    })
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'changed', side: 'local' })
+    expect(mocks.saveLeaves).toHaveBeenLastCalledWith(stores.leaves.value)
+    expect(mocks.setLastPushedSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('本文が変わらないリーフや同期対象外の変換中は反映を止めない', async () => {
+    setupMergeable()
+    const p = await plan()
+    mocks.getComposingLeafIds.mockReturnValue(['b', '__offline__'])
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'applied' })
+  })
+})
+
+// 聞かずに反映すると、手元の欠けはそのままリモートの変更になる (#321)
+describe('手元の削除と、欠けた内容', () => {
+  async function mergeable() {
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error(JSON.stringify(analysis))
+    return analysis.plan
+  }
+
+  it('手元の削除は、競合が無ければ他の変更と同じくマージする', async () => {
+    const { local } = setupMergeable()
+    setLocal({ ...local, leaves: local.leaves.filter((l) => l.id !== 'b') })
+    const plan = await mergeable()
+    expect(plan.home.merged.leaves.map((l) => l.id).sort()).toEqual(['a', 'c'])
+  })
+
+  // IndexedDB の読み出し失敗は空配列になる。全削除として反映しない
+  it.each([
+    ['ノートもリーフも空', world([], [])],
+    ['リーフだけが空', world([note('n1', 'Work')], [])],
+    ['ノートだけが空', world([], baseWorld().leaves)],
+  ])('手元が%sで基準にはあるなら、マージしない', async (_label, local) => {
+    setupMergeable()
+    setLocal(local)
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'localEmpty',
+    })
+  })
+
+  it('手元がそろっている記録の無いキャッシュは、通信せずにマージしないと判定する', async () => {
+    setupMergeable()
+    resetLocalCompleteness({ pulledOnce: false, cacheBroken: false })
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'completenessUnknown',
+    })
+    expect(mocks.fetchCommitSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('未 Push のアーカイブ移動（アーカイブ未ロードで、消えるリーフがアーカイブのキャッシュにある）はマージしない', async () => {
+    const { local } = setupMergeable()
+    setLocal({ ...local, leaves: local.leaves.filter((l) => l.id !== 'b') })
+    mocks.loadArchiveLeaves.mockResolvedValue([leaf('b', 'n1', 'Memo', 'memo')])
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'archiveNotLoaded',
+    })
+  })
+
+  it('アーカイブのキャッシュにあっても、手元で消えていなければマージする', async () => {
+    setupMergeable()
+    mocks.loadArchiveLeaves.mockResolvedValue([leaf('b', 'n1', 'Memo', 'memo')])
+    expect((await analyzeConflictMerge(stale, settings)).status).toBe('mergeable')
+  })
+
+  it('ロード済みのアーカイブが一部欠けていれば、base と一致しないので比較しない', async () => {
+    setupMergeable()
+    const archived = world([note('z', 'Old')], [leaf('y', 'z', 'Y', 'y'), leaf('x', 'z', 'X', 'x')])
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      snapshot(sha, baseWorld(), { archive: archived })
+    )
+    stores.isArchiveLoaded.value = true
+    const partial = { notes: archived.notes, leaves: [archived.leaves[0]] }
+    stores.archiveNotes.value = partial.notes
+    stores.archiveLeaves.value = partial.leaves
+    mocks.getArchiveBaseline.mockReturnValue(partial)
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'archiveOutOfDate',
+    })
+  })
+
+  // 削除以外の欠け方: 途中で終わった Pull のキャッシュには、基準より新しい時点の本文が混ざる
+  it('別の時点の本文が混ざると、削除が無くてもマージはリモートを巻き戻せる。未完了の内容はマージしない', async () => {
+    // 基準=C1。手元は途中の Pull で取った C2 の本文。リモート HEAD は C1 の本文に戻っている
+    const mixed = baseWorld()
+    mixed.leaves[1].content = 'from C2'
+    setLocal(mixed)
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      snapshot(sha, baseWorld())
+    )
+    const unguarded = await mergeable()
+    expect(unguarded.home.merged.leaves.find((l) => l.id === 'b')?.content).toBe('from C2')
+
+    setLocalCacheBroken(true)
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'localIncomplete',
+    })
+  })
+})
+
+describe('反映で手元が変わるか（通知の条件、#321）', () => {
+  async function changesLocal() {
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error(analysis.status)
+    return analysis.plan.changesLocal
+  }
+
+  it('リモートの変更を取り込むなら true', async () => {
+    setupMergeable()
+    expect(await changesLocal()).toBe(true)
+  })
+
+  it('手元だけが変わっていて取り込むものが無いなら false', async () => {
+    const local = baseWorld()
+    local.leaves[0].content = 'ONE'
+    setLocal(local)
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      snapshot(sha, baseWorld())
+    )
+    expect(await changesLocal()).toBe(false)
+  })
+
+  it('リモートの Priority バッジだけを取り込む場合も true', async () => {
+    setLocal(baseWorld())
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      sha === 'base-sha'
+        ? snapshot('base-sha', baseWorld())
+        : snapshot('remote-sha', {
+            ...baseWorld(),
+            metadata: {
+              ...meta(4),
+              leaves: { __priority__: { badgeIcon: 'star', badgeColor: 'red' } as never },
+            },
+          })
+    )
+    expect(await changesLocal()).toBe(true)
+  })
+})
+
+// 背景化・離脱時の保存（#325）や自動保存は、反映がマージ結果の保存を待つ間にも走る
+describe('反映中に別の保存が割り込んでも、キャッシュは古いままにならない (#321 / #325)', () => {
+  it('割り込んだ反映前の内容より後に、マージ結果を保存する', async () => {
+    setupMergeable()
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error(analysis.status)
+    // IndexedDB は最後に始めた書き込みが残る
+    let persisted: unknown
+    mocks.saveLeaves.mockImplementation(async (items?: unknown) => {
+      persisted = items
+    })
+    mocks.saveNotes.mockImplementationOnce(async () => {
+      // マージ結果の書き込みを始めた後、完了を待つ間に、反映前のメモリの保存が走る
+      await Promise.resolve()
+      await mocks.saveLeaves(stores.leaves.value)
+    })
+
+    expect(await applyConflictMerge(analysis.plan, settings)).toEqual({ status: 'applied' })
+
+    expect(persisted).toBe(stores.leaves.value)
+    expect(stores.leaves.value.find((l) => l.id === 'a')?.content).toBe('ONE\ntwo\nthree\nFOUR')
+    mocks.saveLeaves.mockReset()
+    mocks.saveNotes.mockReset()
+  })
+})
+
+// 反映は IndexedDB・メモリ・最後の同期コミットを順に進める。どこかで失敗・終了しても、
+// 中身とコミットが食い違うキャッシュを、次の起動で正常扱いにしない (#321)
+describe('反映中のキャッシュの記録', () => {
+  const records = () => mocks.setPersistedCacheBroken.mock.calls
+  async function plan() {
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error(analysis.status)
+    return analysis.plan
+  }
+  beforeEach(() => {
+    mocks.saveNotes.mockReset().mockResolvedValue(undefined)
+    mocks.saveLeaves.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('書き始める前に「欠けうる」と記録し、反映後の保存まで済んだら解く', async () => {
+    setupMergeable()
+    expect(await applyConflictMerge(await plan(), settings)).toEqual({ status: 'applied' })
+    expect(records()).toEqual([
+      ['o/r', true],
+      ['o/r', false],
+    ])
+    const order = mocks.setPersistedCacheBroken.mock.invocationCallOrder
+    expect(order[0]).toBeLessThan(mocks.saveNotes.mock.invocationCallOrder[0])
+    expect(order[1]).toBeGreaterThan(mocks.saveLeaves.mock.invocationCallOrder.at(-1)!)
+  })
+
+  it('反映後の保存し直しに失敗したら、記録を残す', async () => {
+    setupMergeable()
+    const p = await plan()
+    mocks.saveLeaves.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('quota'))
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'applied' })
+    expect(records()).toEqual([['o/r', true]])
+  })
+
+  it.each([
+    [
+      '戻せたら解く',
+      false,
+      [
+        ['o/r', true],
+        ['o/r', false],
+      ],
+    ],
+    ['戻せなければ残す', true, [['o/r', true]]],
+  ])('マージ結果の保存に失敗し、元の内容を%s', async (_label, restoreFails, expected) => {
+    setupMergeable()
+    const p = await plan()
+    mocks.saveLeaves.mockRejectedValueOnce(new Error('quota'))
+    if (restoreFails) mocks.saveLeaves.mockRejectedValue(new Error('quota'))
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'failed', reason: 'save' })
+    expect(records()).toEqual(expected)
+  })
+
+  it('何も書かずに終わる場合は、記録に触れない', async () => {
+    setupMergeable()
+    const p = await plan()
+    stores.leaves.value[0].content = 'changed'
+    await applyConflictMerge(p, settings)
+    expect(records()).toEqual([])
   })
 })
