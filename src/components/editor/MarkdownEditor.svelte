@@ -5,6 +5,7 @@
   import type { ThemeType } from '../../lib/types'
   import type { Pane } from '../../lib/navigation'
   import { createDirtyLineExtension } from '../../lib/editor/dirty-lines'
+  import { isOfflineLeaf } from '../../lib/utils/offline'
   import { createCursorTrailExtension } from '../../lib/editor/cursor-trail'
   import {
     MOBILE_CURSOR_SCROLL_DELAYS,
@@ -704,9 +705,9 @@
       extensions.push(mdHighlight)
     }
 
-    // ダーティラインマーカー（常に有効）
+    // ダーティラインマーカー。オフラインリーフは Push 対象外で比較基準がないため付けない（#324）
     let updateDirtyLinesFn: ((view: any) => void) | null = null
-    if (leafId && StateEffect && StateField && GutterMarker && gutter) {
+    if (leafId && !isOfflineLeaf(leafId) && StateEffect && StateField && GutterMarker && gutter) {
       // 基準コンテンツを動的に取得する関数（Push後の更新を反映）
       const getBaseContent = () => getLastPushedContent(leafId)
 

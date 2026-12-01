@@ -311,14 +311,15 @@ stores/dirty-tracking.tsにモジュールレベルの変数として、Home用�
 
 ### 分離のポイント
 
-| レイヤ               | オフラインリーフの扱い                                                                  |
-| -------------------- | --------------------------------------------------------------------------------------- |
-| 状態ストア           | 専用ストア `offlineLeafStore`（`leaves.value` には含めない）                            |
-| 編集エントリポイント | `updateLeafContent` 先頭で `isOfflineLeaf` 判定し `updateOfflineContent` に早期リターン |
-| 自動保存             | `scheduleOfflineSave` → `saveOfflineLeaf`（IndexedDB永続化のみ、`leaves` は触らない）   |
-| ダーティ追跡         | `dirtyLeafIds`・`lastPushedLeaves` の対象外（`leaves.value` に含まれないため自動的に）  |
-| Push対象             | `isLeafSaveable` のフィルタで除外（`leaves.value` に含まれないため実質的に到達しない）  |
-| ガラス効果           | `!isOfflineLeaf(currentLeaf)` 条件で、Pull/Push 中でもオフラインリーフは編集可能        |
+| レイヤ                 | オフラインリーフの扱い                                                                  |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| 状態ストア             | 専用ストア `offlineLeafStore`（`leaves.value` には含めない）                            |
+| 編集エントリポイント   | `updateLeafContent` 先頭で `isOfflineLeaf` 判定し `updateOfflineContent` に早期リターン |
+| 自動保存               | `scheduleOfflineSave` → `saveOfflineLeaf`（IndexedDB永続化のみ、`leaves` は触らない）   |
+| ダーティ追跡           | `dirtyLeafIds`・`lastPushedLeaves` の対象外（`leaves.value` に含まれないため自動的に）  |
+| Push対象               | `isLeafSaveable` のフィルタで除外（`leaves.value` に含まれないため実質的に到達しない）  |
+| 行単位ダーティマーカー | エディタに拡張を付けない（[行単位ダーティマーカー](../ui/dirty-line-marker.md)）        |
+| ガラス効果             | `!isOfflineLeaf(currentLeaf)` 条件で、Pull/Push 中でもオフラインリーフは編集可能        |
 
 ### 設計意図
 

@@ -43,6 +43,10 @@
 | saveOfflineLeaf | IndexedDBに保存       |
 | loadOfflineLeaf | IndexedDBから読み込み |
 
+## 行ダーティマーカーの除外
+
+オフラインリーフは Push 対象外で比較基準がないため、エディタに[行単位ダーティマーカー](../ui/dirty-line-marker.md)を付けない（左右どちらのペインでも同じ。#324）。
+
 ## Pull中の編集保護除外
 
 Pull中はガラス効果オーバーレイが表示されるが、Offlineリーフは除外される。`isOfflineLeaf(currentLeaf.id)`でチェック。
