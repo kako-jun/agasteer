@@ -29,6 +29,7 @@ import {
 import { parseRateLimitResponse, type RateLimitInfo } from './github/rate-limit'
 import { calculateGitBlobSha } from './github/sha'
 import { recordRefVerification } from '../diagnostics/ref-verify'
+import { postTreeWithRetry } from './github/create-tree'
 import { encodeContent, decodeBase64ToString } from './github/encoding'
 import { fetchGitHubContents, runWithConcurrency, validateGitHubSettings } from './github/http'
 import { normalizeMetadata, normalizePulledMetadata, detectChanges } from './github/metadata'
@@ -138,6 +139,9 @@ export interface PullOptions {
   /** blob SHAキャッシュ: SHAをキーにしたLeafのMap（一致すればfetchスキップ） */
   cachedLeaves?: Map<string, Leaf>
 }
+
+// ファイルが 1 つも無い tree の SHA（git で固定）。全ファイルを削除した HEAD が指す
+const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 // コンテンツ取得を並列化する際の上限（HTTP/2では同時接続数制限が緩和されている）
 const CONTENT_FETCH_CONCURRENCY = 10
@@ -310,6 +314,9 @@ export async function pushAllWithTreeAPI(
     'Content-Type': 'application/json',
   }
 
+  // POST /git/trees を再試行してよいかの判定に使う（#326）
+  const pushStartedAt = Date.now()
+
   try {
     // ステージ5: repo / ref 取得（空リポジトリ初期化経路もここに含む）
     notifyStage(PUSH_STAGE_REFS)
@@ -441,7 +448,8 @@ export async function pushAllWithTreeAPI(
     const existingNotesFiles = new Map<string, string>() // path -> sha (for .agasteer/notes/)
     const existingArchiveFiles = new Map<string, string>() // path -> sha (for .agasteer/archive/)
 
-    if (baseTreeSha) {
+    // 空 tree の取得は 404 になり得る。保持するファイルは無いので、取得せず続行する（#326）
+    if (baseTreeSha && baseTreeSha !== EMPTY_TREE_SHA) {
       const existingTreeRes = await fetch(
         `https://api.github.com/repos/${settings.repoName}/git/trees/${baseTreeSha}?recursive=1`,
         { headers }
@@ -457,32 +465,40 @@ export async function pushAllWithTreeAPI(
           httpStatus: existingTreeRes.status,
         }
       }
-      if (existingTreeRes.ok) {
-        const existingTreeData = await existingTreeRes.json()
-        if (existingTreeData.truncated) {
-          throw new Error(
-            'Repository tree is too large (truncated). Push aborted to prevent data loss.'
-          )
-        }
-        const entries: { path: string; mode: string; type: string; sha: string }[] =
-          existingTreeData.tree || []
-        for (const entry of entries) {
-          if (entry.type === 'blob') {
-            if (entry.path.startsWith(`${NOTES_PATH}/`)) {
-              // .agasteer/notes/以下のファイルのSHAを記録
-              existingNotesFiles.set(entry.path, entry.sha)
-            } else if (entry.path.startsWith(`${ARCHIVE_PATH}/`)) {
-              // .agasteer/archive/以下のファイルのSHAを記録
-              existingArchiveFiles.set(entry.path, entry.sha)
-            } else {
-              // .agasteer/以外のファイルを全て保持
-              preserveItems.push({
-                path: entry.path,
-                mode: entry.mode,
-                type: entry.type,
-                sha: entry.sha,
-              })
-            }
+      // #326: 既存ツリーが読めないまま続行すると、保持対象が空の tree になり
+      // .agasteer/ 以外のファイルや未ロードのアーカイブが消えるので、ここで中止する
+      const treeFetchFailed: SaveResult = {
+        success: false,
+        message: 'github.treeFetchFailed',
+        errorCode: 'E-1019',
+        httpStatus: existingTreeRes.status,
+      }
+      if (!existingTreeRes.ok) return treeFetchFailed
+      const existingTreeData = await existingTreeRes.json()
+      if (existingTreeData.truncated) {
+        throw new Error(
+          'Repository tree is too large (truncated). Push aborted to prevent data loss.'
+        )
+      }
+      if (!Array.isArray(existingTreeData.tree)) return treeFetchFailed
+      const entries: { path: string; mode: string; type: string; sha: string }[] =
+        existingTreeData.tree
+      for (const entry of entries) {
+        if (entry.type === 'blob') {
+          if (entry.path.startsWith(`${NOTES_PATH}/`)) {
+            // .agasteer/notes/以下のファイルのSHAを記録
+            existingNotesFiles.set(entry.path, entry.sha)
+          } else if (entry.path.startsWith(`${ARCHIVE_PATH}/`)) {
+            // .agasteer/archive/以下のファイルのSHAを記録
+            existingArchiveFiles.set(entry.path, entry.sha)
+          } else {
+            // .agasteer/以外のファイルを全て保持
+            preserveItems.push({
+              path: entry.path,
+              mode: entry.mode,
+              type: entry.type,
+              sha: entry.sha,
+            })
           }
         }
       }
@@ -628,13 +644,13 @@ export async function pushAllWithTreeAPI(
     notifyStage(PUSH_STAGE_UPLOAD)
 
     // 6. 新しいTreeを作成（base_treeなし、全ファイルを明示的に指定）
-    const newTreeRes = await fetch(`https://api.github.com/repos/${settings.repoName}/git/trees`, {
-      method: 'POST',
+    // 422 は同じ内容で 1 回だけ送り直す（#326）
+    const newTreeRes = await postTreeWithRetry(
+      `https://api.github.com/repos/${settings.repoName}/git/trees`,
       headers,
-      body: JSON.stringify({
-        tree: treeItems,
-      }),
-    })
+      JSON.stringify({ tree: treeItems }),
+      pushStartedAt
+    )
     // レート制限チェック
     const newTreeRateLimit = parseRateLimitResponse(newTreeRes)
     if (newTreeRateLimit.isRateLimited) {
