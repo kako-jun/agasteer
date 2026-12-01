@@ -358,7 +358,7 @@ export async function pullFromGitHub(
 
     if (result.success) {
       // #321: 手元は全件そろった（下の保存が失敗しても、メモリは完全）
-      markLocalSynced()
+      markLocalSynced(pullRepoName)
       forgetNotifiedMergeFailure()
       appState.isPullCompleted = true
       appState.selectedIndexLeft = 0

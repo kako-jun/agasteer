@@ -26,6 +26,7 @@ const h = vi.hoisted(() => {
     isStructureDirty: s(false),
     getPersistedDirtyFlag: vi.fn(() => true),
     getPersistedCacheIncomplete: vi.fn((): boolean | undefined => false),
+    getPersistedDeletionDeclined: vi.fn((_repo: string): boolean => false),
     getPersistedLastPulledPushCount: vi.fn((): number | null => null),
     getPersistedMetadata: vi.fn(async (): Promise<unknown> => null),
     rebuild: vi.fn(),
@@ -79,6 +80,8 @@ vi.mock('./ui', () => ({
 // data 層: リポ設定済み（token/repoName あり）で起動し、full pull 経路に入らせる。
 vi.mock('./data', () => ({
   getPersistedCacheIncomplete: h.getPersistedCacheIncomplete,
+  getPersistedDeletionDeclined: h.getPersistedDeletionDeclined,
+  setPersistedDeletionDeclined: vi.fn(),
   setPersistedCacheIncomplete: vi.fn(),
   loadSettings: vi.fn(async () => ({
     locale: 'en',
@@ -240,6 +243,7 @@ beforeEach(() => {
   h.rebuild.mockImplementation(() => {})
   h.getPushInFlightAt.mockReturnValue(undefined)
   h.getPersistedCacheIncomplete.mockReturnValue(false)
+  h.getPersistedDeletionDeclined.mockReturnValue(false)
   h.getPersistedLastPulledPushCount.mockReturnValue(null)
   h.getPersistedMetadata.mockResolvedValue(PERSISTED_METADATA)
   h.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
@@ -311,6 +315,18 @@ describe('#321 欠けうるキャッシュの起動', () => {
       expect(isLocalIncomplete()).toBe(expected)
     }
   )
+})
+
+describe('#321 再起動をまたぐ、削除の反映のキャンセル', () => {
+  it.each([true, false])('起動でキャッシュを読み込むとき、記録(%s)を読み戻す', async (declined) => {
+    h.getPersistedDeletionDeclined.mockImplementation((repo) => repo === 'owner/repo' && declined)
+    const { initApp } = await import('./app-state.svelte')
+    const { autoPushPauseReason } = await import('./stores/local-completeness')
+    const deps = makeDeps(async () => {})
+    track(initApp(deps))
+    await vi.waitFor(() => expect(deps.pullFromGitHub).toHaveBeenCalled())
+    expect(autoPushPauseReason()).toBe(declined ? 'deletionDeclined' : null)
+  })
 })
 
 describe('#321 metadata の無いキャッシュ', () => {

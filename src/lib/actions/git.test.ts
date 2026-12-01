@@ -105,6 +105,8 @@ const mocks = vi.hoisted(() => ({
   restoreStateFromUrl: vi.fn(async () => {}),
   getPersistedCacheIncomplete: vi.fn((_repo: string): boolean | undefined => false),
   setPersistedCacheIncomplete: vi.fn(),
+  getPersistedDeletionDeclined: vi.fn(() => false),
+  setPersistedDeletionDeclined: vi.fn(),
 }))
 
 vi.mock('../stores', () => ({
@@ -156,6 +158,8 @@ vi.mock('../data', () => ({
   setPushInFlightAt: mocks.setPushInFlightAt,
   getPersistedCacheIncomplete: mocks.getPersistedCacheIncomplete,
   setPersistedCacheIncomplete: mocks.setPersistedCacheIncomplete,
+  getPersistedDeletionDeclined: mocks.getPersistedDeletionDeclined,
+  setPersistedDeletionDeclined: mocks.setPersistedDeletionDeclined,
 }))
 
 vi.mock('../utils', () => ({
@@ -2351,7 +2355,7 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
 
   it.each([
     ['欠けうる内容', () => setLocalIncomplete(true), 'localIncomplete'],
-    ['削除の反映をキャンセルした後', () => declineDeletions(), 'deletionDeclined'],
+    ['削除の反映をキャンセルした後', () => declineDeletions('owner/repo'), 'deletionDeclined'],
   ])(
     '%sでは無人の自動 Push をせず、画面と診断ログに一度だけ知らせる',
     async (_l, arrange, reason) => {
@@ -2368,6 +2372,24 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     }
   )
 
+  it('背景の Push 中にリポ切替が保留になっても、記録は Push を始めたリポに行う', async () => {
+    const original = stores.settings.value
+    mocks.getPersistedCacheIncomplete.mockImplementation(
+      (repo: string) => repo === original.repoName
+    )
+    mocks.executePush.mockImplementation(async () => {
+      // 設定のリポ名だけが先に切り替わる（ストアと現在の DB は rehydrate まで元のリポ）
+      stores.settings.value = { ...original, repoName: 'owner/other' }
+      return { success: true, message: 'github.pushOk', variant: 'success', commitSha: 'sha' }
+    })
+
+    await pushToGitHub()
+    stores.settings.value = original
+
+    expect(mocks.setPersistedCacheIncomplete.mock.calls).toEqual([[original.repoName, false]])
+    expect(mocks.setPersistedDeletionDeclined.mock.calls).toEqual([[original.repoName, false]])
+  })
+
   it.each([
     ['手動の Push の成功', async () => pushToGitHub()],
     [
@@ -2380,7 +2402,7 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
   ])('%sで自動 Push の停止が解ける', async (_label, recover) => {
     mocks.getPersistedCacheIncomplete.mockReturnValue(true)
     setLocalIncomplete(true)
-    declineDeletions()
+    declineDeletions('owner/repo')
 
     await recover()
 

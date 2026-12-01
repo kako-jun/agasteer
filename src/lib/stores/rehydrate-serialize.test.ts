@@ -35,6 +35,9 @@ const mocks = vi.hoisted(() => ({
   setRehydrating: vi.fn(),
 }))
 
+/** リポごとの永続状態（削除の反映をキャンセルした記録） */
+const persistedDeclined = vi.hoisted(() => new Map<string, boolean>())
+
 // #297: setCurrentRepo の呼び出し順・タイミングだけを観測したいので、実 IndexedDB
 // アクセス（loadNotes/loadLeaves/getPersistedCommitSha/getPersistedLastPulledPushCount
 // を含む）はモックに差し替える。他の export は素通しする。
@@ -49,6 +52,8 @@ vi.mock('../data/storage', async (importOriginal) => {
     getPersistedCommitSha: mocks.getPersistedCommitSha,
     getPersistedLastPulledPushCount: mocks.getPersistedLastPulledPushCount,
     getPersistedCacheIncomplete: (repo: string) => repo === 'repoIncomplete',
+    getPersistedDeletionDeclined: (repo: string) => persistedDeclined.get(repo) === true,
+    setPersistedDeletionDeclined: (repo: string, v: boolean) => void persistedDeclined.set(repo, v),
   }
 })
 
@@ -106,9 +111,32 @@ describe('rehydrate で読み込んだキャッシュの状態 (#321)', () => {
     await rehydrateForRepo('repoIncomplete')
     expect(isLocalIncomplete()).toBe(true)
 
-    declineDeletions()
     await rehydrateForRepo('repoComplete')
     expect(isLocalIncomplete()).toBe(false)
+    expect(autoPushPauseReason()).toBeNull()
+  })
+
+  it('削除の反映をキャンセルした停止は、そのリポに残る。別のリポへは持ち越さず、戻ると効く', async () => {
+    const { autoPushPauseReason, declineDeletions, markLocalSynced } =
+      await import('./local-completeness')
+    mocks.setCurrentRepo.mockImplementation(async () => {})
+    mocks.loadNotes.mockResolvedValue([])
+    mocks.loadLeaves.mockResolvedValue([])
+    mocks.getPersistedMetadata.mockResolvedValue(null)
+
+    await rehydrateForRepo('repoA')
+    declineDeletions('repoA')
+    await rehydrateForRepo('repoB')
+    expect(autoPushPauseReason()).toBeNull()
+    // 別のリポの同期の成功は、repoA の停止を解かない
+    markLocalSynced('repoB')
+
+    await rehydrateForRepo('repoA')
+    expect(autoPushPauseReason()).toBe('deletionDeclined')
+
+    markLocalSynced('repoA')
+    await rehydrateForRepo('repoB')
+    await rehydrateForRepo('repoA')
     expect(autoPushPauseReason()).toBeNull()
   })
 })

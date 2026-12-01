@@ -88,6 +88,8 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
   let staleResult = params.staleResult
   const attempts = params.attempts ?? { used: 0 }
   const approved = new Set<string>()
+  // 記録するリポは解決を始めた時点のもの
+  const repoName = params.settings.repoName
   let analysis: MergeAnalysis = await analyzeConflictMerge(staleResult, params.settings)
 
   while (analysis.status === 'mergeable' && attempts.used < MERGE_MAX_AUTO_ATTEMPTS) {
@@ -95,7 +97,7 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
     if (deletions.some((d) => !approved.has(deletionKey(d)))) {
       lastNotifiedFailure = null
       if (!(await showDeletionConfirm(params.kind, deletions))) {
-        declineDeletions()
+        declineDeletions(repoName)
         return 'cancel'
       }
       for (const d of deletions) approved.add(deletionKey(d))
@@ -105,7 +107,7 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
     recordDiag('auto-merge', { dialogKind: params.kind, result: applied.status })
     if (applied.status === 'applied') {
       lastNotifiedFailure = null
-      clearDeclinedDeletions()
+      clearDeclinedDeletions(repoName)
       if (analysis.plan.changesLocal) showPullToast($_('modal.mergeDone'), 'success')
       return 'merged'
     }

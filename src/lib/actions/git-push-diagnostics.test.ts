@@ -154,6 +154,8 @@ vi.mock('../ui', () => ({
 }))
 
 vi.mock('../data', () => ({
+  getPersistedDeletionDeclined: vi.fn(() => false),
+  setPersistedDeletionDeclined: vi.fn(),
   getPersistedCacheIncomplete: vi.fn(() => false),
   setPersistedCacheIncomplete: vi.fn(),
   clearAllData: mocks.clearAllData,

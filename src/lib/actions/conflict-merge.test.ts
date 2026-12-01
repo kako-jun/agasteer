@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   saveArchiveLeaves: vi.fn(async () => {}),
   loadArchiveNotes: vi.fn(async (): Promise<Note[]> => []),
   loadArchiveLeaves: vi.fn(async (): Promise<Leaf[]> => []),
+  setPersistedCacheIncomplete: vi.fn(),
 }))
 
 const appState = vi.hoisted(() => ({
@@ -63,12 +64,15 @@ vi.mock('../api/github/sha', () => ({
   calculateGitBlobSha: vi.fn(async (content: string) => `sha:${content}`),
 }))
 vi.mock('../data', () => ({
+  getPersistedDeletionDeclined: vi.fn(() => false),
+  setPersistedDeletionDeclined: vi.fn(),
   saveNotes: mocks.saveNotes,
   saveLeaves: mocks.saveLeaves,
   saveArchiveNotes: mocks.saveArchiveNotes,
   saveArchiveLeaves: mocks.saveArchiveLeaves,
   loadArchiveNotes: mocks.loadArchiveNotes,
   loadArchiveLeaves: mocks.loadArchiveLeaves,
+  setPersistedCacheIncomplete: mocks.setPersistedCacheIncomplete,
 }))
 vi.mock('../api', () => ({
   fetchCommitSnapshot: mocks.fetchCommitSnapshot,
@@ -844,5 +848,68 @@ describe('反映中に別の保存が割り込んでも、キャッシュは古�
     expect(stores.leaves.value.find((l) => l.id === 'a')?.content).toBe('ONE\ntwo\nthree\nFOUR')
     mocks.saveLeaves.mockReset()
     mocks.saveNotes.mockReset()
+  })
+})
+
+// 反映は IndexedDB・メモリ・最後の同期コミットを順に進める。どこかで失敗・終了しても、
+// 中身とコミットが食い違うキャッシュを、次の起動で正常扱いにしない (#321)
+describe('反映中のキャッシュの記録', () => {
+  const records = () => mocks.setPersistedCacheIncomplete.mock.calls
+  async function plan() {
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error(analysis.status)
+    return analysis.plan
+  }
+  beforeEach(() => {
+    mocks.saveNotes.mockReset().mockResolvedValue(undefined)
+    mocks.saveLeaves.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('書き始める前に「欠けうる」と記録し、反映後の保存まで済んだら解く', async () => {
+    setupMergeable()
+    expect(await applyConflictMerge(await plan(), settings)).toEqual({ status: 'applied' })
+    expect(records()).toEqual([
+      ['o/r', true],
+      ['o/r', false],
+    ])
+    const order = mocks.setPersistedCacheIncomplete.mock.invocationCallOrder
+    expect(order[0]).toBeLessThan(mocks.saveNotes.mock.invocationCallOrder[0])
+    expect(order[1]).toBeGreaterThan(mocks.saveLeaves.mock.invocationCallOrder.at(-1)!)
+  })
+
+  it('反映後の保存し直しに失敗したら、記録を残す', async () => {
+    setupMergeable()
+    const p = await plan()
+    mocks.saveLeaves.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('quota'))
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'applied' })
+    expect(records()).toEqual([['o/r', true]])
+  })
+
+  it.each([
+    [
+      '戻せたら解く',
+      false,
+      [
+        ['o/r', true],
+        ['o/r', false],
+      ],
+    ],
+    ['戻せなければ残す', true, [['o/r', true]]],
+  ])('マージ結果の保存に失敗し、元の内容を%s', async (_label, restoreFails, expected) => {
+    setupMergeable()
+    const p = await plan()
+    mocks.saveLeaves.mockRejectedValueOnce(new Error('quota'))
+    if (restoreFails) mocks.saveLeaves.mockRejectedValue(new Error('quota'))
+    expect(await applyConflictMerge(p, settings)).toEqual({ status: 'failed', reason: 'save' })
+    expect(records()).toEqual(expected)
+  })
+
+  it('何も書かずに終わる場合は、記録に触れない', async () => {
+    setupMergeable()
+    const p = await plan()
+    stores.leaves.value[0].content = 'changed'
+    await applyConflictMerge(p, settings)
+    expect(records()).toEqual([])
   })
 })

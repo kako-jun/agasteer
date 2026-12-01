@@ -88,9 +88,11 @@ class PushTimeoutError extends Error {
  */
 let pushProgressGeneration = 0
 
-/** #321: Push 成功後、キャッシュが欠けうるという記録が残っていれば、保存し直して解く */
-async function recoverPersistedCache(): Promise<void> {
-  const repoName = settings.value.repoName
+/**
+ * #321: Push 成功後、キャッシュが欠けうるという記録が残っていれば、保存し直して解く。
+ * repoName は Push を始めたリポ（ストアと現在の DB は、保留中のリポ切替の rehydrate まで同じリポ）
+ */
+async function recoverPersistedCache(repoName: string): Promise<void> {
   if (!getPersistedCacheIncomplete(repoName)) return
   try {
     await Promise.all([saveNotes(notes.value), saveLeaves(leaves.value)])
@@ -163,6 +165,10 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
     }
     return
   }
+
+  // #321: この Push のリポ名。送信中に設定でリポを切り替えても、切替の読み込みは保留になるので、
+  // 結果の記録はこのリポに行う
+  const pushRepoName = settings.value.repoName
 
   // 即座にロック取得（この後の非同期処理中にPullが開始されるのを防止）
   // 不変条件: ロック取得は canSync 直後・全 await の前に行う。
@@ -458,8 +464,8 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       // #321: リモートと手元が揃った。停止を解き、キャッシュの記録が残っていれば今の内容を
       // 保存し直してから解く（保存できなければ残し、次の起動で Pull し直す）
       forgetNotifiedMergeFailure()
-      markLocalSynced()
-      await recoverPersistedCache()
+      markLocalSynced(pushRepoName)
+      await recoverPersistedCache(pushRepoName)
 
       recordDiag('push-success', {
         commitSha: result.commitSha ?? null,

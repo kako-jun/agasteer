@@ -41,6 +41,7 @@ import {
   saveArchiveLeaves,
   loadArchiveNotes,
   loadArchiveLeaves,
+  setPersistedCacheIncomplete,
 } from '../data'
 import { isLocalIncomplete } from '../stores/local-completeness'
 import { fetchRemoteHeadSha, fetchCommitSnapshot, type WorldData } from '../api'
@@ -424,8 +425,10 @@ function withUnsaveable(merged: WorldSnapshot): { notes: Note[]; leaves: Leaf[] 
  * - マージ結果を先に保存した後で反映を取りやめたとき、IndexedDB だけがマージ結果に
  *   なった不整合を残さない
  * - 反映したとき、保存を待つ間に割り込んだ反映前の内容の保存を、マージ結果で上書きする
+ *
+ * すべて保存できたら true
  */
-async function persistFromMemory(): Promise<void> {
+async function persistFromMemory(): Promise<boolean> {
   const results = await Promise.allSettled([
     saveNotes(notes.value),
     saveLeaves(leaves.value),
@@ -436,6 +439,15 @@ async function persistFromMemory(): Promise<void> {
   for (const r of results) {
     if (r.status === 'rejected') console.error('Failed to restore persisted data:', r.reason)
   }
+  return results.every((r) => r.status === 'fulfilled')
+}
+
+/**
+ * 反映で書き始める前に立てた「欠けうる」の記録を、IndexedDB がメモリと同じ内容になったら解く。
+ * 保存できなければ残る（次の起動では、マージも無人の自動 Push もせず、Pull し直す）
+ */
+async function settleCacheRecord(repoName: string, persisted: Promise<boolean>): Promise<void> {
+  if (await persisted) setPersistedCacheIncomplete(repoName, false)
 }
 
 /**
@@ -484,6 +496,9 @@ async function fetchHeadWithTimeout(settings: Settings): Promise<string | null> 
  *    一部だけ保存できた場合や、保存の後でローカルが変わっていた場合は、IndexedDB が
  *    マージ結果のまま残るので、現在のメモリの内容をベストエフォートで保存し直してから返す
  * 3. メモリ上の状態（ストア・ベースライン・lastKnownCommitSha）を一度に書き換える
+ *
+ * 2 から保存し直しが済むまで、キャッシュの記録は「欠けうる」にする。保存の失敗や途中の終了で、
+ * 中身と最後の同期コミットが食い違うキャッシュを、次の起動で正常扱いにしないため
  */
 export async function applyConflictMerge(
   plan: MergePlan,
@@ -492,12 +507,14 @@ export async function applyConflictMerge(
   const headSha = await fetchHeadWithTimeout(settings)
   if (headSha === null) return { status: 'failed', reason: 'remote' }
   if (headSha !== plan.remoteSha) return { status: 'changed', side: 'remote' }
+  const repoName = settings.repoName
   const home = withUnsaveable(plan.home.merged)
   const localChanged = () =>
     readLocal().fingerprint !== plan.localFingerprint || isComposingOnMergedLeaf(plan, home.leaves)
   if (localChanged()) return { status: 'changed', side: 'local' }
 
   // ---- 先に IndexedDB へ保存する ----
+  setPersistedCacheIncomplete(repoName, true)
   const results = await Promise.allSettled([
     saveNotes(home.notes),
     saveLeaves(home.leaves),
@@ -508,13 +525,13 @@ export async function applyConflictMerge(
   const failed = results.find((r) => r.status === 'rejected')
   if (failed) {
     console.error('Failed to persist merged data:', (failed as PromiseRejectedResult).reason)
-    await persistFromMemory()
+    await settleCacheRecord(repoName, persistFromMemory())
     return { status: 'failed', reason: 'save' }
   }
   // 保存を待つ間にローカルが変わっていたら反映しない。IndexedDB はマージ結果を書いた後
   // なので、メモリ（＝実際の手元の内容）に戻しておく
   if (localChanged()) {
-    await persistFromMemory()
+    await settleCacheRecord(repoName, persistFromMemory())
     return { status: 'changed', side: 'local' }
   }
 
@@ -546,7 +563,8 @@ export async function applyConflictMerge(
   // マージ結果の保存を待つ間に、背景化・離脱時の保存（#325）や自動保存が反映前のメモリを書いて
   // いることがある。そのままだと SHA だけ進んで中身が古くなり、次の比較でリモートの変更を
   // 手元の巻き戻しと扱うので、書き換えた後のメモリを最後に書く（ここから先の保存は新しい内容になる）
-  void persistFromMemory()
+  // 保存はここで始める（以降の保存より先に並ぶ）。完了は、画面の更新を済ませてから待つ
+  const persisted = persistFromMemory()
   appActions.rebuildLeafStats(home.leaves, home.notes)
   if (plan.archive) {
     archiveLeafStatsStore.rebuild(plan.archive.merged.leaves, plan.archive.merged.notes)
@@ -593,5 +611,6 @@ export async function applyConflictMerge(
       syncLeafEditors(leaf.id, leaf.content, undefined, { undoable: false })
     }
   }
+  await settleCacheRecord(repoName, persisted)
   return { status: 'applied' }
 }

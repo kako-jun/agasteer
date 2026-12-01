@@ -91,6 +91,11 @@ export interface PerRepoState {
    * 消す直前に true にし、全件を保存し直せたら false にする
    */
   cacheIncomplete?: boolean
+  /**
+   * 削除を含むマージを利用者がキャンセルした（#321）。無人の自動 Push が同じ削除を送らないように
+   * 止める。反映の成功・Pull の成功・Push の成功で false にする
+   */
+  deletionDeclined?: boolean
   lastPulledPushCount?: number // 直近同期済みの pushCount（skip 起動時の統計復元用）
 }
 
@@ -471,6 +476,17 @@ export function getPersistedCacheIncomplete(repoName: string): boolean {
 export function setPersistedCacheIncomplete(repoName: string, value: boolean): void {
   if (!repoName) return
   setPerRepoState(repoName, { cacheIncomplete: value })
+}
+
+/** 削除の反映のキャンセルが残っているか（#321。PerRepoState.deletionDeclined） */
+export function getPersistedDeletionDeclined(repoName: string): boolean {
+  if (!repoName) return false
+  return getPerRepoState(repoName).deletionDeclined === true
+}
+
+export function setPersistedDeletionDeclined(repoName: string, value: boolean): void {
+  if (!repoName) return
+  setPerRepoState(repoName, { deletionDeclined: value })
 }
 
 /**

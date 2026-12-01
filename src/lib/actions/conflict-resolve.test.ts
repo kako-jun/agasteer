@@ -13,6 +13,11 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   executeStaleCheck: vi.fn(),
   recordDiag: vi.fn(),
+  setPersistedDeletionDeclined: vi.fn(),
+}))
+vi.mock('../data', () => ({
+  getPersistedDeletionDeclined: vi.fn(() => false),
+  setPersistedDeletionDeclined: mocks.setPersistedDeletionDeclined,
 }))
 
 vi.mock('../stores', () => ({
@@ -40,7 +45,7 @@ vi.mock('../i18n', () => ({
 const { resolveConflict, isResolvingConflict } = await import('./conflict-resolve')
 const { resetLocalCompleteness, autoPushPauseReason } = await import('../stores/local-completeness')
 
-const settings = {} as Settings
+const settings = { repoName: 'o/r' } as Settings
 const stale: StaleCheckResult = {
   status: 'stale',
   localCommitSha: 'base-sha',
@@ -344,5 +349,41 @@ describe('手元の削除を含むマージは聞く (#321)', () => {
     await run('stale-push')
     await run('stale-push')
     expect(autoPushPauseReason()).toBeNull()
+  })
+})
+
+describe('削除の確認の記録と聞き直し (#321)', () => {
+  const del = (path: string) => ({ id: 'x', path, world: 'home', kind: 'leaf' })
+  const withDeletions = (...deletions: unknown[]) => ({
+    status: 'mergeable',
+    plan: { ...plan, deletions },
+  })
+  const records = () => mocks.setPersistedDeletionDeclined.mock.calls
+
+  beforeEach(() => {
+    resetLocalCompleteness(false)
+    mocks.analyzeConflictMerge.mockResolvedValue(withDeletions(del('Work/Memo')))
+  })
+
+  it('キャンセルはそのリポの永続状態に残し、反映できたら解く', async () => {
+    mocks.choiceAsync.mockResolvedValueOnce('cancel').mockResolvedValueOnce('merge-delete')
+    await run('stale-push')
+    expect(records()).toEqual([['o/r', true]])
+    await run('stale-push')
+    expect(records().at(-1)).toEqual(['o/r', false])
+  })
+
+  it('確認の後の比べ直しで、対象のパスだけが変わっていても聞き直す', async () => {
+    mocks.choiceAsync.mockResolvedValueOnce('merge-delete').mockResolvedValueOnce('cancel')
+    mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'remote' })
+    mocks.analyzeConflictMerge
+      .mockResolvedValueOnce(withDeletions(del('Work/Memo')))
+      .mockResolvedValueOnce(withDeletions(del('Renamed/Memo')))
+
+    expect(await run('pull-dirty')).toBe('cancel')
+
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(2)
+    expect(mocks.choiceAsync.mock.calls[1][3]).toBe('Renamed/Memo')
+    expect(mocks.applyConflictMerge).toHaveBeenCalledTimes(1)
   })
 })
