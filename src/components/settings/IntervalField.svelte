@@ -269,7 +269,14 @@
     white-space: nowrap;
   }
 
-  .reset-button:hover,
+  @media (hover: hover) {
+    .reset-button:hover {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+  }
+
   .reset-button:focus-visible {
     background: var(--accent);
     color: #fff;
