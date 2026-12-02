@@ -118,6 +118,7 @@ vi.mock('../stores', () => ({
   leafStatsStore: { addLeaf: vi.fn() },
   pullProgressStore: { start: vi.fn(), increment: vi.fn(), reset: vi.fn() },
   flushAllEditors: mocks.flushAllEditors,
+  discardPendingCacheSaves: vi.fn(),
   getActiveEditorPane: mocks.getActiveEditorPane,
   tryRescueStalePush: mocks.tryRescueStalePush,
   waitForRehydrate: mocks.waitForRehydrate,

@@ -41,6 +41,8 @@ import {
   rehydrateForRepo,
   waitForRehydrate,
   flushAllEditors,
+  flushPendingSaves,
+  discardPendingCacheSaves,
 } from '../stores'
 import {
   clearAllData,
@@ -296,6 +298,8 @@ export async function pullFromGitHub(
     showPullToast($_('toast.pullStart'))
 
     // Pull失敗時のデータ保護: 既存データをバックアップ
+    // #332 E: バックアップは IndexedDB を読むので、保留中の保存（直前の編集）を先に書く
+    await flushPendingSaves()
     const backup = await createBackup()
     const hasBackupData = backup.notes.length > 0 || backup.leaves.length > 0
     if (hasBackupData) {
@@ -320,6 +324,9 @@ export async function pullFromGitHub(
     await clearAllData()
     notes.value = []
     leaves.value = []
+    // #332 E: ストアを空にしたので、残った保留（保存失敗の再試行を含む）は取り下げる。
+    // 後で発火すると、空のストアでキャッシュを全置換する
+    discardPendingCacheSaves('home')
     appState.loadingLeafIds = new Set()
     appActions.resetLeafStats()
     leftNote.value = null
@@ -488,9 +495,13 @@ export async function pullFromGitHub(
       isStale.value = false
     } else {
       appState.isPullCompleted = false
+      // #332 E: 失敗した時点で、ストアは部分的なので編集をロックする（非初回はバックアップを
+      // 戻せたときだけ下で解除する）。Pull 中の編集で残った保留保存は取り下げる。後で発火すると、
+      // 下で空にしたストアや部分的なストアが、書き戻したキャッシュを全置換する
+      appState.isFirstPriorityFetched = false
+      discardPendingCacheSaves('home')
       if (result.message === 'github.pullIncomplete') {
         console.error('Pull incomplete: some leaves failed to fetch. UI remains locked.')
-        appState.isFirstPriorityFetched = false
 
         // 途中まで取得したリーフをIndexedDBに保存（次回Pullのblobキャッシュ用）
         // これにより数回のPullで全リーフが揃い、最終的にPullが成功する
