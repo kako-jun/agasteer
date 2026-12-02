@@ -25,4 +25,4 @@ Notes when using across multiple devices like PC and smartphone.
 If edits were made on another device and cannot be merged automatically, a warning appears before Push.
 
 - You can choose to overwrite or Pull first
-- Background checks also run every 5 minutes
+- Background checks also run every 5 minutes by default (you can change it in Settings)
