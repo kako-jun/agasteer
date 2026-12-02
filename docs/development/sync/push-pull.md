@@ -924,7 +924,7 @@ sequenceDiagram
     HSC->>HSC: repoChangePending = true
 
     HSC->>RFRS: resetForRepoSwitch()
-    Note over RFRS: 1. resetArchive()<br/>  archiveNotes=[], archiveLeaves=[]<br/>  archiveMetadata=初期値<br/>  isArchiveLoaded=false
+    Note over RFRS: 1. resetArchive()（メモリのみ）<br/>  archiveNotes=[], archiveLeaves=[]<br/>  archiveMetadata=初期値<br/>  isArchiveLoaded=false<br/>  IndexedDB のアーカイブキャッシュは消さない
     Note over RFRS: 2. lastPushedNotes=[]<br/>  lastPushedLeaves=[]<br/>  lastPushedArchiveNotes=[]<br/>  lastPushedArchiveLeaves=[]
     Note over RFRS: 3. clearAllChanges()<br/>  isStructureDirty=false<br/>  dirtyNoteIds=∅, dirtyLeafIds=∅
     Note over RFRS: 4. isStale=false<br/>  lastPushTime=0<br/>  lastStaleCheckTime=0<br/>  （lastKnownCommitSha・lastPulledPushCountは<br/>  ここでは触らない。復元は下記 rehydrateForRepo 側）
@@ -1044,13 +1044,13 @@ sequenceDiagram
 
 #### Sランク（最重大 — データ破壊の可能性）
 
-| #   | 操作シナリオ                                    | 期待動作                                       | 対応するガード/関数                                                                             | 深刻度 |
-| --- | ----------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- | :----: |
-| 1   | ホーム表示中にリポ切替                          | 旧データがクリアされ新リポからPullされる       | `resetForRepoSwitch()` → `handleCloseSettings()` → `pullFromGitHub()`                           |   S    |
-| 2   | アーカイブ表示中にリポ切替                      | 旧アーカイブがクリアされ、ワールドがhomeに戻る | `resetForRepoSwitch()` → `resetArchive()` + `leftWorld/rightWorld='home'`                       |   S    |
-| 3   | リポ切替直後にPush（旧dirty data）              | 旧データが新リポにPushされない                 | `resetForRepoSwitch()` → `clearAllChanges()` + `isFirstPriorityFetched=false` → `canPush=false` |   S    |
-| 4   | アーカイブ取得済み→リポ切替→Push                | 旧アーカイブが新リポにPushされない             | `resetForRepoSwitch()` → `resetArchive()` + `isArchiveLoaded=false`                             |   S    |
-| 5   | リポ切替後に未保存変更のconfirmが旧データで出る | confirmダイアログが出ない                      | `resetForRepoSwitch()` → `clearAllChanges()` → `isDirty=false`                                  |   S    |
+| #   | 操作シナリオ                                    | 期待動作                                                   | 対応するガード/関数                                                                             | 深刻度 |
+| --- | ----------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | :----: |
+| 1   | ホーム表示中にリポ切替                          | 旧データがクリアされ新リポからPullされる                   | `resetForRepoSwitch()` → `handleCloseSettings()` → `pullFromGitHub()`                           |   S    |
+| 2   | アーカイブ表示中にリポ切替                      | 旧アーカイブ（メモリ上）がクリアされ、ワールドがhomeに戻る | `resetForRepoSwitch()` → `resetArchive()` + `leftWorld/rightWorld='home'`                       |   S    |
+| 3   | リポ切替直後にPush（旧dirty data）              | 旧データが新リポにPushされない                             | `resetForRepoSwitch()` → `clearAllChanges()` + `isFirstPriorityFetched=false` → `canPush=false` |   S    |
+| 4   | アーカイブ取得済み→リポ切替→Push                | 旧アーカイブが新リポにPushされない                         | `resetForRepoSwitch()` → `resetArchive()` + `isArchiveLoaded=false`                             |   S    |
+| 5   | リポ切替後に未保存変更のconfirmが旧データで出る | confirmダイアログが出ない                                  | `resetForRepoSwitch()` → `clearAllChanges()` → `isDirty=false`                                  |   S    |
 
 #### Aランク（重大 — 誤動作の可能性）
 
@@ -1115,7 +1115,7 @@ sequenceDiagram
 
 **修正後:**
 
-- `resetForRepoSwitch()` → `resetArchive()`でアーカイブストア全クリア
+- `resetForRepoSwitch()` → `resetArchive()`でメモリ上のアーカイブストアを全クリア（IndexedDB のアーカイブキャッシュは消さない。#332 C）
 - `isArchiveLoaded = false`にリセット
 - `leftWorld/rightWorld = 'home'`でホームに戻す
 - 新リポでアーカイブ表示時に`handleWorldChange()`が`pullArchive()`を実行
@@ -1367,7 +1367,7 @@ let _canPush = $derived(
 ```typescript
 // src/lib/stores/repo-switch-reset.ts（#300でstores.svelte.tsから分割）
 export function resetForRepoSwitch(): void {
-  // アーカイブデータをクリア
+  // メモリ上のアーカイブをクリア（IndexedDB のキャッシュは消さない。#332 C）
   resetArchive()
 
   // Pushスナップショットをクリア（旧リポのスナップショットで誤検出しないように）
