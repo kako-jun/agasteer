@@ -132,6 +132,7 @@ vi.mock('../stores', () => ({
   setArchiveBaseline: vi.fn(),
   pullProgressStore: { start: vi.fn(), increment: vi.fn(), reset: vi.fn() },
   flushAllEditors: mocks.flushAllEditors,
+  discardPendingCacheSaves: vi.fn(),
   getActiveEditorPane: mocks.getActiveEditorPane,
   tryRescueStalePush: mocks.tryRescueStalePush,
   waitForRehydrate: mocks.waitForRehydrate,

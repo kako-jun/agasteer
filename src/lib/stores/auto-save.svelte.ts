@@ -164,6 +164,48 @@ export async function flushPendingSaves(): Promise<void> {
   await executePendingSaves()
 }
 
+// ストアを置き換えるたびに増やす。置き換え前に始めた保存が後で失敗しても、再試行しない
+let homeGeneration = 0
+let archiveGeneration = 0
+
+/**
+ * ノート/リーフのストアを置き換える（Pull のクリア・失敗、リポ切替）ときに呼ぶ（#332 E）。
+ * 保留フラグは「今のストアに未保存の変更がある」という意味なので、置き換え後の空や部分的な
+ * ストアでキャッシュを全置換しないように取り下げる。
+ *
+ * @param scope 'home' はノートとリーフだけ（Pull。アーカイブのストアは置き換えない）、
+ *   'all' はアーカイブも含む（リポ切替）
+ */
+export function discardPendingCacheSaves(scope: 'home' | 'all'): void {
+  homeGeneration++
+  pendingLeavesSave = false
+  pendingNotesSave = false
+  if (scope === 'all') {
+    archiveGeneration++
+    pendingArchiveLeavesSave = false
+    pendingArchiveNotesSave = false
+  }
+}
+
+/**
+ * 保存に失敗したら保留フラグを戻し、次の操作・背景化・離脱・Pull 開始で再試行する（#332 E）。
+ * タイマーは張らない。失敗し続けても 1 秒ごとに繰り返さないため。
+ */
+function retryOnFailure(
+  save: Promise<void>,
+  label: string,
+  archive: boolean,
+  restore: () => void
+): Promise<void> {
+  // 呼び出し側は、保存を始めた直後（同じ同期の区間）にここへ渡す。世代はその時点のものなので、
+  // 置き換え（discardPendingCacheSaves）が間に入った場合だけ、後の失敗で世代が食い違う
+  const generation = archive ? archiveGeneration : homeGeneration
+  return save.catch((err) => {
+    console.error(`Failed to persist ${label}:`, err)
+    if (generation === (archive ? archiveGeneration : homeGeneration)) restore()
+  })
+}
+
 /**
  * 保留中の保存を実行（内部用）
  */
@@ -172,36 +214,38 @@ async function executePendingSaves(): Promise<void> {
 
   if (pendingLeavesSave) {
     pendingLeavesSave = false
-    const currentLeaves = leaves.value
     promises.push(
-      saveLeaves(currentLeaves).catch((err) => console.error('Failed to persist leaves:', err))
+      retryOnFailure(saveLeaves(leaves.value), 'leaves', false, () => (pendingLeavesSave = true))
     )
   }
 
   if (pendingNotesSave) {
     pendingNotesSave = false
-    const currentNotes = notes.value
     promises.push(
-      saveNotes(currentNotes).catch((err) => console.error('Failed to persist notes:', err))
+      retryOnFailure(saveNotes(notes.value), 'notes', false, () => (pendingNotesSave = true))
     )
   }
 
   if (pendingArchiveLeavesSave) {
     pendingArchiveLeavesSave = false
-    const currentArchiveLeaves = archiveLeaves.value
     promises.push(
-      saveArchiveLeaves(currentArchiveLeaves).catch((err) =>
-        console.error('Failed to persist archive leaves:', err)
+      retryOnFailure(
+        saveArchiveLeaves(archiveLeaves.value),
+        'archive leaves',
+        true,
+        () => (pendingArchiveLeavesSave = true)
       )
     )
   }
 
   if (pendingArchiveNotesSave) {
     pendingArchiveNotesSave = false
-    const currentArchiveNotes = archiveNotes.value
     promises.push(
-      saveArchiveNotes(currentArchiveNotes).catch((err) =>
-        console.error('Failed to persist archive notes:', err)
+      retryOnFailure(
+        saveArchiveNotes(archiveNotes.value),
+        'archive notes',
+        true,
+        () => (pendingArchiveNotesSave = true)
       )
     )
   }

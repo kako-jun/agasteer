@@ -168,6 +168,8 @@ vi.mock('../stores', () => {
     leafStatsStore: { addLeaf: vi.fn() },
     pullProgressStore: { start: vi.fn(), increment: vi.fn(), reset: vi.fn() },
     flushAllEditors: vi.fn(),
+    flushPendingSaves: vi.fn(async () => {}),
+    discardPendingCacheSaves: vi.fn(),
     archiveLeafStatsStore: { addLeaf: vi.fn(), reset: vi.fn(), rebuild: vi.fn() },
     getDialogPositionForPane: vi.fn(() => ({ top: 0, left: 0 })),
     getNotesForWorld: vi.fn(() => []),
