@@ -124,6 +124,8 @@ pulls first and then pushes (if you have unsaved edits, you are then asked what 
 
 ## Data Protection Features
 
+> **⚠️ Caution**: Deleting "Cookies and other site data" in Chrome removes Agasteer's settings and anything not yet pushed (including the Offline leaf) from the device. To clear only the cache, select only "Cached images and files". For how to restore, see [GitHub Integration Setup](../github-setup.md#3-configure-in-agasteer).
+
 ### Page Exit Confirmation
 
 If you try to close the tab or reload while there are unsaved changes, a browser confirmation dialog appears.

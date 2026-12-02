@@ -135,6 +135,12 @@ You can narrow the permissions, but you must **create the `{your-repo-name}-medi
 
 If the settings are correct, your notes will sync with GitHub.
 
+> **⚠️ Caution (deleting browsing data in Chrome)**: If you choose "Cookies and other site data" in Chrome's "Delete browsing data", Agasteer's settings (GitHub token, repository name) and anything not yet pushed (Offline leaf memos, unpushed edits and archive moves) are removed from this device. An installed app (PWA) uses the same browser site data, so the same action removes it too. Requesting "persistent storage" does not prevent site data that you delete yourself.
+>
+> - **Restoring settings**: Generate a new token on GitHub ([If you forgot your token](#if-you-forgot-your-token)), enter it again with the repository name as in the steps above, and Pull. Anything already pushed comes back with the Pull.
+> - **What does not come back**: Anything not pushed. Push often what you want to keep. To keep an Offline leaf memo, copy its text into a regular leaf and Push.
+> - **If you only want to clear the cache**: Select only "Cached images and files".
+
 ### Switching Repositories
 
 If you want to use multiple repositories (e.g., one for daily notes and another for a dedicated project):

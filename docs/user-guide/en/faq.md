@@ -45,7 +45,7 @@
 
 ### Q: Do I need to backup my data?
 
-**A:** Recommended. IndexedDB can be cleared when you clear browser cache.
+**A:** Recommended. Deleting browser site data removes anything not yet pushed ([caution](./github-setup.md#3-configure-in-agasteer)).
 
 - Set up GitHub sync for backup
 - Export to save locally
@@ -126,7 +126,7 @@ A Pull succeeds only when everything from a single point in time (file list, met
 
 Possible causes:
 
-1. You cleared browser cache
+1. You deleted "Cookies and other site data" in the browser ([caution and how to restore](./github-setup.md#3-configure-in-agasteer))
 2. You were using private/incognito mode
 3. You're using a different browser/profile
 
