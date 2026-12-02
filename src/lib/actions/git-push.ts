@@ -289,7 +289,8 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         )
       }
     }
-    // #332 B: 無人の自動 Push は上で止めている（incomplete）か、今までどおり送る（unknown）。
+    // #332 B/D: 無人の自動 Push は上で止めている（incomplete も unknown も complete でなければ送らない）ので、
+    // ここに来る無人の Push は complete だけ。
     // 手動 Push だけが、完全でない内容を確認に回す
     if (!askConflict && !options?.unattended && getLocalCompleteness() !== 'complete') {
       askConflict = true
