@@ -46,3 +46,7 @@ commit `a7de6bc`（"feat: 検索機能のアーカイブ対応を実装"、2026-
 ## 追記（2026-07、#290）
 
 上記の「左ペインのワールド・ビューに固定」されていた統計表示は、#290でペイン対応に修正された。`src/lib/stores/world-helpers.ts`に純粋関数`getLeafStatsForWorldView(world, view, homeStats, archiveStats)`を追加し、`PaneView.svelte`が自分自身の`paneWorld`/`currentView`（既存のペイン対応derived、`paneWorld`と同じ左右振り分けパターン）でこれを呼ぶように変更。`app-state.svelte.ts`側の左ペイン固定だった`_totalLeafCount`/`_totalLeafChars`とその公開経路（`paneStateStore`/`PaneState`型の該当フィールド）は不要になったため削除した。これによりADR-0002の左右対称原則との不整合は解消され、「別途調査の余地がある」という上記の留保は解消済み。
+
+## 追記（2026-12、#332 D）
+
+アーカイブを開くたびにブランチ先頭を読み直す方式をやめた。端末のアーカイブのキャッシュは常に「最後に同期したコミットの内容 ＋ 未 Push の編集」を保ち、開くときはキャッシュがあれば通信せずそれを使う（キャッシュが無いときだけ最後に同期したコミットで読む）。アーカイブを使っている端末（ロード済み、またはキャッシュが空でない）の通常の Pull は、Home と同じコミットからアーカイブも読み直す。アーカイブを使っていない端末の Pull は従来どおり Home のみで、取得量は変わらない（遅延ロードの前提は保たれる）。詳細は `docs/development/sync/push-pull.md` の「アーカイブの読み方」。

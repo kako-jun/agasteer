@@ -151,3 +151,20 @@ describe('rehydrate-sha の記録 (#317)', () => {
     expect(diag.recordDiag.mock.calls.filter((c) => c[0] === 'rehydrate-sha')).toHaveLength(1)
   })
 })
+
+// #332 D: アーカイブのロード・Pull の進行中にリポ切替が保留されると、旧リポの内容が「ロード済み」の印つきで
+// ストアに載ることがある。rehydrate は内容だけでなく印も下ろす（さもないと空のアーカイブとして Push される）
+describe('rehydrate とアーカイブのメモリ (#332 D)', () => {
+  it('ロード済みの印も下ろす（内容だけ空にして「空のアーカイブ」を残さない）', async () => {
+    const { isArchiveLoaded, archiveNotes, archiveLeaves } = await import('./stores.svelte')
+    isArchiveLoaded.value = true
+    archiveNotes.value = [{ id: 'n', name: 'old repo', order: 0 }] as never
+    archiveLeaves.value = [{ id: 'l' }] as never
+
+    await rehydrateForRepo('owner/other')
+
+    expect(isArchiveLoaded.value).toBe(false)
+    expect(archiveNotes.value).toEqual([])
+    expect(archiveLeaves.value).toEqual([])
+  })
+})

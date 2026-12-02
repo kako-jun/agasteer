@@ -47,6 +47,8 @@ export interface PullResult {
   httpStatus?: number
   /** Pull成功時のcommit SHA（stale検出用） */
   commitSha?: string
+  /** Home と同じコミットから読んだアーカイブ（PullOptions.archive を渡したときだけ。#332 D） */
+  archive?: { notes: Note[]; leaves: Leaf[]; metadata: Metadata }
 }
 
 /**
@@ -165,6 +167,7 @@ export async function executePull(settings: Settings, options?: PullOptions): Pr
       leaves: result.leaves,
       metadata: result.metadata,
       commitSha: result.commitSha,
+      archive: result.archive,
     }
   } else {
     return {

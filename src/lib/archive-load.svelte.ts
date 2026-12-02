@@ -16,22 +16,22 @@
  */
 
 import { get } from 'svelte/store'
-import { type Leaf, buildBlobShaCache } from './types'
 import {
   archiveNotes,
   archiveLeaves,
   archiveMetadata,
   isArchiveLoaded,
   archiveLeafStatsStore,
-  isDirty,
   settings,
+  lastKnownCommitSha,
   setArchiveBaseline,
 } from './stores'
 import { appState } from './app-state.svelte'
-import { saveArchiveNotes, saveArchiveLeaves, loadArchiveNotes, loadArchiveLeaves } from './data'
+import { saveArchiveNotes, saveArchiveLeaves } from './data'
 import { pullArchive, translateGitHubMessage } from './api'
 import { showPullToast } from './ui'
 import { runPendingRepoSyncIfIdle } from './actions/git-pull'
+import { loadArchiveCacheIntoMemory } from './archive-cache'
 import { _ } from './i18n'
 
 /**
@@ -42,89 +42,92 @@ import { _ } from './i18n'
 export type ArchiveLoadLogContext = 'during URL restore'
 
 // ========================================
-// Archive cache helper
-// ========================================
-
-/**
- * IndexedDBからアーカイブキャッシュを読み込み、ストアにセットする。
- * @returns キャッシュが存在したかどうか
- */
-export async function loadArchiveCacheFromDB(): Promise<{ hasCachedData: boolean }> {
-  const [cachedNotes, cachedLeaves] = await Promise.all([loadArchiveNotes(), loadArchiveLeaves()])
-  const hasCachedData = cachedNotes.length > 0 || cachedLeaves.length > 0
-  if (hasCachedData) {
-    archiveNotes.value = cachedNotes
-    archiveLeaves.value = cachedLeaves
-    isArchiveLoaded.value = true
-    setArchiveBaseline(cachedNotes, cachedLeaves)
-    // キャッシュからstatsを再構築（pullArchive完了前でも統計を表示可能にする）
-    archiveLeafStatsStore.rebuild(cachedLeaves, cachedNotes)
-  }
-  return { hasCachedData }
-}
-
-// ========================================
 // Archive load
 // ========================================
 
 /**
- * アーカイブ本体をロードする（IndexedDBキャッシュ読み出し + pullArchive）。
- * #297 S-b: handleWorldChange から呼ばれる。ロック（appState.isArchiveLoading）の
- * 取得・解除・runPendingRepoSyncIfIdle の呼び出しは呼び出し側（performArchiveLoad）の
- * 責務にし、ここでは実際のロード処理だけを行う（二重実装しない）。
- * #307: restoreStateFromUrl からも呼ばれるようになった。呼び出し元を区別する
- * ための catch ログ文言だけ logContext で差し替え可能にする。
+ * アーカイブ本体をメモリに読み込む（#332 D）。
+ *
+ * - 端末にキャッシュがあれば、それを使い、通信しない。キャッシュは「最後に同期したコミットの内容
+ *   ＋ この端末の未 Push の編集」なので、読み直す理由が無い（読み直すと未 Push の移動を失う）。
+ *   最新の内容は、通常の Pull が同じコミットから読み直して揃える
+ * - キャッシュが無いときだけ、最後に同期したコミット（lastKnownCommitSha）で読む
+ * - 読めなければロードしない。キャッシュへ黙って戻らず、失敗を利用者に知らせる
+ *
+ * ロック（appState.isArchiveLoading）の取得・解除・runPendingRepoSyncIfIdle の呼び出しは
+ * 呼び出し側（performArchiveLoad / move.ts）の責務。
+ *
+ * @returns アーカイブがメモリに読み込まれたか
  */
-async function loadArchiveIntoStores(logContext?: ArchiveLoadLogContext): Promise<void> {
-  // まずIndexedDBキャッシュから読み出し
-  const { hasCachedData } = await loadArchiveCacheFromDB()
-  if (!hasCachedData) {
-    archiveLeafStatsStore.reset()
+export async function loadArchiveIntoStores(logContext?: ArchiveLoadLogContext): Promise<boolean> {
+  const t = get(_)
+  const fail = (message: string) => {
+    showPullToast(message, 'error')
+    return false
   }
-  // blob SHAキャッシュ用: dirtyでなければキャッシュ済みリーフからSHA→Leafのマップを構築
-  const cachedLeafMap = isDirty.value
-    ? new Map<string, Leaf>()
-    : buildBlobShaCache(archiveLeaves.value)
+  // 読み込みを始めたリポ。読んでいる間にリポ切替が保留されたら、結果を捨てる
+  // （別リポの内容をストアに載せない。ロード中のリポ切替は rehydrate が保留される）
+  const repoName = settings.value.repoName
+  const switched = () => settings.value.repoName !== repoName
+
+  // 端末のキャッシュ（通信しない）。IndexedDB の読み出しの例外は呼び出し元へ伝播させる
+  // （isRestoringFromUrl 等の後始末は呼び出し元の try/finally が担う。#307・#314）
+  const cached = await loadArchiveCacheIntoMemory()
+  if (cached === 'blocked') return fail(t('toast.archiveOpenBlocked'))
+  if (cached === 'loaded' || cached === 'already') return true
+
   try {
-    const result = await pullArchive(settings.value, {
-      onLeafFetched: (leaf) => archiveLeafStatsStore.addLeaf(leaf.id, leaf.content),
-      cachedLeaves: cachedLeafMap.size > 0 ? cachedLeafMap : undefined,
-    })
-    if (result.success) {
-      archiveNotes.value = result.notes
-      archiveLeaves.value = result.leaves
-      archiveMetadata.value = result.metadata
-      isArchiveLoaded.value = true
-      setArchiveBaseline(result.notes, result.leaves)
-      saveArchiveNotes(result.notes).catch((err) =>
-        console.error('Failed to persist archive notes:', err)
-      )
-      saveArchiveLeaves(result.leaves).catch((err) =>
-        console.error('Failed to persist archive leaves:', err)
-      )
-    } else {
-      const t = get(_)
-      // キャッシュがなければエラー表示
-      if (!hasCachedData) {
-        showPullToast(
-          translateGitHubMessage(
-            result.message,
-            t,
-            result.rateLimitInfo,
-            undefined,
-            result.errorCode,
-            result.httpStatus
-          ),
-          'error'
-        )
+    // キャッシュが無い: 最後に同期したコミットで読む
+    archiveLeafStatsStore.reset()
+    const commitSha = lastKnownCommitSha.value
+    if (!commitSha) {
+      // 空のリポジトリ（同期は完了しているのにコミットが無い）なら、アーカイブも空
+      if (appState.isPullCompleted && !switched()) {
+        archiveNotes.value = []
+        archiveLeaves.value = []
+        archiveMetadata.value = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
+        isArchiveLoaded.value = true
+        setArchiveBaseline([], [])
+        return true
       }
+      return fail(t('toast.pullFailed'))
     }
+    const result = await pullArchive(settings.value, {
+      commitSha,
+      onLeafFetched: (leaf) => archiveLeafStatsStore.addLeaf(leaf.id, leaf.content),
+    })
+    // 読んでいる間にリポが切り替わった: 結果を載せない・保存しない
+    if (switched()) {
+      archiveLeafStatsStore.reset()
+      return false
+    }
+    if (!result.success) {
+      return fail(
+        translateGitHubMessage(
+          result.message,
+          t,
+          result.rateLimitInfo,
+          undefined,
+          result.errorCode,
+          result.httpStatus
+        )
+      )
+    }
+    archiveNotes.value = result.notes
+    archiveLeaves.value = result.leaves
+    archiveMetadata.value = result.metadata
+    isArchiveLoaded.value = true
+    setArchiveBaseline(result.notes, result.leaves)
+    saveArchiveNotes(result.notes).catch((err) =>
+      console.error('Failed to persist archive notes:', err)
+    )
+    saveArchiveLeaves(result.leaves).catch((err) =>
+      console.error('Failed to persist archive leaves:', err)
+    )
+    return true
   } catch (e) {
     console.error(logContext ? `Archive pull failed ${logContext}:` : 'Archive pull failed:', e)
-    if (!hasCachedData) {
-      const t = get(_)
-      showPullToast(t('toast.pullFailed'), 'error')
-    }
+    return fail(t('toast.pullFailed'))
   }
 }
 
@@ -151,7 +154,7 @@ let archiveLoadInFlight: Promise<void> | null = null
 /**
  * アーカイブロードのロック取得〜解除〜保留同期の再開までを一括で行う。
  * #297 S-b: 再判定通過直後・IndexedDB読込前（await の前）に同期でロックを取る
- * （loadArchiveCacheFromDB は isArchiveLoading を参照しないため、ここで先に
+ * （loadArchiveCacheIntoMemory は isArchiveLoading を参照しないため、ここで先に
  * 取っても安全。取らないと IndexedDB 読込中に AL ロックが無い窓ができ、
  * その間に Pull が割り込める）。
  * #307: 呼び出し元は handleWorldChange（引数なし）と restoreStateFromUrl

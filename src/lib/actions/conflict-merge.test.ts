@@ -21,6 +21,7 @@ const stores = vi.hoisted(() => {
     leftLeaf: s<Leaf | null>(null),
     rightNote: s<Note | null>(null),
     rightLeaf: s<Leaf | null>(null),
+    settings: s({ token: 't', repoName: 'o/r' }),
   }
 })
 
@@ -28,7 +29,13 @@ const mocks = vi.hoisted(() => ({
   fetchCommitSnapshot: vi.fn(),
   fetchRemoteHeadSha: vi.fn(),
   setLastPushedSnapshot: vi.fn(),
-  getArchiveBaseline: vi.fn((): { notes: Note[]; leaves: Leaf[] } => ({ notes: [], leaves: [] })),
+  getArchiveBaseline: vi.fn((): { notes: Note[]; leaves: Leaf[]; exact: boolean } => ({
+    notes: [],
+    leaves: [],
+    exact: true,
+  })),
+  setArchiveBaseline: vi.fn(),
+  loadArchiveCacheForRepo: vi.fn(),
   refreshDirtyState: vi.fn(),
   syncLeafEditors: vi.fn(),
   getComposingLeafIds: vi.fn((): string[] => []),
@@ -54,6 +61,7 @@ vi.mock('../stores', () => ({
   archiveLeafStatsStore: { rebuild: mocks.archiveRebuild },
   setLastPushedSnapshot: mocks.setLastPushedSnapshot,
   getArchiveBaseline: mocks.getArchiveBaseline,
+  setArchiveBaseline: mocks.setArchiveBaseline,
   refreshDirtyState: mocks.refreshDirtyState,
   syncLeafEditors: mocks.syncLeafEditors,
   getComposingLeafIds: mocks.getComposingLeafIds,
@@ -69,6 +77,8 @@ vi.mock('../data', () => ({
   saveArchiveNotes: mocks.saveArchiveNotes,
   saveArchiveLeaves: mocks.saveArchiveLeaves,
   loadArchiveNotes: mocks.loadArchiveNotes,
+  // #332 D: アーカイブのキャッシュ（loadArchiveNotes / loadArchiveLeaves の結果）
+  loadArchiveCacheForRepo: mocks.loadArchiveCacheForRepo,
   loadArchiveLeaves: mocks.loadArchiveLeaves,
   setPersistedCacheBroken: mocks.setPersistedCacheBroken,
 }))
@@ -132,7 +142,11 @@ beforeEach(() => {
   stores.isArchiveLoaded.value = false
   stores.archiveNotes.value = []
   stores.archiveLeaves.value = []
-  mocks.getArchiveBaseline.mockReturnValue({ notes: [], leaves: [] })
+  mocks.getArchiveBaseline.mockReturnValue({ notes: [], leaves: [], exact: true })
+  mocks.loadArchiveCacheForRepo.mockImplementation(async () => ({
+    notes: await mocks.loadArchiveNotes(),
+    leaves: await mocks.loadArchiveLeaves(),
+  }))
   mocks.getComposingLeafIds.mockReturnValue([])
   resetLocalCompleteness({ pulledOnce: true, cacheBroken: false })
   mocks.loadArchiveNotes.mockResolvedValue([])
@@ -473,7 +487,11 @@ describe('analyzeConflictMerge（レビュー指摘の追加分）', () => {
     const x = leaf('x', 'o1', 'X', 'archived')
     stores.archiveNotes.value = [note('o1', 'Old')]
     stores.archiveLeaves.value = [x]
-    mocks.getArchiveBaseline.mockReturnValue({ notes: [note('o1', 'Old')], leaves: [x] })
+    mocks.getArchiveBaseline.mockReturnValue({
+      notes: [note('o1', 'Old')],
+      leaves: [x],
+      exact: true,
+    })
     const emptyArchive = world([note('o1', 'Old')], [])
     mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
       snapshot(sha, baseWorld(), { archive: emptyArchive })
@@ -491,7 +509,11 @@ describe('analyzeConflictMerge（レビュー指摘の追加分）', () => {
     const x = leaf('x', 'o1', 'X', 'archived')
     stores.archiveNotes.value = [note('o1', 'Old')]
     stores.archiveLeaves.value = [{ ...x, content: 'archived local' }]
-    mocks.getArchiveBaseline.mockReturnValue({ notes: [note('o1', 'Old')], leaves: [x] })
+    mocks.getArchiveBaseline.mockReturnValue({
+      notes: [note('o1', 'Old')],
+      leaves: [x],
+      exact: true,
+    })
     const archiveAt = world([note('o1', 'Old')], [x])
     mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
       snapshot(sha, baseWorld(), { archive: archiveAt })
@@ -617,7 +639,11 @@ describe('全経路対応・保存の整合（追加分）', () => {
     ]
     stores.archiveNotes.value = [note('o1', 'Old')]
     stores.archiveLeaves.value = raw
-    mocks.getArchiveBaseline.mockReturnValue({ notes: [note('o1', 'Old')], leaves: raw })
+    mocks.getArchiveBaseline.mockReturnValue({
+      notes: [note('o1', 'Old')],
+      leaves: raw,
+      exact: true,
+    })
     // tree から読み戻すとファイル名（サニタイズ後）がタイトルになる
     const readBack = world(
       [note('o1', 'Old')],
@@ -723,20 +749,79 @@ describe('手元の削除と、欠けた内容', () => {
     expect(mocks.fetchCommitSnapshot).not.toHaveBeenCalled()
   })
 
-  it('未 Push のアーカイブ移動（アーカイブ未ロードで、消えるリーフがアーカイブのキャッシュにある）はマージしない', async () => {
+  it('未 Push のアーカイブ移動（アーカイブ未ロードで、消えるリーフがアーカイブのキャッシュにある）は、キャッシュを読んでアーカイブも含めてマージする（#332 D）', async () => {
     const { local } = setupMergeable()
     setLocal({ ...local, leaves: local.leaves.filter((l) => l.id !== 'b') })
-    mocks.loadArchiveLeaves.mockResolvedValue([leaf('b', 'n1', 'Memo', 'memo')])
-    expect(await analyzeConflictMerge(stale, settings)).toEqual({
-      status: 'unavailable',
-      reason: 'archiveNotLoaded',
+    // 端末のキャッシュ: 移動先のアーカイブに b がある（base のアーカイブは空）
+    const archivedNote = note('o1', 'Old')
+    const moved = leaf('b', 'o1', 'Memo', 'memo')
+    mocks.loadArchiveNotes.mockResolvedValue([archivedNote])
+    mocks.loadArchiveLeaves.mockResolvedValue([moved])
+    const emptyArchive = world([], [])
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      sha === 'base-sha'
+        ? snapshot('base-sha', baseWorld(), { archive: emptyArchive })
+        : snapshot(
+            'remote-sha',
+            { ...baseWorld(), leaves: [...baseWorld().leaves, leaf('c', 'n1', 'Added', 'new')] },
+            { archive: emptyArchive }
+          )
+    )
+    // キャッシュから読んだアーカイブのベースラインは exact でない（未 Push の編集が入っている）
+    mocks.getArchiveBaseline.mockReturnValue({
+      notes: [archivedNote],
+      leaves: [moved],
+      exact: false,
     })
+
+    const analysis = await analyzeConflictMerge(stale, settings)
+    expect(analysis.status).toBe('mergeable')
+    if (analysis.status !== 'mergeable') return
+    expect(stores.isArchiveLoaded.value).toBe(true)
+    expect(mocks.setArchiveBaseline).toHaveBeenCalledWith([archivedNote], [moved], false)
+    expect(mocks.fetchCommitSnapshot.mock.calls[0][2]).toMatchObject({ includeArchive: true })
+    // 移動先のアーカイブに b が残る。home からは消えたまま
+    expect(analysis.plan.archive?.merged.leaves.map((l) => l.id)).toEqual(['b'])
+    expect(analysis.plan.home.merged.leaves.map((l) => l.id).sort()).toEqual(['a', 'c'])
   })
 
-  it('アーカイブのキャッシュにあっても、手元で消えていなければマージする', async () => {
+  it('アーカイブのキャッシュを読めない（リポ切替の保留中など）なら、比較しない（別リポの内容を使わない）', async () => {
     setupMergeable()
-    mocks.loadArchiveLeaves.mockResolvedValue([leaf('b', 'n1', 'Memo', 'memo')])
-    expect((await analyzeConflictMerge(stale, settings)).status).toBe('mergeable')
+    mocks.loadArchiveCacheForRepo.mockResolvedValue(null)
+    expect(await analyzeConflictMerge(stale, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'failed',
+    })
+    expect(mocks.fetchCommitSnapshot).not.toHaveBeenCalled()
+    expect(stores.isArchiveLoaded.value).toBe(false)
+  })
+
+  it('アーカイブのキャッシュが空（アーカイブを使っていない端末）なら、アーカイブを含めずに従来どおりマージする', async () => {
+    setupMergeable()
+    const analysis = await analyzeConflictMerge(stale, settings)
+    expect(analysis.status).toBe('mergeable')
+    expect(stores.isArchiveLoaded.value).toBe(false)
+    expect(mocks.fetchCommitSnapshot.mock.calls[0][2]).toMatchObject({ includeArchive: false })
+  })
+
+  it('キャッシュから読んだアーカイブ（exact でない）は、ベースラインが base と違っても判定不能にしない', async () => {
+    const { remote } = setupMergeable()
+    const x = leaf('x', 'o1', 'X', 'archived')
+    mocks.loadArchiveNotes.mockResolvedValue([note('o1', 'Old')])
+    mocks.loadArchiveLeaves.mockResolvedValue([{ ...x, content: 'edited on this device' }])
+    mocks.getArchiveBaseline.mockReturnValue({
+      notes: [note('o1', 'Old')],
+      leaves: [{ ...x, content: 'edited on this device' }],
+      exact: false,
+    })
+    const archiveAt = world([note('o1', 'Old')], [x])
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      snapshot(sha, sha === 'base-sha' ? baseWorld() : remote, { archive: archiveAt })
+    )
+    const analysis = await analyzeConflictMerge(stale, settings)
+    expect(analysis.status).toBe('mergeable')
+    if (analysis.status !== 'mergeable') return
+    expect(analysis.plan.archive?.merged.leaves[0].content).toBe('edited on this device')
   })
 
   it('ロード済みのアーカイブが一部欠けていれば、base と一致しないので比較しない', async () => {
@@ -749,7 +834,7 @@ describe('手元の削除と、欠けた内容', () => {
     const partial = { notes: archived.notes, leaves: [archived.leaves[0]] }
     stores.archiveNotes.value = partial.notes
     stores.archiveLeaves.value = partial.leaves
-    mocks.getArchiveBaseline.mockReturnValue(partial)
+    mocks.getArchiveBaseline.mockReturnValue({ ...partial, exact: true })
     expect(await analyzeConflictMerge(stale, settings)).toEqual({
       status: 'unavailable',
       reason: 'archiveOutOfDate',

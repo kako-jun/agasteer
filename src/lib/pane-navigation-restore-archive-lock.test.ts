@@ -68,6 +68,7 @@ const stores = vi.hoisted(() => ({
   leftWorld: createStore('home'),
   rightWorld: createStore('home'),
   settings: createStore({ token: 't', repoName: 'owner/repo' }),
+  lastKnownCommitSha: createStore<string | null>('sha-1'),
   offlineLeafStore: createStore({ content: '', badgeIcon: '', badgeColor: '' }),
   archiveNotes: createStore<unknown[]>([]),
   archiveLeaves: createStore<unknown[]>([]),
@@ -208,6 +209,11 @@ vi.mock('./data', () => ({
   saveArchiveLeaves: mocks.saveArchiveLeaves,
   loadArchiveNotes: mocks.loadArchiveNotes,
   loadArchiveLeaves: mocks.loadArchiveLeaves,
+  // #332 D: アーカイブのキャッシュ（loadArchiveNotes / loadArchiveLeaves の結果。空 = キャッシュ無し）
+  loadArchiveCacheForRepo: async () => ({
+    notes: await mocks.loadArchiveNotes(),
+    leaves: await mocks.loadArchiveLeaves(),
+  }),
 }))
 
 vi.mock('./api', () => ({

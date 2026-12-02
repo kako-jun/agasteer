@@ -92,8 +92,8 @@ since the last sync (the common base).
   the lines, and both sides' content so you can decide
 - If one side rewrote a leaf very heavily and the other side also edited it, it is treated as a conflict for safety, even when the edits are far apart
 - **If the comparison is not possible** (the last synced content cannot be fetched, the network failed or took too long,
-  there are files added outside the app, the loaded archive is newer than the last sync, the previous Pull did not complete,
-  no Pull has loaded the remote content since the app update, the local notes or leaves are empty, or the app was reopened after an unsaved move to the archive), the reason is shown and you choose in the confirmation dialog
+  there are files added outside the app, the previous Pull did not complete,
+  no Pull has loaded the remote content since the app update, or the local notes or leaves are empty), the reason is shown and you choose in the confirmation dialog
 - If another device pushed, or your local content changed, after the comparison, it compares again.
   If the content keeps changing, the confirmation dialog appears. Choose "Cancel" to compare again on the next sync
 - If the check or the save after the comparison fails, nothing is merged and you are told. Your local changes stay
@@ -161,7 +161,7 @@ During Pull, a semi-transparent overlay (glass effect) covers the editing area, 
 When you change the repository in the settings screen, the following happens automatically:
 
 - **Home data**: Automatically pulled from the new repository when you close the settings screen
-- **Archive data**: Cleared. It will be fetched from the new repository the next time you view the archive
+- **Archive data**: The on-screen archive is reset. The previous repository's archive stays in this browser (per repository), so you can open it again after switching back. For the new repository, the content as of the last sync is fetched the next time you view the archive
 - **Unsaved changes**: Reset. Make sure to Push (save) before switching
 - **Sync checks**: Stale detection and Push history are reset, restarting with the new repository's state
 

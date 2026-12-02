@@ -3,11 +3,11 @@
  *
  * actions/move.ts の moveNoteToWorld・moveLeafToWorld は、Archive 未ロード状態で
  * targetWorld==='archive' へ移動しようとする際、waitForRehydrate() を待ってから
- * pullArchive（アーカイブロード）を開始する契約を持つ（#297 should5: rehydrateForRepo
- * によるリポ切替の途中で pullArchive の保存処理が旧/新どちらの DB に書くか
+ * アーカイブロード（loadArchiveIntoStores）を開始する契約を持つ（#297 should5: rehydrateForRepo
+ * によるリポ切替の途中でアーカイブの保存処理が旧/新どちらの DB に書くか
  * 取り違える窓を塞ぐため）。
  *
- * move.ts は notes/stores・data・api など多くの依存を持つが、pullArchive を
+ * move.ts は notes/stores・data・api など多くの依存を持つが、アーカイブの読み込みを
  * 失敗させることで移動処理の本体（ノート/リーフの実移動ロジック）に踏み込む前に
  * 早期 return させ、rehydrate 待機の観測に必要な最小限のモックで済ませる。
  */
@@ -49,7 +49,7 @@ const appState = vi.hoisted(() => ({
 }))
 
 const mocks = vi.hoisted(() => ({
-  pullArchive: vi.fn(),
+  loadArchiveIntoStores: vi.fn(),
   archiveLeafStatsStore: {
     addLeaf: vi.fn(),
     reset: vi.fn(),
@@ -60,7 +60,6 @@ const mocks = vi.hoisted(() => ({
   showPushToast: vi.fn(),
   choiceAsync: vi.fn(),
   alertAsync: vi.fn(),
-  translateGitHubMessage: vi.fn((m: string) => m),
 }))
 
 vi.mock('../stores', () => ({
@@ -75,6 +74,8 @@ vi.mock('../stores', () => ({
 }))
 
 vi.mock('../data', () => ({
+  // #332 D: アーカイブのキャッシュ（既定は空 = アーカイブを使っていない端末）
+  loadArchiveCacheForRepo: vi.fn(async () => ({ notes: [], leaves: [] })),
   saveNotes: vi.fn(),
   saveLeaves: vi.fn(),
   saveArchiveNotes: vi.fn(),
@@ -83,9 +84,10 @@ vi.mock('../data', () => ({
   moveNoteTo: vi.fn(),
 }))
 
-vi.mock('../api', () => ({
-  pullArchive: mocks.pullArchive,
-  translateGitHubMessage: mocks.translateGitHubMessage,
+// アーカイブの読み込みは archive-load.svelte.ts（アーカイブを開く時と同じ読み方）。
+// 失敗させ、移動処理本体に踏み込む前に早期 return させる
+vi.mock('../archive-load.svelte', () => ({
+  loadArchiveIntoStores: mocks.loadArchiveIntoStores,
 }))
 
 vi.mock('../utils', () => ({
@@ -139,16 +141,13 @@ beforeEach(() => {
   stores.isArchiveLoaded.value = false
   appState.isArchiveLoading = false
   stores.waitForRehydrate.mockImplementation(() => Promise.resolve())
-  // pullArchive を失敗させ、移動処理本体（ノート/リーフの実移動ロジック）に
+  // アーカイブの読み込みを失敗させ、移動処理本体（ノート/リーフの実移動ロジック）に
   // 踏み込む前に早期 return させる。rehydrate 待機の観測だけに集中するため。
-  mocks.pullArchive.mockResolvedValue({
-    success: false,
-    message: 'github.pullFailed',
-  })
+  mocks.loadArchiveIntoStores.mockResolvedValue(false)
 })
 
 describe('moveNoteToWorld の rehydrate 待機 (#297 T12 / should5)', () => {
-  it('waitForRehydrate 解決前はアーカイブロード（pullArchive）を開始しない', async () => {
+  it('waitForRehydrate 解決前はアーカイブロード（loadArchiveIntoStores）を開始しない', async () => {
     let resolveRehydrate!: () => void
     stores.waitForRehydrate.mockReturnValueOnce(
       new Promise<void>((resolve) => {
@@ -165,12 +164,12 @@ describe('moveNoteToWorld の rehydrate 待機 (#297 T12 / should5)', () => {
     await Promise.resolve()
     await Promise.resolve()
     await Promise.resolve()
-    expect(mocks.pullArchive).not.toHaveBeenCalled()
+    expect(mocks.loadArchiveIntoStores).not.toHaveBeenCalled()
 
     resolveRehydrate()
     await movePromise
 
-    expect(mocks.pullArchive).toHaveBeenCalledTimes(1)
+    expect(mocks.loadArchiveIntoStores).toHaveBeenCalledTimes(1)
   })
 
   it('waitForRehydrate が即解決（idle）ならアーカイブロードがそのまま進む（回帰確認）', async () => {
@@ -180,13 +179,13 @@ describe('moveNoteToWorld の rehydrate 待機 (#297 T12 / should5)', () => {
       'left'
     )
 
-    expect(mocks.pullArchive).toHaveBeenCalledTimes(1)
+    expect(mocks.loadArchiveIntoStores).toHaveBeenCalledTimes(1)
   })
 
   // #297 must1 (T12): waitForRehydrate() を判定より前に移したことで、待機中に
   // 別の Pull がロックを取った場合は待機後の判定でそのまま弾かれる（アーカイブ
   // ロードと並走しない）ことを直接縛る。
-  it('waitForRehydrate 待機中に isPulling が true になった場合、待機後の判定でアーカイブロード（pullArchive）を開始しない', async () => {
+  it('waitForRehydrate 待機中に isPulling が true になった場合、待機後の判定でアーカイブロード（loadArchiveIntoStores）を開始しない', async () => {
     let resolveRehydrate!: () => void
     stores.waitForRehydrate.mockReturnValueOnce(
       new Promise<void>((resolve) => {
@@ -208,12 +207,12 @@ describe('moveNoteToWorld の rehydrate 待機 (#297 T12 / should5)', () => {
     resolveRehydrate()
     await movePromise
 
-    expect(mocks.pullArchive).not.toHaveBeenCalled()
+    expect(mocks.loadArchiveIntoStores).not.toHaveBeenCalled()
   })
 })
 
 describe('moveLeafToWorld の rehydrate 待機 (#297 T12 / should5)', () => {
-  it('waitForRehydrate 解決前はアーカイブロード（pullArchive）を開始しない', async () => {
+  it('waitForRehydrate 解決前はアーカイブロード（loadArchiveIntoStores）を開始しない', async () => {
     let resolveRehydrate!: () => void
     stores.waitForRehydrate.mockReturnValueOnce(
       new Promise<void>((resolve) => {
@@ -230,12 +229,12 @@ describe('moveLeafToWorld の rehydrate 待機 (#297 T12 / should5)', () => {
     await Promise.resolve()
     await Promise.resolve()
     await Promise.resolve()
-    expect(mocks.pullArchive).not.toHaveBeenCalled()
+    expect(mocks.loadArchiveIntoStores).not.toHaveBeenCalled()
 
     resolveRehydrate()
     await movePromise
 
-    expect(mocks.pullArchive).toHaveBeenCalledTimes(1)
+    expect(mocks.loadArchiveIntoStores).toHaveBeenCalledTimes(1)
   })
 
   it('waitForRehydrate が即解決（idle）ならアーカイブロードがそのまま進む（回帰確認）', async () => {
@@ -245,11 +244,11 @@ describe('moveLeafToWorld の rehydrate 待機 (#297 T12 / should5)', () => {
       'left'
     )
 
-    expect(mocks.pullArchive).toHaveBeenCalledTimes(1)
+    expect(mocks.loadArchiveIntoStores).toHaveBeenCalledTimes(1)
   })
 
   // #297 must1 (T12): moveNoteToWorld と同じ理由（判定を待機の前に移した効果の直接縛り）
-  it('waitForRehydrate 待機中に isPulling が true になった場合、待機後の判定でアーカイブロード（pullArchive）を開始しない', async () => {
+  it('waitForRehydrate 待機中に isPulling が true になった場合、待機後の判定でアーカイブロード（loadArchiveIntoStores）を開始しない', async () => {
     let resolveRehydrate!: () => void
     stores.waitForRehydrate.mockReturnValueOnce(
       new Promise<void>((resolve) => {
@@ -270,7 +269,7 @@ describe('moveLeafToWorld の rehydrate 待機 (#297 T12 / should5)', () => {
     resolveRehydrate()
     await movePromise
 
-    expect(mocks.pullArchive).not.toHaveBeenCalled()
+    expect(mocks.loadArchiveIntoStores).not.toHaveBeenCalled()
   })
 })
 

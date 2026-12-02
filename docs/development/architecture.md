@@ -309,7 +309,8 @@ agasteer/
 │   │   │   ├── stats.ts                 # リーフ統計の計算
 │   │   │   └── index.ts                 # ユーティリティ関連エクスポート
 │   │   ├── app-state.svelte.ts          # 共有リアクティブ状態（Svelte 5 runes、onMount初期化含む）
-│   │   ├── archive-load.svelte.ts       # アーカイブロード本体（IndexedDBキャッシュ読み出し+pullArchive、pane-navigationから抽出）
+│   │   ├── archive-load.svelte.ts       # アーカイブロード本体（端末のキャッシュを使い、無ければ最後に同期したコミットでpullArchive。pane-navigationから抽出）
+│   ├── archive-cache.ts             # アーカイブの端末キャッシュの読み出しとメモリへの読み込み（別リポのキャッシュを読まない確認つき。#332 D）
 │   │   ├── keyboard-nav.svelte.ts       # キーボードナビゲーション（グローバルキーハンドラ）
 │   │   ├── ocr.ts                       # OCR（tesseract.js動的ロード）
 │   │   ├── pane-actions-factory.svelte.ts # PaneActions生成ファクトリ（D&D/移動モーダル/設定/シェア等）
@@ -555,7 +556,8 @@ CodeMirrorの拡張ロジックをDOM非依存の形に分離し、node環境の
 - `keyboard-nav.svelte.ts`: キーボードによるグリッドナビゲーション（App.svelteから抽出）
 - `pane-navigation.svelte.ts`: ペイン間のナビゲーション・ワールド切替・アーカイブ/リストア操作（App.svelteから抽出）
 - `pane-navigation-url-restore.svelte.ts`: `restoreStateFromUrl()`の待ち合わせロジック（pane-navigation.svelte.tsから抽出、#314 N3。80行ハウスルール対応）。呼び出しごとの世代カウンタ（`beginRestoreGeneration()`/`isCurrentRestoreGeneration()`）、signal通知ベースの同期アイドル待ち（`waitForSyncIdle()`）、rehydrate→同期アイドル→アーカイブロードを同期再判定込みでループする`waitUntilArchiveReady()`、pane 単位のスナップショット比較（`snapshotPane()`/`shouldApplyResolvedPane()`）を持つ
-- `archive-load.svelte.ts`: アーカイブ本体のロード（IndexedDBキャッシュ読み出し + `pullArchive`）とロック管理（`loadArchiveCacheFromDB()`, `performArchiveLoad()`。pane-navigation.svelte.tsから抽出、#301）。呼び出し元: `handleWorldChange` / `restoreStateFromUrl`（#307）。`performArchiveLoad()` は再入安全（#314）: 実行中に再度呼ばれても新しいロードは始めず、進行中の Promise（`archiveLoadInFlight`）を返して完了を待つ。この Promise の寿命はロックが立っている期間と厳密に一致する（#314 M3）
+- `archive-cache.ts`: アーカイブの端末キャッシュ（IndexedDB）の読み出し（`readArchiveCache()`。開いている DB が設定のリポのものでなければ読まない）とメモリへの読み込み（`loadArchiveCacheIntoMemory()`。通信しない）。アーカイブを開く・Push・マージ・Pull が共通で使う（#332 D）
+- `archive-load.svelte.ts`: アーカイブ本体のロード（`loadArchiveIntoStores()`: 端末にキャッシュがあればそれを使い通信しない。無ければ最後に同期したコミットで `pullArchive`。読めなければロードしない）とロック管理（`performArchiveLoad()`。pane-navigation.svelte.tsから抽出、#301。#332 D で読み方を変更）。呼び出し元: `handleWorldChange` / `restoreStateFromUrl`（#307）。`performArchiveLoad()` は再入安全（#314）: 実行中に再度呼ばれても新しいロードは始めず、進行中の Promise（`archiveLoadInFlight`）を返して完了を待つ。この Promise の寿命はロックが立っている期間と厳密に一致する（#314 M3）
 - `pane-actions-factory.svelte.ts`: `paneActions` オブジェクト生成・D&D・移動モーダル・設定変更・シェア・CRUDラッパー・HMR/PWAハンドラ（App.svelteから抽出）
 - `startup-cache.ts`: 起動時キャッシュ（`PersistedStartupCache`）の型定義
 - `tour.ts`: 初回ガイド（吹き出し表示）の状態管理

@@ -347,7 +347,6 @@
     "mergeReason": {
       "remoteStateUnknown": "Could not check the remote state.",
       "localIncomplete": "The previous load (Pull) did not complete or saving to this device failed, so some local content may be missing or outdated. Automatic merge and auto-push are paused. They resume after a successful Pull (local changes are lost). A manual Push makes the local content the remote content, removing whatever is missing.",
-      "archiveNotLoaded": "There is an unsaved move to the archive (the archive is not loaded). Overwriting with Push now removes the moved items from the remote.",
       "baseUnavailable": "Could not get the common base (the last synced commit).",
       "remoteUnavailable": "Could not get the latest remote content.",
       "untracked": "The common base has files without a recorded ID (for example, files added outside the app).",
@@ -356,7 +355,7 @@
       "failed": "An error occurred while comparing.",
       "keepsChanging": "The content kept changing during comparison. Choose Cancel to compare again on the next sync.",
       "metadataInvalid": "metadata.json is broken, so the comparison is not possible.",
-      "archiveOutOfDate": "The loaded archive is from a different point than the last sync (reopen the archive, or resolve it the usual way).",
+      "archiveOutOfDate": "The loaded archive is from a different point than the last sync (resolve it the usual way).",
       "timeout": "The comparison took too long and was stopped.",
       "completenessUnknown": "There is no record yet that the content on this device is complete (it dates from before the app update). Automatic merge becomes available after one successful Pull that loads the remote content.",
       "localEmpty": "The local notes or leaves are empty, so it cannot be told whether they were deleted or failed to load."

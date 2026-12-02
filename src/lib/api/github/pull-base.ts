@@ -62,15 +62,37 @@ function failed(failure: PullFailure): PullBase {
 
 /**
  * ブランチの ref → コミット → tree を読み、Pull の基準となるコミットと tree を確定する。
+ *
+ * fixedCommitSha を渡すと ref を読まず、そのコミットの tree を読む（#332 D: アーカイブを
+ * 最後に同期したコミットで読む）。tree の 404/409 の扱いは ref から辿る場合と同じ
  */
 export async function resolvePullBase(
   repoName: string,
   branch: string,
   headers: Record<string, string>,
-  codes: PullErrorCodes
+  codes: PullErrorCodes,
+  fixedCommitSha?: string
 ): Promise<PullBase> {
   const api = `https://api.github.com/repos/${repoName}/git`
 
+  let commitSha: string
+  if (fixedCommitSha) {
+    commitSha = fixedCommitSha
+  } else {
+    const head = await resolveBranchHead(api, branch, headers, codes)
+    if (typeof head !== 'string') return head
+    commitSha = head
+  }
+  return readCommitTree(api, commitSha, headers, codes)
+}
+
+/** ref を読んでブランチ先頭のコミット SHA を返す。読めなければ空リポジトリ / 失敗 */
+async function resolveBranchHead(
+  api: string,
+  branch: string,
+  headers: Record<string, string>,
+  codes: PullErrorCodes
+): Promise<string | PullBase> {
   // cache: 'no-store' は必須。キャッシュで古い SHA を拾うと stale 検出が狂う。
   const refRes = await fetch(`${api}/ref/heads/${branch}`, { headers, cache: 'no-store' })
   const refRate = parseRateLimitResponse(refRes)
@@ -102,8 +124,16 @@ export async function resolvePullBase(
       errorCode: codes.refFailed,
     })
   }
+  return commitSha
+}
 
-  // コミット SHA は不変なので、tree は常にコミットで読む（ブランチ名では読まない）
+/** コミットの tree を読む（コミット SHA は不変なので、tree は常にコミットで読む） */
+async function readCommitTree(
+  api: string,
+  commitSha: string,
+  headers: Record<string, string>,
+  codes: PullErrorCodes
+): Promise<PullBase> {
   const treeRes = await fetch(`${api}/trees/${commitSha}?recursive=1`, {
     headers,
     cache: 'no-store',

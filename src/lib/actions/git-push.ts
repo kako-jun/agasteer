@@ -60,6 +60,7 @@ import { executePush, translateGitHubMessage, canSync, fetchRemotePushCount } fr
 import { waitForPendingMediaInserts } from '../api/media/insert-phase'
 import { isNoteSaveable, isLeafSaveable } from '../utils'
 import { appState, appActions } from '../app-state.svelte'
+import { loadArchiveCacheIntoMemory } from '../archive-cache'
 import { tick } from 'svelte'
 import { get } from 'svelte/store'
 import { _ } from '../i18n'
@@ -232,6 +233,16 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
     await tick()
     // 保留中の自動保存を即座に実行してからPush
     await flushPendingSaves()
+
+    // #332 D: アーカイブを使っている端末（キャッシュが空でない）は、キャッシュをメモリに読んでから
+    // 比較・送信する（通信しない）。読まずに送ると、リモートのアーカイブを残したまま home だけが
+    // 変わり、未 Push のアーカイブ移動が消える。別リポのキャッシュを読みかねない状態
+    // （リポ切替の保留中）では、何も送らない
+    if ((await loadArchiveCacheIntoMemory()) === 'blocked') {
+      console.warn('Push aborted: the archive cache does not belong to the current repository')
+      if (!options?.unattended) showPushCompletionToast($_('toast.pushFailed'), 'error')
+      return
+    }
 
     // Stale編集かどうかチェック（共通関数で時刻も更新）
     const staleResult = await executeStaleCheck(settings.value, lastKnownCommitSha.value)

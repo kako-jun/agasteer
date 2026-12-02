@@ -24,6 +24,11 @@ let lastPushedNotes: Note[] = []
 let lastPushedLeaves: Leaf[] = []
 let lastPushedArchiveNotes: Note[] = []
 let lastPushedArchiveLeaves: Leaf[] = []
+// アーカイブのベースラインが「あるコミットの内容そのもの」か（#332 D）。
+// Pull・Push・マージ・GitHub から読んだときは true。端末のキャッシュから読んだときは false
+// （キャッシュは「最後に同期したコミットの内容 ＋ この端末の未 Push の編集」なので、
+// ベースラインがコミットの内容と一致するとは限らない）
+let archiveBaselineExact = true
 
 interface DirtyDetectionResult {
   noteIds: Set<string>
@@ -246,9 +251,11 @@ export function setLastPushedSnapshot(
   lastPushedLeaves = JSON.parse(JSON.stringify(homeLeaves))
   if (archiveNotesData) {
     lastPushedArchiveNotes = JSON.parse(JSON.stringify(archiveNotesData))
+    archiveBaselineExact = true
   }
   if (archiveLeavesData) {
     lastPushedArchiveLeaves = JSON.parse(JSON.stringify(archiveLeavesData))
+    archiveBaselineExact = true
   }
 }
 
@@ -256,19 +263,30 @@ export function setLastPushedSnapshot(
  * Archive部分のベースラインのみを更新する。
  * Archive pull完了時に使用。Home側のベースラインに影響を与えない。
  */
-export function setArchiveBaseline(archiveNotesData: Note[], archiveLeavesData: Leaf[]): void {
+export function setArchiveBaseline(
+  archiveNotesData: Note[],
+  archiveLeavesData: Leaf[],
+  exact = true
+): void {
   lastPushedArchiveNotes = JSON.parse(JSON.stringify(archiveNotesData))
   lastPushedArchiveLeaves = JSON.parse(JSON.stringify(archiveLeavesData))
+  archiveBaselineExact = exact
 }
 
 /**
  * アーカイブのベースライン（アーカイブをロード / Push した時点の内容）の写しを返す。
  * #321: 3方向比較で、ロード済みアーカイブが base コミットの内容から読まれたかを確かめる
- * （pullArchive はブランチの最新を読むため、lastKnownCommitSha より新しいことがある）。
+ * （安全網。アーカイブは最後に同期したコミットで読むが、そうでない状態を取りこぼさない）。
+ * exact が false のとき（端末のキャッシュから読んだとき）は、ベースラインに未 Push の編集が
+ * 入っているので、コミットの内容との一致では確かめられない。
  */
-export function getArchiveBaseline(): { notes: Note[]; leaves: Leaf[] } {
+export function getArchiveBaseline(): { notes: Note[]; leaves: Leaf[]; exact: boolean } {
   return JSON.parse(
-    JSON.stringify({ notes: lastPushedArchiveNotes, leaves: lastPushedArchiveLeaves })
+    JSON.stringify({
+      notes: lastPushedArchiveNotes,
+      leaves: lastPushedArchiveLeaves,
+      exact: archiveBaselineExact,
+    })
   )
 }
 
@@ -355,4 +373,5 @@ export function resetPushedSnapshots(): void {
   lastPushedLeaves = []
   lastPushedArchiveNotes = []
   lastPushedArchiveLeaves = []
+  archiveBaselineExact = true
 }

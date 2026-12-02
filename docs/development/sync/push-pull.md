@@ -47,6 +47,9 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
 3. **メディア添付の挿入フェーズ着地を待つ**（`waitForPendingMediaInserts()`、上限つき。#254）
 4. **全エディタの IME composition を強制 flush** + `tick()` で reactive 更新を 1 サイクル待つ（#186）
 5. 保留中の自動保存をフラッシュ
+   5b. **アーカイブを使っている端末（キャッシュが空でない）は、アーカイブのキャッシュをメモリに読み込む**（通信しない。`loadArchiveCacheIntoMemory()`。#332 D）。
+   読まずに送ると、リモートのアーカイブを残したまま home だけが変わり、未 Push のアーカイブ移動が消える。別リポのキャッシュを読みかねない状態
+   （リポ切替の保留中。[アーカイブの読み方](#アーカイブの読み方332-d)）なら、何も送らずに中止する
 6. Staleチェック（共通関数で時刻も更新）。`check_failed` のとき、`unattended` 指定時（auto-push）は中止（#235）
 7. Stale編集の場合はまず push-in-flight 救済（`tryRescueStalePush()`）を試し、成立すればダイアログなしで続行。不成立なら確認（ロックを保持したまま await）（#235）
 8. Push飛行中フラグを設定（`pushInFlightAt`。設定した stamp を控えておく）
@@ -235,7 +238,9 @@ Push処理は単一のトランザクション的処理であり、「一部だ�
 4. Staleチェック（リモートが `up_to_date` かつ Pull完了済みなら早期リターン。実Pullが走らないパスで誤った「上書き警告」を出さないため、#152）
    - **#158**: 呼び出し元で既に stale check 済みなら `precomputedStale` 引数で結果を渡せる。GitHub Refs API の二重呼び出しを避ける
 5. ダーティチェック（ロックを保持したまま確認ダイアログ。実Pullが走る可能性がある場合のみ）
-6. Pull実行（第一優先で編集可能に、残りはバックグラウンド）
+6. Pull実行（第一優先で編集可能に、残りはバックグラウンド）。**アーカイブを使っている端末（メモリにロード済み、またはキャッシュが空でない）は、
+   アーカイブも Home と同じコミットの tree から読み直す**（`PullOptions.archive`。#332 D）。使っていない端末は読まない（取得量は従来と同じ）。
+   アーカイブ部分の失敗（metadata.json・本文）は Pull の失敗
 7. 結果処理（成功時はpushCount更新、ダーティクリア）
 8. ロック解放（finallyで必ず実行）
 
@@ -356,13 +361,12 @@ Pull 経路は起動時（先読み込みで URL 復元を省いた）だけ追�
 | `localIncomplete`     | 読み込みの途中、または Pull が完了していない内容（欠けうる）                                                                      | 止める          |
 | `completenessUnknown` | Pull で全件がそろった記録が無い（`pulledOnce` が無い）。リモートの内容を取り込む Pull が成功するまで                              | 止めない        |
 | `localEmpty`          | 手元のノートかリーフが丸ごと空で、base にはある（IndexedDB の読み出し失敗は空配列になる。本当に全部消した場合もダイアログになる） | 止めない        |
-| `archiveNotLoaded`    | 未 Push のアーカイブ移動の後に再起動した                                                                                          | 止めない        |
 
-- `archiveNotLoaded` はアーカイブの IndexedDB キャッシュを手がかりにするので、アーカイブへの移動（`move.ts`）は、移動先のアーカイブの
-  キャッシュを保存し終えてから home のキャッシュを保存する。逆順だと、間でアプリが終了すると移動先がどこにも残らない
-- `archiveNotLoaded`: 再起動でアーカイブは未ロードに戻り、移動が home の削除に見える。反映して Push すると home から消えたままリモートの
-  アーカイブに入らないので、マージで home から消えるものが IndexedDB のアーカイブキャッシュにあれば比較を打ち切る
-- ロード済みのアーカイブは、base と一致することを確かめる既存の条件（`archiveOutOfDate`）で、一部だけ読めた状態も比較しない
+- アーカイブへの移動（`move.ts`）は、移動先のアーカイブのキャッシュを保存し終えてから home のキャッシュを保存する。
+  逆順だと、間でアプリが終了すると移動先がどこにも残らない
+- 未 Push のアーカイブ移動の後に再起動しても、マージの比較はアーカイブのキャッシュをメモリに読んでから行う（#332 D）ので、移動が home の削除に見えない
+  （以前はキャッシュを覗いて `archiveNotLoaded` で止めていた特例。不要になり削除した）
+- ロード済みのアーカイブは、base と一致することを確かめる安全網（`archiveOutOfDate`）で、一部だけ読めた状態も比較しない
 
 #### そろっているかの状態
 
@@ -480,16 +484,12 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 - メモリ上のベースライン（`lastPushedNotes/Leaves`）は使わない。再起動・リポ切替の後は dirty なキャッシュから作られることがあり、base として信用できないため
 - 本文はローカルの本文から git blob SHA を計算して取得キャッシュに入れておき、変わっていない本文は取りに行かない。base とリモートで同じ blob も1回だけ取る
 - tree → ノート/リーフの組み立ては Pull と同じ `buildWorldStructure()`（`pull-map.ts`）
-- アーカイブは、ロード済みのときだけ同じ方法で比較・マージする。未ロードなら Push は従来どおりリモートのアーカイブを保持する
-  - アーカイブはロード時にブランチの最新を読む（`pullArchive`）ため、`lastKnownCommitSha` より新しい時点の内容のことがある
-    （例: 他端末が C2 で X を追加 → 自分が C2 の時点でアーカイブを開く → 他端末が C3 で X を削除）。そのまま比べると X を「ローカルで追加」と誤認して復活させる。
-    そこで、アーカイブのベースライン（ロード時 / Push 時に `setArchiveBaseline` / `setLastPushedSnapshot` で控えた内容、`getArchiveBaseline()`）が
-    base コミットのアーカイブと内容で一致しないときは `archiveOutOfDate`（判定不能）にする。ロード時の SHA を記録する方式は、
-    `pullArchive` は読んだコミットの SHA（#332 A 以降は `commitSha` を返す）を持つが、永続化と基準の揃え方は別の変更（#332 D）で扱うため、いまは内容の一致を直接確かめる方式のまま
-- 既知の限界: 通常の Pull はアーカイブのベースラインを、その時点のローカルのアーカイブで上書きする（`setLastPushedSnapshot(..., archiveNotes.value, archiveLeaves.value)`。既存挙動）。
-  アーカイブをロードした後でリモートのアーカイブが変わり、その後に Pull すると、ベースラインと新しい base が一致しないまま残るため、
-  アーカイブがロード済みの間は比較が `archiveOutOfDate`（判定不能・従来の選択肢）になり続ける。アプリを読み込み直すとアーカイブは未ロードに戻り解消する。
-  直すには Pull 時にアーカイブも取り直す（または未ロードに戻す）変更が要り、アーカイブ表示中の状態の扱いを含めて影響が広いため、今回は直していない
+- アーカイブは、使っている端末（キャッシュが空でない）ではキャッシュをメモリに読んでから同じ方法で比較・マージする。使っていない端末は、Push が従来どおりリモートのアーカイブを保持する
+  - アーカイブのキャッシュは常に「最後に同期したコミット（base）の内容 ＋ この端末の未 Push の編集」（[アーカイブの読み方](#アーカイブの読み方332-d)）なので、home と同じく base からの変更として比べられる
+  - 安全網（`archiveOutOfDate`）: アーカイブのベースライン（読み込み時 / Push 時に `setArchiveBaseline` / `setLastPushedSnapshot` で控えた内容、`getArchiveBaseline()`）が
+    base コミットのアーカイブと内容で一致しないときは判定不能にする（他端末が消したものを「ローカルにある」と誤認して復活させない）。
+    ベースラインが GitHub から読んだ内容そのもの（`exact`）のときだけ確かめる。端末のキャッシュから読んだアーカイブは、ベースラインに未 Push の編集が入っていて
+    一致で確かめられないので（`exact` でない）、キャッシュの不変条件を信頼する
 - 通常の Pull（`pullFromGitHub` / `pullArchive`）は、#332 A 以降は ref で得たコミットを基準に tree と本文（Contents API の `?ref=`）を読むため、
   読んでいる間にリモートが進んでも別コミットの内容は混ざらない。読めない部分があれば Pull は失敗し、空や既定値の成功にはならない
   （詳細は [github-api.md](./github-api.md#pull-の読み込み規則332-a)）
@@ -524,7 +524,7 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 
 ### 判定できないとき（従来の選択肢のみ・理由を表示）
 
-`remoteStateUnknown`（stale 判定が check_failed）、`localIncomplete`・`completenessUnknown`・`localEmpty`・`archiveNotLoaded`（上記の「聞かずにマージしてはいけない内容」）、
+`remoteStateUnknown`（stale 判定が check_failed）、`localIncomplete`・`completenessUnknown`・`localEmpty`（上記の「聞かずにマージしてはいけない内容」）、
 `baseUnavailable`（base の SHA が無い・コミットが取れない）、`remoteUnavailable`、`metadataInvalid`（metadata.json が壊れている）、
 `untracked`（base に metadata.json の ID が無いファイルがあり、読むたびに ID が変わって対応づけられない）、`archiveOutOfDate`（上記）、
 `keepsChanging`（自動の試行が上限に達した）、
@@ -577,6 +577,34 @@ pull-dirty の比較中は UI をロックしないので編集できる。そ�
 
 テスト: `three-way-merge.test.ts`（diff3・ノート/リーフ単位）、`snapshot.test.ts`、`conflict-merge.test.ts`（比較・反映・比較後の変化）、
 `conflict-dialog.test.ts`（表示）、`conflict-resolve.test.ts`（4経路で同じ自動マージ・ダイアログ・上限・通知の扱い）、`MarkdownEditor-merge-undo.dom.test.ts`（取り消し履歴）、`git.test.ts`（Push / Pull / 起動時の続き）。
+
+## アーカイブの読み方（#332 D）
+
+アーカイブのキャッシュ（IndexedDB の `archiveNotes` / `archiveLeaves`）は、常に「**最後に同期したコミット（`lastKnownCommitSha`）の内容 ＋ この端末の未 Push の編集**」を保つ。
+home のキャッシュと同じ基準にそろえることで、Push・マージがアーカイブを「基準からの変更」として安全に比べられる。以前は開くたびにブランチ先頭を読み直し、
+読み込みに失敗するとキャッシュのまま「読み込み済み」になり、未 Push の移動を黙って上書きしていた。
+
+| 場面                                                                                   | 動き                                                                                                                                                                                                                                                                                                                                                                                          |
+| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| アーカイブを開く（`performArchiveLoad` / 移動の前の読み込み。`loadArchiveIntoStores`） | 端末にキャッシュがあればそれを使い、**通信しない**。無いときだけ `lastKnownCommitSha` のコミットで読む（`pullArchive(settings, { commitSha })`。ref は読まない）。読めなければロードせず、エラートーストで知らせる（キャッシュへ黙って戻らない）                                                                                                                                              |
+| 最後に同期したコミットが無い                                                           | 同期が完了した空のリポジトリなら空のアーカイブ。同期が完了していなければ失敗                                                                                                                                                                                                                                                                                                                  |
+| 通常の Pull（home）                                                                    | アーカイブを使っている端末（メモリにロード済み、またはキャッシュが空でない）は、アーカイブも**同じ tree・同じコミット**から読み直す。ロード済みならメモリも差し替え、キャッシュだけなら メモリに載せずキャッシュを新しいコミットにそろえる。使っていない端末は読まない。アーカイブ部分の失敗（metadata.json・本文）は Pull の失敗（`E-4xxx`）で、アーカイブのメモリ・キャッシュは書き換えない |
+| Push・自動マージ・マージ前の比較                                                       | アーカイブを使っている端末は、キャッシュをメモリに読んでから比較・送信する（通信しない）                                                                                                                                                                                                                                                                                                      |
+| リポ切替                                                                               | メモリのアーカイブをリセットする（ロード済みの印も下ろす）。キャッシュは消さない（#332 C）                                                                                                                                                                                                                                                                                                    |
+
+- 他の端末のアーカイブの変更は、この端末で次に Pull するまで見えない（home と同じ扱い）。開いても最新にはならない
+- キャッシュから読んだアーカイブのベースラインは「コミットの内容そのもの」ではない（`getArchiveBaseline().exact === false`）。GitHub から読んだ・Pull・Push・マージで揃えたときは `exact`
+- アーカイブを全部 home に戻して未 Push のまま再起動すると、キャッシュが空なので「使っていない」扱いになり、Push はリモートのアーカイブを残す。home とアーカイブに重複するが、消えはしない
+
+### 別リポのキャッシュを読まない
+
+リポ切替の rehydrate が保留される間（Push・Pull・アーカイブ読込の最中に切り替えた場合）は、設定のリポ名が新リポで、開いている DB は旧リポのままになる。
+その間にキャッシュを読むと別リポの内容を表示・送信するので、キャッシュは必ず `readArchiveCache()`（`src/lib/archive-cache.ts`）を通して読む。
+開いている DB が設定のリポのものでない（`loadArchiveCacheForRepo` が `null`）、リポ切替が保留中（`appState.pendingRehydrateRepo`）、読んでいる間に設定のリポが変わった、のいずれかなら読まず、
+呼び出し側は何もせずに中止する（開く: `toast.archiveOpenBlocked` / Pull: エラートースト / Push: 送らない / マージ: 判定不能 `failed`）。
+新しい永続状態は持たない（開いている DB のリポ名は storage.ts のメモリ上の値）。
+また、アーカイブの読み込みの途中でリポが切り替わった場合は結果を捨て、rehydrate はメモリのアーカイブ（ロード済みの印も）をリセットする
+（内容だけ空にして「空のアーカイブ」として Push されるのを防ぐ）。
 
 ## 自動Push処理
 
@@ -876,7 +904,7 @@ if (repoChanged || tokenChanged) {
    - #297 must1: `moveNoteToWorld()`/`moveLeafToWorld()`は`waitForRehydrate()`を関数冒頭・Pull/Push/ArchiveLoad判定より前に置く（判定は待機後の状態で1回だけ行う。pull/push preflightと同じ形）。
    - `handleWorldChange()`はワールド表示の即時切替（上記）を保つため、判定→`waitForRehydrate()`→**再判定**の順にする。冒頭の判定は待機前の状態（＝ワールド表示は即座に切り替える）、アーカイブロード開始直前にもう一度`getWorldForPane(pane) === 'archive'`・設定の有効性・`isPulling || isPushing || isPushingBackground || isArchiveLoading || isArchiveLoaded`を判定する（#297 N-a）。ペインが archive 表示でなくなった／設定が無効化された／AL中／既にロード済みなら、そのまま打ち切って何もしない。
    - #297 4巡目: 再判定が`isPulling || isPushing || isPushingBackground`を理由に打ち切った場合だけは、Pull/Push はアーカイブをロードしないため、そのまま終わるとワールド表示は切り替わっているのにアーカイブが未ロード（`isArchiveLoaded=false`、画面が空）のまま残ってしまう。以前は`appState.pendingArchiveLoad`を立てて同期完了後に自動再開していたが、保留中の rehydrate を無視して旧リポの IndexedDB に新リポのアーカイブを保存する／例外が Pull/Push に伝播する／配線が未テストといった新たなバグを生んだため撤去した。現在はこの場合、そのペインのワールド表示を切替前（= home）に戻す（`leftWorld`/`rightWorld`を直接更新し、view が `home` のままなら`goHome()`（待機中にメディア画面等へ移っていたら上書きしない、#297）、その後`refreshBreadcrumbs()`。`showPullToast(toast.archiveOpenBlocked)`で開けなかったことを案内する。`handleWorldChange()`を再帰呼び出しはしない。busy 判定で即 return し戻し処理自体が発火しないため）。これにより冒頭の busy 判定がワールド切替自体を拒否したときと同じ結果になり、「archive 表示なのに未ロード」の残留状態を作らない。ただし別ペインの AL が進行中/ロード済み（直前の判定分岐）の場合は戻さない（その場合は表示が正しく埋まるため）。待機中にユーザー操作でそのペインが既に別ワールドへ移っていた場合（1つ上の判定分岐）も触らない。
-   - #297 S-b: アーカイブロードのロック（`appState.isArchiveLoading = true`）は、この再判定を通過した直後・IndexedDB読出し（`loadArchiveCacheFromDB()`）を`await`する前に同期的に取得する。読出し完了後に取得すると、読出し中はロックが無い窓ができ、その間に割り込んだ Pull がアーカイブロードと並走できてしまう。`restoreStateFromUrl` の URL 復元時アーカイブロードも `performArchiveLoad()` 経由で同じタイミングでロックを取る（#307）。
+   - #297 S-b: アーカイブロードのロック（`appState.isArchiveLoading = true`）は、この再判定を通過した直後・IndexedDB読出し（`loadArchiveCacheIntoMemory()`）を`await`する前に同期的に取得する。読出し完了後に取得すると、読出し中はロックが無い窓ができ、その間に割り込んだ Pull がアーカイブロードと並走できてしまう。`restoreStateFromUrl` の URL 復元時アーカイブロードも `performArchiveLoad()` 経由で同じタイミングでロックを取る（#307）。
    - #314: `performArchiveLoad()` 自体を再入安全にした。`handleWorldChange()`のロード進行中に popstate 等で`restoreStateFromUrl()`からも呼ばれると、従来は`pullArchive()`が2本走り、先に終わった方の`finally`が`isArchiveLoading=false`にしてもう片方の`pullArchive()`実行中にロックを外してしまっていた（二重ロード、M3）。`archive-load.svelte.ts`が進行中ロードの Promise（`archiveLoadInFlight`）を保持し、再入時は新しいロードを始めずその Promise を返して完了を待つことで解消した。この`archiveLoadInFlight`の寿命はロックが立っている期間と厳密に一致させている（`isArchiveLoading=false`にするのと同じ`finally`内で`null`に戻す。予約同期の再開（`runPendingRepoSyncIfIdle()`）はその外側、最初の呼び出し元の流れで行う）。
    - #314 M2: `restoreStateFromUrl()`自身もアーカイブロード前に`waitForRehydrate()`と Pull/Push（背景含む）/ArchiveLoad のアイドル待ち（`waitForSyncIdle()`、S1: 対象フラグの setter からの通知で待つ。ポーリングではない）を経るようになり、`handleWorldChange()`と同じ前段（rehydrate待ち→他同期非併走）に揃った。`waitForSyncIdle()`の busy 判定に`isArchiveLoading`を含めることで、`performArchiveLoad()`を経由しない自前ロード（`moveNoteToWorld()`/`moveLeafToWorld()`）が進行中の場合も、その完了（`isArchiveLoaded=true`）を待ってから解決し、自分では`pullArchive()`を呼ばない（move.ts 側は変更不要）。`handleWorldChange()`は busy ならワールド表示を home に戻して諦めるが、`restoreStateFromUrl()`は URL を必ず解決する必要があるためスキップせず待つ。
    - #314 M1（デッドロック回避）: 起動時 Pull（`pullFromGitHub(true, onCancel, ...)`）のキャンセル分岐（`showConflictDialog`で pull 以外を選択）は、`onCancel?.()`を`await`する前に`isPulling.value = false`にする。`onCancel`（`applyPersistedStartupCache`経由）は`restoreStateFromUrl()`を`await`し、その中の`waitForSyncIdle()`は`isPulling`が`false`になるのを待つ。先に解放しないと、Pull 側の`finally`（`isPulling`解放）は`onCancel`の完了を待ち、`onCancel`は`isPulling`解放を待つ、という相互待機になる。一方、`onPriorityComplete`（Pull 途中の第1優先リーフ取得完了コールバック）からの呼び出しは型上`() => void`で`executePull()`から`await`されない fire-and-forget のため、この経路の`restoreStateFromUrl()`の待機は Pull 自身の完了（`isPulling`解放）をブロックしない。通常時（非初回）Pull の Push first / Cancel の3択でも同じ理由で、`pushToGitHub()`/`onCancel?.()`を`await`する前に`isPulling.value = false`にする（`showConflictDialog`で pull 以外を選択した全分岐が対象）。この2経路（await する onCancel / await しない onPriorityComplete）×起動時/通常時のどちらもデッドロックしないことをテストで固定している（`src/lib/actions/git-pull-restore-deadlock.test.ts`）。

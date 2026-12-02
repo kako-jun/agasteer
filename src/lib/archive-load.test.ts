@@ -28,10 +28,13 @@ const stores = vi.hoisted(() => ({
   isArchiveLoaded: createStore(false),
   isDirty: createStore(false),
   settings: createStore({ token: 't', repoName: 'owner/repo' }),
+  lastKnownCommitSha: createStore<string | null>('sha-1'),
 }))
 
 const appState = vi.hoisted(() => ({
   isArchiveLoading: false,
+  isPullCompleted: true,
+  pendingRehydrateRepo: null as string | null,
 }))
 
 const mocks = vi.hoisted(() => ({
@@ -42,6 +45,7 @@ const mocks = vi.hoisted(() => ({
   saveArchiveLeaves: vi.fn(async () => {}),
   loadArchiveNotes: vi.fn(async () => [] as unknown[]),
   loadArchiveLeaves: vi.fn(async () => [] as unknown[]),
+  loadArchiveCacheForRepo: vi.fn(),
   showPullToast: vi.fn(),
   translateGitHubMessage: vi.fn((m: string) => m),
   // M3 の核: runPendingRepoSyncIfIdle をテストから制御可能な Promise にする。
@@ -61,6 +65,7 @@ vi.mock('./data', () => ({
   saveArchiveLeaves: mocks.saveArchiveLeaves,
   loadArchiveNotes: mocks.loadArchiveNotes,
   loadArchiveLeaves: mocks.loadArchiveLeaves,
+  loadArchiveCacheForRepo: mocks.loadArchiveCacheForRepo,
 }))
 
 vi.mock('./api', () => ({
@@ -94,6 +99,8 @@ beforeEach(() => {
   appState.isArchiveLoading = false
   mocks.loadArchiveNotes.mockResolvedValue([])
   mocks.loadArchiveLeaves.mockResolvedValue([])
+  // 端末にアーカイブのキャッシュが無い（開くとき、最後に同期したコミットで読む）
+  mocks.loadArchiveCacheForRepo.mockResolvedValue({ notes: [], leaves: [] })
   mocks.saveArchiveNotes.mockResolvedValue(undefined)
   mocks.saveArchiveLeaves.mockResolvedValue(undefined)
 })
@@ -141,6 +148,8 @@ describe('performArchiveLoad の archiveLoadInFlight 寿命（#314 M3）', () =>
     // 指していたため、2回目はそれをそのまま返し、pullArchive は呼ばれなかった。
     // 両方の呼び出しの戻り Promise は runPendingRepoSyncIfIdle() の完了も含む
     // （テストが握っている）ため、先に解決してから待つ（さもないと自己デッドロック）。
+    // （実際の呼び出し元は未ロードのときだけ呼ぶ。2 回目のロードを観測するため、未ロードに戻す）
+    stores.isArchiveLoaded.value = false
     const second = performArchiveLoad()
 
     await vi.waitFor(() => {
