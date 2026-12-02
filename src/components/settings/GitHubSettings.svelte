@@ -2,6 +2,8 @@
   import { onMount } from 'svelte'
   import { _, locale } from '../../lib/i18n'
   import type { Settings } from '../../lib/types'
+  import EyeIcon from '../icons/EyeIcon.svelte'
+  import EyeOffIcon from '../icons/EyeOffIcon.svelte'
 
   interface Props {
     settings: Settings
@@ -38,6 +40,8 @@
   )
 
   let tokenCopied = $state(false)
+  // トークンを平文で表示中か。コンポーネント破棄（設定を閉じる）で false に戻る
+  let tokenVisible = $state(false)
 
   let initialRepoName = ''
 
@@ -97,6 +101,15 @@
     }
   }
 
+  // トークンが空になったら（全消し）平文表示を解除する。次に貼ったトークンが平文で出ないように
+  $effect(() => {
+    if (!settings.token) tokenVisible = false
+  })
+
+  function hideTokenWhenPageHidden() {
+    if (document.visibilityState === 'hidden') tokenVisible = false
+  }
+
   async function copyToken() {
     if (!settings.token) return
     try {
@@ -112,6 +125,7 @@
 </script>
 
 <svelte:window onclick={handleClickOutside} />
+<svelte:document onvisibilitychange={hideTokenWhenPageHidden} />
 
 <div class="github-settings">
   <h3>{$_('settings.github.title')}</h3>
@@ -149,12 +163,29 @@
       <div class="input-with-button">
         <input
           id="github-token"
-          type="password"
+          type={tokenVisible ? 'text' : 'password'}
+          autocomplete="off"
+          spellcheck="false"
+          autocapitalize="off"
+          autocorrect="off"
           value={settings.token}
           oninput={(e) => handleTextInput('token', e)}
           placeholder={$_('settings.github.tokenPlaceholder')}
         />
         {#if settings.token}
+          <button
+            type="button"
+            class="copy-button token-visibility-button"
+            onclick={() => (tokenVisible = !tokenVisible)}
+            aria-label={tokenVisible
+              ? $_('settings.github.hideToken')
+              : $_('settings.github.showToken')}
+            title={tokenVisible ? $_('settings.github.hideToken') : $_('settings.github.showToken')}
+          >
+            <span class="token-visibility-icon">
+              {#if tokenVisible}<EyeOffIcon />{:else}<EyeIcon />{/if}
+            </span>
+          </button>
           <button
             type="button"
             class="copy-button"
@@ -454,8 +485,15 @@
     border-color: #27ae60;
   }
 
+  .token-visibility-icon {
+    display: flex;
+    width: 16px;
+    height: 16px;
+  }
+
   input[type='text'],
   input[type='password'] {
+    min-width: 0;
     padding: 0.5rem;
     border: 1px solid var(--border);
     border-radius: 4px;

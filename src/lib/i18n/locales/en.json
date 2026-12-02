@@ -124,6 +124,8 @@
       },
       "token": "GitHub Token",
       "tokenPlaceholder": "ghp_...",
+      "showToken": "Show token",
+      "hideToken": "Hide token",
       "tokenHelp": {
         "title": "How to Get GitHub Personal Access Token",
         "description": "Follow the steps shown above to obtain your GitHub Personal Access Token. Please keep your token secure."

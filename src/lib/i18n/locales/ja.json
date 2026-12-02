@@ -124,6 +124,8 @@
       },
       "token": "GitHubトークン",
       "tokenPlaceholder": "ghp_...",
+      "showToken": "トークンを表示",
+      "hideToken": "トークンを隠す",
       "tokenHelp": {
         "title": "GitHub Personal Access Tokenの取得方法",
         "description": "上記の手順でGitHub Personal Access Tokenを取得できます。取得したトークンは大切に保管してください。"

@@ -173,7 +173,7 @@ When you switch repositories, the following data is automatically reset:
 
 Tokens cannot be displayed again. Generate a new token.
 
-> **Tip**: Click the copy button next to the token input field in Agasteer's settings screen to copy the saved token to clipboard. This is useful when setting up another device.
+> **Tip**: Click the eye button next to the token input field in Agasteer's settings screen to reveal the saved token as plain text (it is masked again when you click it again, close the settings, or the tab/page becomes hidden; merely switching to another window does not mask it, so hide it before showing your screen to others). Click the copy button next to the token input field in Agasteer's settings screen to copy the saved token to clipboard. This is useful when setting up another device.
 
 ---
 
