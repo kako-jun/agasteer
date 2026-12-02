@@ -296,3 +296,30 @@ describe('リポ切替とアーカイブのキャッシュ（別リポが混ざ�
     expect(m.stores.archiveLeaves.value.map((l) => l.title)).toEqual(['moved-unpushed'])
   })
 })
+
+describe('読んでいる間の設定の変化（#332 D）', () => {
+  it('読み始めたリポのキャッシュでも、読む間に設定のリポが変わったら捨てる', async () => {
+    useRepo(A, 'sha-1')
+    await m.storage.setCurrentRepo(A)
+    await m.storage.saveArchiveLeaves([leafMoved] as never)
+    const { readArchiveCache } = await import('./archive-cache')
+
+    const reading = readArchiveCache()
+    // DB のリポ名の確認（読み始めたリポ A との一致）は通るが、設定は読む間に B へ変わった
+    m.stores.settings.value = { ...m.stores.settings.value, repoName: B }
+
+    expect(await reading).toBeNull()
+  })
+
+  it('設定が元のリポへ戻っていても（A→B→A）、rehydrate の保留中は読まない', async () => {
+    useRepo(A, 'sha-1')
+    await m.storage.setCurrentRepo(A)
+    await m.storage.saveArchiveLeaves([leafMoved] as never)
+    appState.pendingRehydrateRepo = A
+    const { readArchiveCache } = await import('./archive-cache')
+
+    expect(await readArchiveCache()).toBeNull()
+    appState.pendingRehydrateRepo = null
+    expect((await readArchiveCache())?.leaves.map((l) => l.id)).toEqual(['lm'])
+  })
+})

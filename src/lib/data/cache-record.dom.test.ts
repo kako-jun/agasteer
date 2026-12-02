@@ -31,3 +31,18 @@ describe('pulledOnce / cacheBroken の記録', () => {
     expect(getPersistedCacheState('o/other')).toEqual(state(false, false))
   })
 })
+
+describe('pulledOnce の世代（#332 D）', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('旧版の記録（世代なしの pulledOnce）は、そろったことがあるとみなさない（アーカイブのキャッシュが古いことがある）', () => {
+    localStorage.setItem(
+      'agasteer',
+      JSON.stringify({ settings: {}, byRepo: { 'o/r': { isDirty: false, pulledOnce: true } } })
+    )
+    expect(getPersistedCacheState('o/r')).toEqual(state(false, false))
+    // Pull の成功で、現行の世代の記録ができる
+    setPersistedPulledOnce('o/r')
+    expect(getPersistedCacheState('o/r')).toEqual(state(true, false))
+  })
+})

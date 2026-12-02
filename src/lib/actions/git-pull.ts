@@ -271,7 +271,7 @@ export async function pullFromGitHub(
     if (!archiveInMemory && archiveCache === null) {
       // リポ切替が保留される間などで、開いている DB が設定のリポのものでない（別リポのキャッシュを
       // 見ない）。何も変えずに Pull を取りやめる
-      showPullToast($_('toast.pullFailed'), 'error')
+      showPullToast($_('toast.pullBlockedRepoSwitch'), 'error')
       return
     }
     const archiveInUse = archiveInMemory || (!!archiveCache && hasArchiveCacheContent(archiveCache))

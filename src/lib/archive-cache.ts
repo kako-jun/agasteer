@@ -33,9 +33,14 @@ export interface ArchiveCacheContent {
  * （リポ切替が保留中、または読んでいる間に切り替わった）なら null（読まない）
  */
 export async function readArchiveCache(): Promise<ArchiveCacheContent | null> {
+  // 保留中の rehydrate がある間は読まない。DB のリポ名の確認（loadArchiveCacheForRepo）だけでは足りない:
+  // 切替 A→B→A のように設定が元のリポへ戻っていても、ストアは切替でリセット済みで rehydrate がまだ
+  // 終わっておらず、DB のリポ名は設定と一致する。この間の内容は信用しない
   if (appState.pendingRehydrateRepo) return null
   const repoName = settings.value.repoName
   const cache = await loadArchiveCacheForRepo(repoName)
+  // 読んでいる間に設定のリポが変わった、または切替が保留になった場合も捨てる。
+  // DB 側の確認は「読み始めたリポ」との一致だけを見るので、設定の変化はここで見る
   if (!cache || settings.value.repoName !== repoName || appState.pendingRehydrateRepo) return null
   return cache
 }
