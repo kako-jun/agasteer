@@ -2422,22 +2422,64 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     expect(stores.isPushing.value).toBe(false)
     expect(pausedToasts()).toBe(1)
     expect(diagnostics.recordDiag.mock.calls.filter((c) => c[0] === 'auto-push-paused')).toEqual([
-      ['auto-push-paused', {}],
+      ['auto-push-paused', { unknown: false }],
     ])
   })
 
-  // 更新前から使っているキャッシュ。マージはしないが、これまで動いていた自動 Push は止めない
-  it('そろっている記録の無いキャッシュは自動 Push を止めず、Push の成功で complete になる (#332 B)', async () => {
+  // #332 D: 旧版が作ったキャッシュ（記録なし）のアーカイブは最後に同期したコミットより古いことがあり、
+  // 無人で送るとリモートのアーカイブを巻き戻す。Pull の成功か手動 Push の確認まで止める
+  it('そろっている記録の無いキャッシュは、無人の自動 Push をせず、unknown 用の文言で一度だけ知らせる (#332 D)', async () => {
     load(UNKNOWN)
+    // アーカイブのキャッシュがある端末（旧キャッシュ）
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({
+      notes: [{ id: 'on', name: 'Old', order: 0 }],
+      leaves: [
+        { id: 'ol', noteId: 'on', title: 'Doc', content: 'v0 stale', updatedAt: 1, order: 0 },
+      ],
+    })
+
+    for (let i = 0; i < 3; i++) await pushToGitHub({ unattended: true })
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({ notes: [], leaves: [] })
+
+    expect(pushed()).toBe(0)
+    expect(mocks.executeStaleCheck).not.toHaveBeenCalled()
+    expect(stores.isArchiveLoaded.value).toBe(false)
+    const toasts = mocks.showPushCompletionToast.mock.calls.map((c) => String(c[0]))
+    expect(toasts.filter((t) => t.startsWith('toast.autoPushPausedUnknown'))).toHaveLength(1)
+    expect(toasts.filter((t) => t === 'toast.autoPushPaused')).toHaveLength(0)
+    expect(getLocalCompleteness()).toBe('unknown')
+  })
+
+  it('旧キャッシュ（記録なし＋アーカイブのキャッシュあり）の手動 Push は、確認が出てキャンセルすれば何も送らない (#332 D)', async () => {
+    load(UNKNOWN)
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({
+      notes: [{ id: 'on', name: 'Old', order: 0 }],
+      leaves: [
+        { id: 'ol', noteId: 'on', title: 'Doc', content: 'v0 stale', updatedAt: 1, order: 0 },
+      ],
+    })
+    mocks.choiceAsync.mockResolvedValue('cancel')
+
+    await pushToGitHub()
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({ notes: [], leaves: [] })
+    stores.isArchiveLoaded.value = false
+
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    expect(pushed()).toBe(0)
+  })
+
+  it('記録なしで止まった端末は、手動 Push（確認で上書き）の成功で解ける。その後は自動 Push も動く', async () => {
+    load(UNKNOWN)
+    await pushToGitHub({ unattended: true })
+    expect(pushed()).toBe(0)
+
+    mocks.choiceAsync.mockResolvedValue('push')
+    await pushToGitHub()
+    expect(pushed()).toBe(1)
+    expect(getLocalCompleteness()).toBe('complete')
 
     await pushToGitHub({ unattended: true })
-
-    expect(pushed()).toBe(1)
-    expect(pausedToasts()).toBe(0)
-    expect(records()).toEqual([])
-    // リモートは端末の内容そのものになったので、永続の記録も立てる
-    expect(pulled()).toBe(1)
-    expect(getLocalCompleteness()).toBe('complete')
+    expect(pushed()).toBe(2)
   })
 
   // 記録の無い端末が欠けうる状態になった（保存の失敗・metadata の無い起動）後の Push の成功
@@ -2976,14 +3018,14 @@ describe('手動 Push の欠けチェック (#332 B)', () => {
     expect(mocks.executeStaleCheck).not.toHaveBeenCalled()
   })
 
-  it('無人の自動 Push: 完全性の記録がないだけなら今までどおり確認なしで送る', async () => {
+  it('無人の自動 Push: 完全性の記録がないなら、確認も出さず送らない（#332 D）', async () => {
     resetLocalCompleteness(UNKNOWN)
     mocks.executeStaleCheck.mockResolvedValue(UP)
 
     await pushToGitHub({ unattended: true })
 
     expect(mocks.choiceAsync).not.toHaveBeenCalled()
-    expect(mocks.executePush).toHaveBeenCalledTimes(1)
+    expect(mocks.executePush).not.toHaveBeenCalled()
   })
 
   it('無人の自動 Push: 判定不能（check_failed）なら今までどおり中止する', async () => {
@@ -3137,13 +3179,13 @@ describe('Push の成功で完全扱いにする条件 (#332 B)', () => {
     expect(mocks.setPersistedPulledOnce).not.toHaveBeenCalled()
   })
 
-  it('無人の自動 Push が unknown で成功しても立てる', async () => {
+  it('無人の自動 Push は unknown では送らないので、記録も立たない（#332 D）', async () => {
     resetLocalCompleteness(UNKNOWN)
 
     await pushToGitHub({ unattended: true })
 
-    expect(getLocalCompleteness()).toBe('complete')
-    expect(mocks.setPersistedPulledOnce).toHaveBeenCalledTimes(1)
+    expect(getLocalCompleteness()).toBe('unknown')
+    expect(mocks.setPersistedPulledOnce).not.toHaveBeenCalled()
   })
 })
 

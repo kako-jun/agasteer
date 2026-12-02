@@ -22,7 +22,8 @@ export type LocalCompleteness =
   | 'incomplete'
   /**
    * Pull で全件がそろった記録が無い（この記録を始める前からのキャッシュ）。リモートの内容を取り込む
-   * Pull が成功するまで自動マージしない。自動 Push はこれまでどおり
+   * Pull が成功するまで自動マージも無人の自動 Push もしない（#332 D。旧版のアーカイブのキャッシュが古いことがある）。
+   * 解除は Pull の成功か手動 Push の成功
    */
   | 'unknown'
 

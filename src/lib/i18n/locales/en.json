@@ -271,6 +271,7 @@
     "pushInProgress": "Pushing… don't close or switch apps yet.",
     "archiveOpenBlocked": "Couldn't open the archive because a sync is in progress",
     "pullBlockedRepoSwitch": "Couldn't Pull because the repository is being switched. Try again after the switch finishes",
+    "autoPushPausedUnknown": "Auto-push is paused because no Pull has loaded the latest content since the update. It resumes after a successful Pull or manual Push.",
     "autoPushPaused": "Auto-push is paused because the previous Pull did not complete or saving to this device failed. It resumes after a successful Pull or manual Push.",
     "offlineLeafUnavailable": "The Offline leaf isn't loaded yet. Wait a moment, then open it again",
     "offlineLeafSaveFailed": "Couldn't save the Offline leaf. If you close the app now, the unsaved content will be lost",

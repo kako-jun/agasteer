@@ -171,11 +171,17 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
   )
     return
 
-  // #321: 欠けうる内容は無人で送らない（stale でなければ競合の確認が出ず、欠けた分が消える）
-  if (options?.unattended && isLocalIncomplete()) {
+  // #321: 欠けうる内容は無人で送らない（stale でなければ競合の確認が出ず、欠けた分が消える）。
+  // #332 D: Pull で全件がそろった記録が無い（unknown）内容も送らない。旧版が作ったアーカイブの
+  // キャッシュは最後に同期したコミットより古いことがあり、送るとリモートのアーカイブを巻き戻す。
+  // 解除は Pull の成功か手動 Push（記録なしの確認）。clean なキャッシュは起動時の Pull で解ける
+  if (options?.unattended && getLocalCompleteness() !== 'complete') {
     if (takeAutoPushPauseNotice()) {
-      showPushCompletionToast($_('toast.autoPushPaused'), 'error')
-      recordDiag('auto-push-paused', {})
+      showPushCompletionToast(
+        $_(isLocalIncomplete() ? 'toast.autoPushPaused' : 'toast.autoPushPausedUnknown'),
+        'error'
+      )
+      recordDiag('auto-push-paused', { unknown: !isLocalIncomplete() })
     }
     return
   }

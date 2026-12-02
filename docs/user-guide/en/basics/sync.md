@@ -109,7 +109,7 @@ succeeds, nothing is merged automatically, and you choose in the confirmation di
 in that dialog and it succeeds, automatic merge is available from then on. If you overwrite with Push and it succeeds, later Pushes no longer ask.
 When you have no unsaved changes and a change from another device is found, the app pulls automatically, which also enables it. While it is not
 known whether the content is complete, the Pull button reloads the remote content even if nothing has changed elsewhere. A manual Push also shows
-the same confirmation dialog even without a conflict (see "When the Previous Pull Did Not Complete" below). Auto-push keeps working as before.
+the same confirmation dialog even without a conflict (see "When the Previous Pull Did Not Complete" below). While there is no such record, auto-push is also paused (you are notified once). It resumes after a successful Pull or manual Push. On the first launch after an app update, a device without the record re-Pulls everything once (offline, it opens with the local content, but auto-push stays paused until a Pull succeeds online).
 On the first launch after the update, a device without the record pulls everything once (when offline, it opens with the local content as before)
 
 #### When the Previous Pull Did Not Complete
