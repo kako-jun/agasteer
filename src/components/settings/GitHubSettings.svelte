@@ -4,6 +4,19 @@
   import type { Settings } from '../../lib/types'
   import EyeIcon from '../icons/EyeIcon.svelte'
   import EyeOffIcon from '../icons/EyeOffIcon.svelte'
+  import IntervalField from './IntervalField.svelte'
+  import {
+    AUTO_PUSH_INTERVAL_MIN_SEC,
+    AUTO_PUSH_INTERVAL_MAX_SEC,
+    AUTO_PUSH_INTERVAL_DEFAULT_SEC,
+    REMOTE_CHECK_INTERVAL_MIN_MIN,
+    REMOTE_CHECK_INTERVAL_MAX_MIN,
+    REMOTE_CHECK_INTERVAL_DEFAULT_MIN,
+  } from '../../lib/sync/constants'
+  import {
+    normalizeAutoPushIntervalSec,
+    normalizeRemoteCheckIntervalMin,
+  } from '../../lib/sync/intervals'
 
   interface Props {
     settings: Settings
@@ -17,6 +30,14 @@
   type TextSettingKey = 'repoName' | 'token'
 
   const SETUP_GUIDE_BASE = 'https://github.com/kako-jun/agasteer/blob/main/docs/user-guide'
+
+  // #346: 確定した間隔だけを保存する（もう片方・ほかの設定には触れない）
+  function commitInterval(
+    payload: Pick<Settings, 'autoPushIntervalSec'> | Pick<Settings, 'remoteCheckIntervalMin'>
+  ) {
+    Object.assign(settings, payload)
+    onSettingsChange(payload)
+  }
 
   function handleTextInput(key: TextSettingKey, event: Event) {
     const value = (event.target as HTMLInputElement).value
@@ -380,6 +401,46 @@
       {isTesting ? $_('settings.github.testing') : $_('settings.github.testConnection')}
     </button>
   </div>
+
+  <!-- #346: 自動 Push の間隔・リモートの確認間隔（端末ごとの設定。2 つは独立） -->
+  <IntervalField
+    id="auto-push-interval"
+    label={$_('settings.github.autoPushInterval.label')}
+    description={$_('settings.github.autoPushInterval.description')}
+    rangeText={$_('settings.github.autoPushInterval.range', {
+      values: {
+        min: AUTO_PUSH_INTERVAL_MIN_SEC,
+        max: AUTO_PUSH_INTERVAL_MAX_SEC,
+        default: AUTO_PUSH_INTERVAL_DEFAULT_SEC,
+      },
+    })}
+    unit={$_('settings.github.autoPushInterval.unit')}
+    resetLabel={$_('settings.github.resetToDefault')}
+    resetAriaLabel={$_('settings.github.autoPushInterval.resetAria')}
+    value={normalizeAutoPushIntervalSec(settings.autoPushIntervalSec)}
+    defaultValue={AUTO_PUSH_INTERVAL_DEFAULT_SEC}
+    normalize={normalizeAutoPushIntervalSec}
+    onCommit={(v) => commitInterval({ autoPushIntervalSec: v })}
+  />
+  <IntervalField
+    id="remote-check-interval"
+    label={$_('settings.github.remoteCheckInterval.label')}
+    description={$_('settings.github.remoteCheckInterval.description')}
+    rangeText={$_('settings.github.remoteCheckInterval.range', {
+      values: {
+        min: REMOTE_CHECK_INTERVAL_MIN_MIN,
+        max: REMOTE_CHECK_INTERVAL_MAX_MIN,
+        default: REMOTE_CHECK_INTERVAL_DEFAULT_MIN,
+      },
+    })}
+    unit={$_('settings.github.remoteCheckInterval.unit')}
+    resetLabel={$_('settings.github.resetToDefault')}
+    resetAriaLabel={$_('settings.github.remoteCheckInterval.resetAria')}
+    value={normalizeRemoteCheckIntervalMin(settings.remoteCheckIntervalMin)}
+    defaultValue={REMOTE_CHECK_INTERVAL_DEFAULT_MIN}
+    normalize={normalizeRemoteCheckIntervalMin}
+    onCommit={(v) => commitInterval({ remoteCheckIntervalMin: v })}
+  />
 </div>
 
 <style>

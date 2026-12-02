@@ -138,7 +138,22 @@
       "testing": "テスト中…",
       "repoChangeWarning": "リポジトリが変更されました。設定を閉じると新しいリポジトリからPullされます。",
       "repoHistoryEmpty": "履歴なし",
-      "removeRepo": "履歴から削除"
+      "removeRepo": "履歴から削除",
+      "resetToDefault": "デフォルトに戻す",
+      "autoPushInterval": {
+        "label": "自動 Push の間隔",
+        "description": "編集後、操作しない状態がこの時間続くと自動で Push します。",
+        "unit": "秒",
+        "range": "範囲: {min}〜{max}秒（デフォルト: {default}秒）",
+        "resetAria": "自動 Push の間隔をデフォルトに戻す"
+      },
+      "remoteCheckInterval": {
+        "label": "リモートの確認間隔",
+        "description": "この間隔でリモートの変更を確認し、手元に未 Push の編集がなければ自動で Pull します。",
+        "unit": "分",
+        "range": "範囲: {min}〜{max}分（デフォルト: {default}分）",
+        "resetAria": "リモートの確認間隔をデフォルトに戻す"
+      }
     },
     "appearance": {
       "title": "外観",

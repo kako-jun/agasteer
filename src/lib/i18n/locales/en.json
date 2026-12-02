@@ -138,7 +138,22 @@
       "testing": "Testing...",
       "repoChangeWarning": "Repository changed. Closing settings will pull from the new repository.",
       "repoHistoryEmpty": "No recent repositories",
-      "removeRepo": "Remove from history"
+      "removeRepo": "Remove from history",
+      "resetToDefault": "Reset to Default",
+      "autoPushInterval": {
+        "label": "Auto-push interval",
+        "description": "After you edit, Push automatically once you have been idle for this long.",
+        "unit": "sec",
+        "range": "Range: {min}–{max} sec (default: {default} sec)",
+        "resetAria": "Reset auto-push interval to default"
+      },
+      "remoteCheckInterval": {
+        "label": "Remote check interval",
+        "description": "Check the remote for changes at this interval, and Pull automatically when you have no unpushed edits.",
+        "unit": "min",
+        "range": "Range: {min}–{max} min (default: {default} min)",
+        "resetAria": "Reset remote check interval to default"
+      }
     },
     "appearance": {
       "title": "Appearance",
