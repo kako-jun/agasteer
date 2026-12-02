@@ -5,7 +5,6 @@
  * dirty-tracking.ts への一方向 import のみを持つ（循環 import 回避）。
  */
 
-import { clearArchiveData } from '../data/storage'
 import {
   archiveNotes,
   archiveLeaves,
@@ -21,14 +20,18 @@ import { leftNote, rightNote, leftLeaf, rightLeaf, leftView, rightView } from '.
 import { clearAllChanges, resetPushedSnapshots } from './dirty-tracking'
 
 /**
- * アーカイブをリセット（Pull前に呼び出し）
+ * メモリ上のアーカイブをリセット（Pull前に呼び出し）
+ *
+ * IndexedDB のアーカイブキャッシュは消さない（#332 C）。キャッシュはリポごとの DB にあり、
+ * 未 Push のアーカイブ移動はそこにしか残らない。切替の時点で開いている DB は旧リポのもの
+ * （Pull 失敗後の呼び出しでは新リポのもの）なので、消すと旧リポの未 Push の移動、または
+ * 新リポのキャッシュを失う。別リポの内容が混ざることはなく、読み直しで上書きされる。
  */
 export function resetArchive(): void {
   archiveNotes.value = []
   archiveLeaves.value = []
   archiveMetadata.value = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
   isArchiveLoaded.value = false
-  clearArchiveData().catch((err) => console.error('Failed to clear archive data:', err))
 }
 
 /**

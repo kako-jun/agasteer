@@ -1072,7 +1072,7 @@ export async function saveArchiveNotes(notes: Note[]): Promise<void> {
 }
 
 /**
- * アーカイブデータを削除（リポ切り替え時用）
+ * アーカイブデータを削除（現在、呼び出し元なし。リポ切替では消さない: #332 C）
  */
 export async function clearArchiveData(): Promise<void> {
   try {
