@@ -80,7 +80,7 @@ describe('間隔の「−」「＋」ボタン（#348）', () => {
     render()
     await tick()
     for (const [id, key, step] of [
-      ['auto-push-interval', 'autoPushInterval', 5],
+      ['auto-push-interval', 'autoPushInterval', 1],
       ['remote-check-interval', 'remoteCheckInterval', 1],
     ] as const) {
       expect(field(id).querySelectorAll('.step-button').length).toBe(2)
@@ -96,24 +96,24 @@ describe('間隔の「−」「＋」ボタン（#348）', () => {
     }
   })
 
-  it('保存値を基準に増減して直ちに保存する（自動 Push は 5 秒、リモート確認は 1 分）', async () => {
+  it('保存値を基準に増減して直ちに保存する（自動 Push は 1 秒、リモート確認は 1 分）', async () => {
     render()
     await tick()
     inc('auto-push-interval').click()
     await tick()
-    expect(push().value).toBe('47')
+    expect(push().value).toBe('43')
     dec('auto-push-interval').click()
     await tick()
     dec('auto-push-interval').click()
     await tick()
-    expect(push().value).toBe('37')
+    expect(push().value).toBe('41')
     inc('remote-check-interval').click()
     await tick()
     expect(check().value).toBe('6')
     expect(changes).toEqual([
-      { autoPushIntervalSec: 47 },
+      { autoPushIntervalSec: 43 },
       { autoPushIntervalSec: 42 },
-      { autoPushIntervalSec: 37 },
+      { autoPushIntervalSec: 41 },
       { remoteCheckIntervalMin: 6 },
     ])
   })
@@ -126,8 +126,8 @@ describe('間隔の「−」「＋」ボタン（#348）', () => {
     expect(changes).toEqual([])
     inc('auto-push-interval').click()
     await tick()
-    expect(push().value).toBe('205')
-    expect(changes).toEqual([{ autoPushIntervalSec: 205 }])
+    expect(push().value).toBe('201')
+    expect(changes).toEqual([{ autoPushIntervalSec: 201 }])
   })
 
   it('全角の下書きも基準にできる', async () => {
@@ -146,8 +146,8 @@ describe('間隔の「−」「＋」ボタン（#348）', () => {
     type(push(), '9999')
     dec('auto-push-interval').click()
     await tick()
-    expect(push().value).toBe('595')
-    expect(changes).toEqual([{ autoPushIntervalSec: 595 }])
+    expect(push().value).toBe('599')
+    expect(changes).toEqual([{ autoPushIntervalSec: 599 }])
   })
 
   it.each(['abc', '', '20秒', '0x20'])(
@@ -158,13 +158,13 @@ describe('間隔の「−」「＋」ボタン（#348）', () => {
       type(push(), typed)
       inc('auto-push-interval').click()
       await tick()
-      expect(push().value).toBe('105')
-      expect(changes).toEqual([{ autoPushIntervalSec: 105 }])
+      expect(push().value).toBe('101')
+      expect(changes).toEqual([{ autoPushIntervalSec: 101 }])
     }
   )
 
   it('最大・最小で止まり、その側のボタンだけが disabled になる。範囲外へは出ない', async () => {
-    render({ autoPushIntervalSec: 598, remoteCheckIntervalMin: 2 })
+    render({ autoPushIntervalSec: 599, remoteCheckIntervalMin: 2 })
     await tick()
     inc('auto-push-interval').click()
     await tick()
@@ -195,7 +195,7 @@ describe('間隔の「−」「＋」ボタン（#348）', () => {
   })
 
   it('端で押したボタンが無効になったら、フォーカスは反対側のボタンに移る', async () => {
-    render({ autoPushIntervalSec: 595 })
+    render({ autoPushIntervalSec: 599 })
     await tick()
     inc('auto-push-interval').focus()
     inc('auto-push-interval').click()
@@ -206,7 +206,7 @@ describe('間隔の「−」「＋」ボタン（#348）', () => {
   })
 
   it('下書きが範囲の外でも、端に当たったら 1 回の押下で端の値になる', async () => {
-    render({ autoPushIntervalSec: 20 })
+    render({ autoPushIntervalSec: 16 })
     await tick()
     dec('auto-push-interval').click()
     await tick()
@@ -215,7 +215,7 @@ describe('間隔の「−」「＋」ボタン（#348）', () => {
   })
 
   it('連打しても同じ値を二重に保存しない（値が変わった時だけ保存）', async () => {
-    render({ autoPushIntervalSec: 595 })
+    render({ autoPushIntervalSec: 599 })
     await tick()
     // tick を挟まずに連打（親の更新反映前）
     inc('auto-push-interval').click()
@@ -234,8 +234,8 @@ describe('間隔の「−」「＋」ボタン（#348）', () => {
     expect(check().value).toBe('20')
     dec('remote-check-interval').click()
     await tick()
-    expect(push().value).toBe('105')
-    expect(changes).toEqual([{ autoPushIntervalSec: 105 }, { remoteCheckIntervalMin: 19 }])
+    expect(push().value).toBe('101')
+    expect(changes).toEqual([{ autoPushIntervalSec: 101 }, { remoteCheckIntervalMin: 19 }])
   })
 
   it('入力欄は type=text / inputmode=numeric のまま', async () => {

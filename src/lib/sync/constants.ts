@@ -100,7 +100,7 @@ export const AUTO_PUSH_INTERVAL_MIN_SEC = 15
 export const AUTO_PUSH_INTERVAL_MAX_SEC = 10 * 60
 export const AUTO_PUSH_INTERVAL_DEFAULT_SEC = 42
 /** #348: 設定画面の「−」「＋」1 回あたりの増減幅（秒） */
-export const AUTO_PUSH_INTERVAL_STEP_SEC = 5
+export const AUTO_PUSH_INTERVAL_STEP_SEC = 1
 
 /**
  * #346: リモート確認の間隔（確認のたびに stale 判定し、手元がクリーンなら自動 Pull）。

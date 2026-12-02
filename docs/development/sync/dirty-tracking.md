@@ -350,7 +350,7 @@ stores/dirty-tracking.tsにモジュールレベルの変数として、Home用�
 | ------------------------------------------------------------------------- | --------------------- | -------------------------------------- |
 | `Settings.autoPushIntervalSec`                                            | 15〜600秒（既定42秒） | 最後の操作から自動Pushまでの無操作時間 |
 | `AUTO_PUSH_INTERVAL_{MIN,MAX,DEFAULT}_SEC`（`src/lib/sync/constants.ts`） | 15 / 600 / 42         | 範囲と既定値の正本                     |
-| `AUTO_PUSH_INTERVAL_STEP_SEC`（同上）                                     | 5                     | 設定画面の「−」「+」1回の増減幅        |
+| `AUTO_PUSH_INTERVAL_STEP_SEC`（同上）                                     | 1                     | 設定画面の「−」「+」1回の増減幅        |
 
 間隔は端末ごとの設定（#346。GitHubには同期しない）。1秒ごとの判定のたびに `autoPushIntervalMs(settings.value)`（`src/lib/sync/intervals.ts`）で読むので、保存した次の判定から再起動なしで反映される。短くしたときは経過時間がすでに新しい間隔を超えていれば次の判定で発火し、長くしたときは進捗バーが新しい間隔に対する割合に戻る。補正は `normalizeAutoPushIntervalSec(value, fallback)` に一本化している。
 
