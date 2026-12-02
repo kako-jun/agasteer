@@ -58,7 +58,7 @@ afterEach(() => {
 })
 
 describe('トークンの表示切替', () => {
-  it('押すたびに password / text が切り替わり、aria-pressed とラベルが追従する', async () => {
+  it('押すたびに password / text が切り替わり、ラベルとタイトルが追従する', async () => {
     render('ghp_x')
     await tick()
     expect(input().type).toBe('password')
