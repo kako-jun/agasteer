@@ -62,12 +62,13 @@ describe('トークンの表示切替', () => {
     render('ghp_x')
     await tick()
     expect(input().type).toBe('password')
-    expect(eye()!.getAttribute('aria-pressed')).toBe('false')
+    expect(eye()!.hasAttribute('aria-pressed')).toBe(false)
+    expect(eye()!.getAttribute('title')).toBe('settings.github.showToken')
     expect(eye()!.getAttribute('aria-label')).toBe('settings.github.showToken')
     eye()!.click()
     await tick()
     expect(input().type).toBe('text')
-    expect(eye()!.getAttribute('aria-pressed')).toBe('true')
+    expect(eye()!.getAttribute('title')).toBe('settings.github.hideToken')
     expect(eye()!.getAttribute('aria-label')).toBe('settings.github.hideToken')
     eye()!.click()
     await tick()
@@ -105,6 +106,50 @@ describe('トークンの表示切替', () => {
     await tick()
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
     expect(input().type).toBe('password')
+  })
+
+  it('入力補助を無効にする属性が type 切替後も維持される', async () => {
+    render('ghp_x')
+    await tick()
+    const check = () => {
+      expect(input().getAttribute('autocomplete')).toBe('off')
+      expect(input().getAttribute('spellcheck')).toBe('false')
+      expect(input().getAttribute('autocapitalize')).toBe('off')
+      expect(input().getAttribute('autocorrect')).toBe('off')
+    }
+    check()
+    eye()!.click()
+    await tick()
+    expect(input().type).toBe('text')
+    check()
+  })
+
+  it('全消しで伏せ字に戻り、次に貼ったトークンは平文で出ない', async () => {
+    const { state, set, get } =
+      await import('../../../node_modules/svelte/src/internal/client/index.js')
+    const mk = (token: string) => ({ token, repoName: 'a/b', repoHistory: [] }) as any
+    const cur = state(mk('ghp_x'))
+    comp = mount(GitHubSettings, {
+      target,
+      props: {
+        get settings() {
+          return get(cur)
+        },
+        onSettingsChange: () => {},
+        onTestConnection: () => {},
+      },
+    })
+    await tick()
+    eye()!.click()
+    await tick()
+    expect(input().type).toBe('text')
+    set(cur, mk(''))
+    await tick()
+    expect(eye()).toBeNull()
+    set(cur, mk('ghp_new'))
+    await tick()
+    expect(input().type).toBe('password')
+    expect(eye()!.getAttribute('title')).toBe('settings.github.showToken')
   })
 
   it('トークンが空なら目もコピーも出ない', async () => {

@@ -101,6 +101,11 @@
     }
   }
 
+  // トークンが空になったら（全消し）平文表示を解除する。次に貼ったトークンが平文で出ないように
+  $effect(() => {
+    if (!settings.token) tokenVisible = false
+  })
+
   function hideTokenWhenPageHidden() {
     if (document.visibilityState === 'hidden') tokenVisible = false
   }
@@ -159,6 +164,10 @@
         <input
           id="github-token"
           type={tokenVisible ? 'text' : 'password'}
+          autocomplete="off"
+          spellcheck="false"
+          autocapitalize="off"
+          autocorrect="off"
           value={settings.token}
           oninput={(e) => handleTextInput('token', e)}
           placeholder={$_('settings.github.tokenPlaceholder')}
@@ -168,7 +177,6 @@
             type="button"
             class="copy-button token-visibility-button"
             onclick={() => (tokenVisible = !tokenVisible)}
-            aria-pressed={tokenVisible}
             aria-label={tokenVisible
               ? $_('settings.github.hideToken')
               : $_('settings.github.showToken')}
