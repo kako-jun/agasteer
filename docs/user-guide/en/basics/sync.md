@@ -24,13 +24,27 @@ When they cannot be merged automatically, a warning appears before Push and you 
 
 ### Auto Push
 
-After editing, if you're idle for **42 seconds**, changes are automatically pushed to GitHub.
+After editing, if you're idle for **42 seconds**, changes are automatically pushed to GitHub (the default; you can change it in Settings. See "Auto-push and Remote Check Intervals" below).
 
 - Saves you the trouble of manual saving
 - Won't auto-push while you're active (typing, clicking, scrolling, etc.)
 - A progress bar below the save button shows time until the next auto-push
 
 > **Tip**: If you need to save urgently, press the save button manually or use Ctrl+S.
+
+### Auto-push and Remote Check Intervals
+
+You can change both in Settings under GitHub Integration, in the two fields below the connection test. The two do not affect each other. These settings belong to this device only and are not synced to GitHub.
+
+| Item                        | Range               | Default |
+| --------------------------- | ------------------- | ------- |
+| Auto-push interval (sec)    | 15-600 sec (10 min) | 42 sec  |
+| Remote check interval (min) | 1-60 min            | 5 min   |
+
+- A value is applied when you leave the field or press Enter. Full-width digits also work. A number outside the range becomes the nearest value in the range. Only digits are accepted (a leading "-" is read, but a negative number is out of range and becomes the minimum). A value that is not only digits, such as "+5", "1e1", "0x20", "20 sec", empty, or letters, is invalid and goes back to the value you had before (not the default). The Enter key that confirms an IME conversion does not apply the value
+- A change takes effect from the next check, without restarting
+- A "Reset to Default" button appears next to a field only when its value differs from the default (it resets only that field)
+- There is no setting to turn auto-push or the remote check off. If you mostly work manually, make the intervals longer
 
 ### When Push doesn't respond (auto-recovery)
 
@@ -60,12 +74,12 @@ Pull is automatically executed when the app starts.
 
 ### Background Check
 
-Remote changes are automatically checked every 5 minutes. If there are new changes:
+Remote changes are automatically checked every 5 minutes (the default; you can change it in Settings). If there are new changes:
 
 - **If no unsaved changes** → Pull is automatically executed
 - **If unsaved changes exist** → A red dot appears on the Pull button (please Pull manually)
 
-> **Tip**: If you've been idle for 5 minutes and have no unsaved changes, changes from other devices are automatically synced.
+> **Tip**: If you have no unsaved changes, changes from other devices are automatically synced at each check.
 
 ### Conflict Confirmation Dialog
 
@@ -137,7 +151,7 @@ If you try to close the tab or reload while there are unsaved changes, a browser
 
 A thin vertical line (progress bar) is displayed on the left edge of the header.
 
-- Automatically checks for remote changes **every 5 minutes**
+- Automatically checks for remote changes at the interval you set (**5 minutes** by default)
 - Bar extends from top to bottom; check runs when full
 - If changes were made on another device, a red dot appears on the Pull button
 

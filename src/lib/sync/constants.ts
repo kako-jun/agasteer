@@ -90,3 +90,20 @@ export const MERGE_COMPARE_TIMEOUT_MS = 20_000
  * #321: マージ反映の直前に行うリモート HEAD 確認の時間上限。超えたら何も書き換えない。
  */
 export const MERGE_HEAD_CHECK_TIMEOUT_MS = 10_000
+
+/**
+ * #346: 自動 Push の間隔（編集後、操作が止まってからの無操作時間）。設定画面で変えられる。
+ * 範囲・既定値の正本はここ。設定画面の表示・docs・補正関数はこの値から作る。
+ * 切る（無効にする）選択肢は作らない（保存し忘れにつながるため）。
+ */
+export const AUTO_PUSH_INTERVAL_MIN_SEC = 15
+export const AUTO_PUSH_INTERVAL_MAX_SEC = 10 * 60
+export const AUTO_PUSH_INTERVAL_DEFAULT_SEC = 42
+
+/**
+ * #346: リモート確認の間隔（確認のたびに stale 判定し、手元がクリーンなら自動 Pull）。
+ * 設定画面で変えられる。範囲・既定値の正本はここ。
+ */
+export const REMOTE_CHECK_INTERVAL_MIN_MIN = 1
+export const REMOTE_CHECK_INTERVAL_MAX_MIN = 60
+export const REMOTE_CHECK_INTERVAL_DEFAULT_MIN = 5

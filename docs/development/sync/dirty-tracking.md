@@ -342,15 +342,34 @@ stores/dirty-tracking.tsにモジュールレベルの変数として、Home用�
 
 ### 概要
 
-ダーティな状態で無操作が42秒続くと自動的にGitHubにPushします。これにより、PWA強制終了時のデータ損失リスクを軽減します。
+ダーティな状態で無操作が設定した間隔（既定42秒）続くと自動的にGitHubにPushします。これにより、PWA強制終了時のデータ損失リスクを軽減します。
 
 ### 設定値
 
-| 定数                  | 値   | 説明                                   |
-| --------------------- | ---- | -------------------------------------- |
-| AUTO_PUSH_INTERVAL_MS | 42秒 | 最後の操作から自動Pushまでの無操作時間 |
+| 設定・定数                                                                | 値                    | 説明                                   |
+| ------------------------------------------------------------------------- | --------------------- | -------------------------------------- |
+| `Settings.autoPushIntervalSec`                                            | 15〜600秒（既定42秒） | 最後の操作から自動Pushまでの無操作時間 |
+| `AUTO_PUSH_INTERVAL_{MIN,MAX,DEFAULT}_SEC`（`src/lib/sync/constants.ts`） | 15 / 600 / 42         | 範囲と既定値の正本                     |
+
+間隔は端末ごとの設定（#346。GitHubには同期しない）。1秒ごとの判定のたびに `autoPushIntervalMs(settings.value)`（`src/lib/sync/intervals.ts`）で読むので、保存した次の判定から再起動なしで反映される。短くしたときは経過時間がすでに新しい間隔を超えていれば次の判定で発火し、長くしたときは進捗バーが新しい間隔に対する割合に戻る。補正は `normalizeAutoPushIntervalSec(value, fallback)` に一本化している。
+
+- 数値は整数に四捨五入し、範囲外（負・0・極端に大きい値）は最も近い許容値にする
+- 文字列は NFKC で全角を半角にし、前後の空白を除いたうえで、数字だけ（整数または小数。先頭の `-` だけ許す）に限る。空・文字・「20秒」・`+5`・`1e1`・`0x20`・`.5`・`5.` などは不正な値（`-5` のような先頭の負符号は読み、範囲外の数値として下限に補正する）
+- 不正な値の行き先は場面で分ける。**入力欄の確定時は直前の保存値に戻す**（打ち間違えで既定値に戻らないように。`fallback` に直前の保存値を渡す）。**保存値そのものが壊れていた場合（読み込み時 `loadSettings`・判定時）は既定値**
+- IME 変換中の Enter（`isComposing` / `keyCode` 229）では確定しない
+
+切る選択肢はない。リモート確認の間隔とは独立。
 
 進捗計算と発火判定は1秒ごとの interval で行う（`auto-save.svelte.ts`）。
+
+### 最短 15 秒のときの Push の重なりと通信量（#346）
+
+- **UI ロックを持つ Push が同時に 2 本走ることはない**: 自動 Push は `isPushing` / `isPushingBackground` の間は発火しない。このロックは Push 本体の `PUSH_TIMEOUT_MS`（30秒）まで続く。タイマーは発火時に先にリセットされる（`resetAutoPushTimer`）ので、次の発火は早くてもその 15 秒後。
+- **タイムアウト直後**: 30 秒のタイムアウトで UI ロックが外れると、最短 15 秒設定では次の自動 Push がほぼ直後に発火しうる（既定42秒より約12秒早い）。このとき前回の Push（orphan）が裏でまだ続いている可能性があるが、既存の保護で破綻しない。`src/lib/actions/git.test.ts` の「孤立した前回 Push が残ったまま次の自動 Push が来る」で縛っている。
+  - orphan がリモートに届いていた場合: 次の Push の preflight の stale 判定で `pushInFlightAt` が期限内なので `tryRescueStalePush` が SHA だけ揃えて救済し、確認ダイアログなしで進む
+  - orphan が届いていない場合: 通常どおり進む
+  - 遅れて届いた orphan の結果は、`pushInFlightAt` のスロットが別の値なら盲目的に SHA を追従せず、実リモート HEAD を確認して orphan のコミットと確認できたときだけ揃える（SHA の逆流を防ぐ）
+- **通信量の見積もり**: 自動 Push 1 回は REST 約 11 回（preflight の stale 確認 2、Push 本体 8（repo・ref・commit・tree 取得・metadata の blob・tree 作成・commit 作成・ref 更新）、成功後の pushCount 取得 1。アーカイブ読込済みなら metadata の blob が +1）。最悪ケースは、15 秒の無操作と 1 回の編集を繰り返し続ける使い方で、Push の所要時間を含めても 1 分あたり最大 4 回。4 回/分 × 約 11 回 × 60 分 = 約 2,640 回/時（アーカイブ読込済みで約 2,880 回/時）に、リモート確認（最短 1 分で 120 回/時）を足しても約 3,000 回/時で、5,000 回/時の制限内。打鍵が続いている間は無操作にならないので Push は発火しない。
 
 ### 動作条件
 
@@ -360,7 +379,7 @@ stores/dirty-tracking.tsにモジュールレベルの変数として、Home用�
 2. GitHub設定済み
 3. Push/Pull処理中でない（background push 含む）、かつアーカイブロード中でない
 4. ダーティな変更がある（`isDirty === true`）
-5. 最後のユーザー操作から42秒間無操作
+5. 最後のユーザー操作から設定した間隔（既定42秒）無操作
 6. 初回Pull完了済み
 
 ### stale判定は preflight に一本化（#235）
@@ -385,13 +404,13 @@ stale状態の場合、Pullボタンに赤い丸印を表示してユーザー�
 ### 動作フロー
 
 1. 編集開始 → `updateLeaves()`で差分検出 → `dirtyLeafIds`に追加 → `isDirty = true`
-2. 1秒ごとの発火判定で、最後の操作から42秒間の無操作を検出 → `shouldAutoPush = true`
+2. 1秒ごとの発火判定で、最後の操作から設定した間隔（既定42秒）の無操作を検出 → `shouldAutoPush = true`
 3. 実行条件（アクティブ・GitHub設定・非同期中でない・初回Pull完了）を確認
 4. タイマーをリセットしてから `pushToGitHub({ unattended: true })` を呼ぶ（#235）
    - staleでない → Push実行 → `lastPushTime`更新 → snapshot ベースラインで dirty 再計算（#206、後述）
    - stale → preflight で push-in-flight 救済を試行 → 不成立なら確認ダイアログ → Pull first / Push上書き / キャンセル
-   - キャンセル → `isStale = true`を維持し、Pullボタンの赤丸を残す。次の試行は42秒後
-   - check_failed → 静かに中止。次の試行は42秒後
+   - キャンセル → `isStale = true`を維持し、Pullボタンの赤丸を残す。次の試行は設定した間隔後
+   - check_failed → 静かに中止。次の試行は設定した間隔後
 
    この確認ダイアログは auto-push / 手動Push / pull-dirty / 起動時 dirty 共通で
    `showConflictDialog`（`src/lib/actions/conflict-dialog.ts`）経由で表示する
@@ -426,7 +445,7 @@ if (result.message !== 'github.noChanges') {
 
 ### 設計思想
 
-- **42秒の無操作待ち**: 操作の切れ目で自動保存し、データ損失の窓を短くする
+- **無操作待ち（既定42秒、15秒〜10分）**: 操作の切れ目で自動保存し、データ損失の窓を短くする
 - **バックグラウンド非実行**: バッテリー消費を抑制
 - **staleチェック**: preflight 側の共通チェックで他デバイスとの競合を防止（#235）
 - **ユーザー透過**: 自動で保存されるため意識不要

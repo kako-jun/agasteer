@@ -18,6 +18,11 @@ import type {
   Locale,
 } from '../types'
 import { getLocaleFromNavigator } from 'svelte-i18n'
+import {
+  AUTO_PUSH_INTERVAL_DEFAULT_SEC,
+  REMOTE_CHECK_INTERVAL_DEFAULT_MIN,
+} from '../sync/constants'
+import { normalizeAutoPushIntervalSec, normalizeRemoteCheckIntervalMin } from '../sync/intervals'
 import { encryptToken, decryptToken, isEncryptedToken, obfuscateToken } from '../utils/crypto'
 
 /**
@@ -261,6 +266,8 @@ export const defaultSettings: Settings = {
   linedMode: true, // デフォルトは罫線モードオン
   cursorTrailEnabled: true, // デフォルトはカーソルトレイルオン
   mediaOptimizeImages: true, // デフォルトは添付画像の自動最適化オン (#243)
+  autoPushIntervalSec: AUTO_PUSH_INTERVAL_DEFAULT_SEC, // 自動 Push の間隔（秒）(#346)
+  remoteCheckIntervalMin: REMOTE_CHECK_INTERVAL_DEFAULT_MIN, // リモート確認の間隔（分）(#346)
 }
 
 /**
@@ -281,6 +288,9 @@ export async function loadSettings(): Promise<Settings> {
   const data = loadStorageData()
   const settings = { ...defaultSettings, ...data.settings }
   settings.theme = normalizeTheme(settings.theme)
+  // #346: 壊れた保存値（空・文字・負・小数・極端に大きい値）は許容範囲に直す。2 つは独立に補正する
+  settings.autoPushIntervalSec = normalizeAutoPushIntervalSec(settings.autoPushIntervalSec)
+  settings.remoteCheckIntervalMin = normalizeRemoteCheckIntervalMin(settings.remoteCheckIntervalMin)
 
   // 暗号化されたトークンを復号
   if (settings.token && isEncryptedToken(settings.token)) {

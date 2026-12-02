@@ -6,7 +6,8 @@
 // #300: stores.svelte.ts 分割後は core-state.svelte.ts から直接読む（循環 import 回避。
 // store-mutations.ts がこのファイルの initAutoPushProgress を直接 import して呼ぶため、
 // stores.svelte.ts（→ store-mutations.ts を re-export）を import すると循環になる）
-import { leaves, notes, archiveLeaves, archiveNotes } from './core-state.svelte'
+import { leaves, notes, archiveLeaves, archiveNotes, settings } from './core-state.svelte'
+import { autoPushIntervalMs } from '../sync/intervals'
 import { saveLeaves, saveNotes, saveArchiveLeaves, saveArchiveNotes } from '../data/storage'
 import { flushOfflineWrites } from '../data/offline-storage'
 import { flushAllEditors } from './editor-registry'
@@ -29,8 +30,8 @@ export const autoPushProgress = {
 // デバウンス間隔（ミリ秒）
 const AUTO_SAVE_DELAY = 1000
 
-// 自動Push間隔（ミリ秒）
-const AUTO_PUSH_INTERVAL_MS = 42 * 1000 // 42秒
+// 自動Push間隔は設定値から読む（#346）。範囲・既定値は sync/constants.ts。
+// 1秒ごとの判定のたびに読むので、設定を変えると次の判定から（再起動なしで）反映される
 
 // 保存が必要かどうかのフラグ
 let pendingLeavesSave = false
@@ -49,7 +50,7 @@ let initialized = false
 let hasChangesValue = false
 let dirtyStartTime = 0 // 最後のアクティビティ時刻（変更がある状態で）
 
-// 自動Pushトリガー用ストア（5分経過時にtrueになる）
+// 自動Pushトリガー用ストア（設定した間隔が経過したらtrueになる）
 let _shouldAutoPush = $state<boolean>(false)
 export const shouldAutoPush = {
   get value() {
@@ -102,11 +103,12 @@ export function initAutoPushProgress(isDirty: ReadableValue<boolean>): void {
       return
     }
     const elapsed = Date.now() - dirtyStartTime
-    const progress = Math.min(elapsed / AUTO_PUSH_INTERVAL_MS, 1)
+    const intervalMs = autoPushIntervalMs(settings.value)
+    const progress = Math.min(elapsed / intervalMs, 1)
     autoPushProgress.value = progress
 
-    // 5分経過で自動Pushをトリガー
-    if (elapsed >= AUTO_PUSH_INTERVAL_MS) {
+    // 設定した間隔が経過したら自動Pushをトリガー
+    if (elapsed >= intervalMs) {
       shouldAutoPush.value = true
     }
   }, 1000)

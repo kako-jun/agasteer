@@ -181,7 +181,8 @@ vi.mock('./actions/conflict-resolve', () => ({
   resolveConflict: h.resolveConflict,
   isResolvingConflict: h.isResolvingConflict,
 }))
-vi.mock('./sync/constants', () => ({
+vi.mock('./sync/constants', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./sync/constants')>()),
   PUSH_HANG_THRESHOLD_MS: 60_000,
   RESUME_RETRY_BACKOFFS_MS: [1000],
 }))

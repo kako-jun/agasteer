@@ -25,6 +25,8 @@ Agasteerのデータモデル、型定義、状態管理について説明しま
 | hasCustomBackgroundRight | boolean   | 右ペイン背景画像適用フラグ                               |
 | backgroundOpacityLeft    | number    | 左ペイン背景画像透明度                                   |
 | backgroundOpacityRight   | number    | 右ペイン背景画像透明度                                   |
+| autoPushIntervalSec      | number?   | 自動Pushの間隔（秒。15〜600、既定42。端末ごと。#346）    |
+| remoteCheckIntervalMin   | number?   | リモート確認の間隔（分。1〜60、既定5。端末ごと。#346）   |
 
 **注意**: コミット時のユーザー名とメールアドレスは固定値（`agasteer` / `agasteer@example.com`）を使用します。
 

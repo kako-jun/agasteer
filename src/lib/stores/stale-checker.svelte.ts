@@ -6,7 +6,7 @@
  * - ローカルがクリーン（isDirty === false）→ 自動Pull実行
  * - ローカルがダーティ（isDirty === true）→ isStaleをtrueにする
  *
- * - 前回のチェックから5分経過後にチェック
+ * - 前回のチェックから設定した間隔（既定5分・1〜60分。設定画面で変更可）経過後にチェック
  * - アクティブタブ（visible）のときのみ
  * - Pull/Push中はスキップ
  * - サイレント実行（UIブロックなし、通知なし）
@@ -28,6 +28,7 @@ import {
 import { checkStaleStatus as checkStaleStatusRaw } from '../api/sync'
 import { getPushInFlightAt, setPushInFlightAt } from '../data/storage'
 import { PUSH_IN_FLIGHT_EXPIRY_MS } from '../sync/constants'
+import { remoteCheckIntervalMs } from '../sync/intervals'
 
 /**
  * staleチェックを実行し、時刻を更新する共通関数
@@ -46,8 +47,8 @@ export async function executeStaleCheck(
   }
 }
 
-/** チェック間隔（ミリ秒） */
-const CHECK_INTERVAL_MS = 5 * 60 * 1000 // 5分
+// チェック間隔は設定値から読む（#346）。範囲・既定値は sync/constants.ts。
+// 1秒ごとの判定のたびに読むので、設定を変えると次の判定から（再起動なしで）反映される
 
 /**
  * staleチェック進捗（0〜1）
@@ -229,10 +230,10 @@ async function updateProgressAndCheck(): Promise<void> {
 
   const lastCheck = lastStaleCheckTime.value
   const elapsed = Date.now() - lastCheck
-  const progress = Math.min(elapsed / CHECK_INTERVAL_MS, 1)
+  const progress = Math.min(elapsed / remoteCheckIntervalMs(settings.value), 1)
   staleCheckProgress.value = progress
 
-  // 5分経過したらチェックを実行
+  // 設定した間隔が経過したらチェックを実行
   if (progress >= 1) {
     isChecking = true
     try {
