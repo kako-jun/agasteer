@@ -99,6 +99,8 @@ export const MERGE_HEAD_CHECK_TIMEOUT_MS = 10_000
 export const AUTO_PUSH_INTERVAL_MIN_SEC = 15
 export const AUTO_PUSH_INTERVAL_MAX_SEC = 10 * 60
 export const AUTO_PUSH_INTERVAL_DEFAULT_SEC = 42
+/** #348: 設定画面の「−」「＋」1 回あたりの増減幅（秒） */
+export const AUTO_PUSH_INTERVAL_STEP_SEC = 5
 
 /**
  * #346: リモート確認の間隔（確認のたびに stale 判定し、手元がクリーンなら自動 Pull）。
@@ -107,3 +109,5 @@ export const AUTO_PUSH_INTERVAL_DEFAULT_SEC = 42
 export const REMOTE_CHECK_INTERVAL_MIN_MIN = 1
 export const REMOTE_CHECK_INTERVAL_MAX_MIN = 60
 export const REMOTE_CHECK_INTERVAL_DEFAULT_MIN = 5
+/** #348: 設定画面の「−」「＋」1 回あたりの増減幅（分） */
+export const REMOTE_CHECK_INTERVAL_STEP_MIN = 1

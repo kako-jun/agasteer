@@ -12,6 +12,8 @@
     REMOTE_CHECK_INTERVAL_MIN_MIN,
     REMOTE_CHECK_INTERVAL_MAX_MIN,
     REMOTE_CHECK_INTERVAL_DEFAULT_MIN,
+    AUTO_PUSH_INTERVAL_STEP_SEC,
+    REMOTE_CHECK_INTERVAL_STEP_MIN,
   } from '../../lib/sync/constants'
   import {
     normalizeAutoPushIntervalSec,
@@ -417,6 +419,15 @@
     unit={$_('settings.github.autoPushInterval.unit')}
     resetLabel={$_('settings.github.resetToDefault')}
     resetAriaLabel={$_('settings.github.autoPushInterval.resetAria')}
+    decreaseAriaLabel={$_('settings.github.autoPushInterval.decreaseAria', {
+      values: { step: AUTO_PUSH_INTERVAL_STEP_SEC },
+    })}
+    increaseAriaLabel={$_('settings.github.autoPushInterval.increaseAria', {
+      values: { step: AUTO_PUSH_INTERVAL_STEP_SEC },
+    })}
+    min={AUTO_PUSH_INTERVAL_MIN_SEC}
+    max={AUTO_PUSH_INTERVAL_MAX_SEC}
+    step={AUTO_PUSH_INTERVAL_STEP_SEC}
     value={normalizeAutoPushIntervalSec(settings.autoPushIntervalSec)}
     defaultValue={AUTO_PUSH_INTERVAL_DEFAULT_SEC}
     normalize={normalizeAutoPushIntervalSec}
@@ -436,6 +447,15 @@
     unit={$_('settings.github.remoteCheckInterval.unit')}
     resetLabel={$_('settings.github.resetToDefault')}
     resetAriaLabel={$_('settings.github.remoteCheckInterval.resetAria')}
+    decreaseAriaLabel={$_('settings.github.remoteCheckInterval.decreaseAria', {
+      values: { step: REMOTE_CHECK_INTERVAL_STEP_MIN },
+    })}
+    increaseAriaLabel={$_('settings.github.remoteCheckInterval.increaseAria', {
+      values: { step: REMOTE_CHECK_INTERVAL_STEP_MIN },
+    })}
+    min={REMOTE_CHECK_INTERVAL_MIN_MIN}
+    max={REMOTE_CHECK_INTERVAL_MAX_MIN}
+    step={REMOTE_CHECK_INTERVAL_STEP_MIN}
     value={normalizeRemoteCheckIntervalMin(settings.remoteCheckIntervalMin)}
     defaultValue={REMOTE_CHECK_INTERVAL_DEFAULT_MIN}
     normalize={normalizeRemoteCheckIntervalMin}
