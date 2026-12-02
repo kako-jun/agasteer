@@ -354,7 +354,7 @@ stores/dirty-tracking.tsにモジュールレベルの変数として、Home用�
 間隔は端末ごとの設定（#346。GitHubには同期しない）。1秒ごとの判定のたびに `autoPushIntervalMs(settings.value)`（`src/lib/sync/intervals.ts`）で読むので、保存した次の判定から再起動なしで反映される。短くしたときは経過時間がすでに新しい間隔を超えていれば次の判定で発火し、長くしたときは進捗バーが新しい間隔に対する割合に戻る。補正は `normalizeAutoPushIntervalSec(value, fallback)` に一本化している。
 
 - 数値は整数に四捨五入し、範囲外（負・0・極端に大きい値）は最も近い許容値にする
-- 文字列は NFKC で全角を半角にし、前後の空白を除いたうえで、数字だけ（整数または小数。先頭の `-` だけ許す）に限る。空・文字・「20秒」・`0x20`・`1e1` などは不正な値
+- 文字列は NFKC で全角を半角にし、前後の空白を除いたうえで、数字だけ（整数または小数。先頭の `-` だけ許す）に限る。空・文字・「20秒」・`+5`・`1e1`・`0x20`・`.5`・`5.` などは不正な値（`-5` のような先頭の負符号は読み、範囲外の数値として下限に補正する）
 - 不正な値の行き先は場面で分ける。**入力欄の確定時は直前の保存値に戻す**（打ち間違えで既定値に戻らないように。`fallback` に直前の保存値を渡す）。**保存値そのものが壊れていた場合（読み込み時 `loadSettings`・判定時）は既定値**
 - IME 変換中の Enter（`isComposing` / `keyCode` 229）では確定しない
 
@@ -364,7 +364,7 @@ stores/dirty-tracking.tsにモジュールレベルの変数として、Home用�
 
 ### 最短 15 秒のときの Push の重なりと通信量（#346）
 
-- **同時 Push は起きない**: 自動 Push は `isPushing` / `isPushingBackground` の間は発火しない。このロックは Push 本体の `PUSH_TIMEOUT_MS`（30秒）まで続く。タイマーは発火時に先にリセットされる（`resetAutoPushTimer`）ので、次の発火は早くてもその 15 秒後。
+- **UI ロックを持つ Push が同時に 2 本走ることはない**: 自動 Push は `isPushing` / `isPushingBackground` の間は発火しない。このロックは Push 本体の `PUSH_TIMEOUT_MS`（30秒）まで続く。タイマーは発火時に先にリセットされる（`resetAutoPushTimer`）ので、次の発火は早くてもその 15 秒後。
 - **タイムアウト直後**: 30 秒のタイムアウトで UI ロックが外れると、最短 15 秒設定では次の自動 Push がほぼ直後に発火しうる（既定42秒より約12秒早い）。このとき前回の Push（orphan）が裏でまだ続いている可能性があるが、既存の保護で破綻しない。`src/lib/actions/git.test.ts` の「孤立した前回 Push が残ったまま次の自動 Push が来る」で縛っている。
   - orphan がリモートに届いていた場合: 次の Push の preflight の stale 判定で `pushInFlightAt` が期限内なので `tryRescueStalePush` が SHA だけ揃えて救済し、確認ダイアログなしで進む
   - orphan が届いていない場合: 通常どおり進む
