@@ -82,6 +82,7 @@ Agasteerのデータ永続化スキーマについて説明します。
 
 - 設定画面での入力時に即座に反映
 - `lastKnownCommitSha` / `isDirty` / `pushInFlightAt` は対応する状態変更時に自動保存
+- `lastKnownCommitSha` は、キャッシュ（notes / leaves / アーカイブ）の保存が成功した後にも、保存したタブのメモリの値を書く（#332 F）。複数タブで内容と基準が別のタブ由来になるのを防ぐ。詳細は [push-pull.md](./sync/push-pull.md) の「複数タブ」
 
 ### 信頼性とデバッグ（#208）
 

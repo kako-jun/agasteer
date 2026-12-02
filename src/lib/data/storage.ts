@@ -514,8 +514,44 @@ function recordCacheSaveFailure(repoName: string | null): void {
 }
 
 /**
+ * このタブのメモリの lastKnownCommitSha を返す関数（#332 F）。storage.ts はストアを import できない
+ * （循環）ので、persistence-effects が登録する。未登録なら基準は書かない。
+ * リポ切替・rehydrate 中など、メモリの値がどのリポのものか確かでないときは null を返す
+ */
+let cacheCommitShaSource: (() => string | null) | null = null
+
+export function setCacheCommitShaSource(source: (() => string | null) | null): void {
+  cacheCommitShaSource = source
+}
+
+/**
+ * キャッシュの内容を書いたタブが、その基準コミットも記録する（#332 F）。
+ * 複数タブで内容（IndexedDB）と基準（localStorage）を別々のタブが書くと、再起動後に
+ * 内容と基準が食い違い、別のタブが追加した項目が「手元の削除」に見える。
+ *
+ * 内容の保存が成功した後に呼ぶ（内容が先、基準が後）。書かない場合:
+ * - メモリの値が null（記録を消さない）／取得元が未登録／rehydrate 中（取得元が null を返す）
+ * - 保存先のリポ（保存開始時に固定した repoName）が、完了時に開いている DB・設定のリポと違う
+ *   （旧リポのメモリを新リポの記録に書かない）
+ * 記録の書き込みに失敗しても、保存自体は成功のまま（ログだけ残す。基準が古いままなら stale になるだけ）
+ */
+function recordCacheCommitSha(repoName: string | null): void {
+  if (!repoName || !cacheCommitShaSource) return
+  if (currentDbRepoKey !== repoName || currentRepoKey() !== repoName) return
+  try {
+    const sha = cacheCommitShaSource()
+    if (!sha) return
+    if (getPerRepoState(repoName).lastKnownCommitSha === sha) return
+    setPerRepoState(repoName, { lastKnownCommitSha: sha })
+  } catch (error) {
+    console.error('Failed to record the commit of the saved cache:', error)
+  }
+}
+
+/**
  * 現在の DB の1つの store を全件置き換える。失敗したら「欠けうる」と記録する。
- * 記録するリポは、保存先の DB のもの（リポ切替の保留中は、設定のリポ名と食い違う）
+ * 記録するリポは、保存先の DB のもの（リポ切替の保留中は、設定のリポ名と食い違う）。
+ * 成功したら、このタブのメモリの基準コミットも記録する（#332 F）
  */
 async function saveCacheStore<T extends { id: string }>(
   storeName: string,
@@ -529,6 +565,7 @@ async function saveCacheStore<T extends { id: string }>(
     recordCacheSaveFailure(repoName)
     throw error
   }
+  recordCacheCommitSha(repoName)
 }
 
 /**

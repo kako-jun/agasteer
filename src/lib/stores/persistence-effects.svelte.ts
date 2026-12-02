@@ -11,6 +11,7 @@ import {
   getPersistedDirtyFlag as getPersistedDirtyFlagFromStorage,
   setPersistedCommitSha,
   setPersistedLastPulledPushCount,
+  setCacheCommitShaSource,
 } from '../data/storage'
 // #295 S4: metadata 永続化はstorage.tsから分離済み
 import { setPersistedMetadata } from '../data/metadata-storage'
@@ -27,7 +28,11 @@ export function setRehydrating(v: boolean): void {
 
 // LocalStorage永続化のための副作用初期化
 export function initStoreEffects(): () => void {
-  return $effect.root(() => {
+  // #332 F: キャッシュ（notes/leaves）の保存に成功したとき、このタブのメモリの基準コミットも
+  // storage 層から記録する。下の $effect（値が変わったとき）と同じタブの同じ値を書くので
+  // 書き手は食い違わない。rehydrate 中はメモリの値がどのリポのものか確かでないので null を返す
+  setCacheCommitShaSource(() => (isRehydrating ? null : lastKnownCommitSha.value))
+  const stopEffects = $effect.root(() => {
     // isDirty → LocalStorage永続化
     $effect(() => {
       const value = isDirty.value
@@ -55,6 +60,10 @@ export function initStoreEffects(): () => void {
       setPersistedLastPulledPushCount(value)
     })
   })
+  return () => {
+    stopEffects()
+    setCacheCommitShaSource(null)
+  }
 }
 
 // 起動時のLocalStorageチェック用（PWA強制終了対策）
