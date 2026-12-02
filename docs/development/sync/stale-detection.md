@@ -95,7 +95,7 @@ Push成功後は、Push APIの戻り値から新しいcommit SHAを取得して`
 
 - **チェック間隔**: 設定した間隔（`Settings.remoteCheckIntervalMin`。1〜60分、既定5分。#346）。範囲と既定値の正本は `src/lib/sync/constants.ts` の `REMOTE_CHECK_INTERVAL_{MIN,MAX,DEFAULT}_MIN`。端末ごとの設定でGitHubには同期しない。自動Pushの間隔とは独立
 - **条件**: 前回のチェックから設定した間隔が経過後にチェック。1秒ごとの判定のたびに `remoteCheckIntervalMs(settings.value)` で読むので、保存した次の判定から再起動なしで反映される（短くすると次の判定ですぐ、長くすると進捗が新しい間隔に対する割合に戻る）
-- **通信量**: 1回のチェックは REST 2回（リポ情報・ブランチの ref）。最短1分間隔でも 1時間あたり 120回（5,000回/時の制限の約2.4%）
+- **通信量**: 1回のチェックは REST 2回（リポ情報・ブランチの ref）。最短1分間隔でも 1時間あたり 120回（5,000回/時の制限の約2.4%）。`fetchRemoteHeadSha`（`GET /repos/{repo}` と `GET /repos/{repo}/git/ref/heads/{branch}`）の実コードの通信量と一致する。Push や手動 Pull の確認でも `lastStaleCheckTime` が更新されて次の定期チェックが延びるので、実際はこれ以下。stale 検出後の自動 Pull はこれとは別（他の端末の Push があったときだけ）。自動 Push 側の通信量は [`dirty-tracking.md`](./dirty-tracking.md) の「最短 15 秒のときの Push の重なりと通信量」を参照
 - **タブがアクティブ時のみ**: `document.visibilityState === 'visible'`
 - **Pull/Push中はスキップ**: 操作中は干渉しない
 - **サイレント実行**: UIブロックなし、通知なし

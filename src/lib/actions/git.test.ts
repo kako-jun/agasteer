@@ -3,6 +3,7 @@
 // 触るため jsdom が要る。既存 50 件は node でも jsdom でも全パスすることを確認済み
 // （setImmediate 等の Node グローバルは jsdom 環境でも利用可能）。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AUTO_PUSH_INTERVAL_MIN_SEC, PUSH_TIMEOUT_MS } from '../sync/constants'
 
 type ValueStore<T> = { value: T }
 
@@ -1245,6 +1246,92 @@ describe('observeOrphanPush: タイムアウト後の遅延結果観測 (#235)',
       'success'
     )
     expect(mocks.setPushInFlightAt).toHaveBeenCalledWith(undefined)
+  })
+
+  // #346: 自動 Push の間隔を最短の 15 秒にすると、PUSH_TIMEOUT_MS（30 秒）で UI ロックが外れた
+  // 直後（元の Push の開始から 30 秒、最後の操作から 15 秒を過ぎている）に次の自動 Push が
+  // 発火しうる。孤立した前回 Push（orphan）がまだ settle していない状態で次の無人 Push が来ても、
+  // 既存の保護（pushInFlightAt の救済・preflight の stale 判定・orphan 観測の SHA 逆流ガード）で
+  // 破綻しないことを縛る。
+  describe('孤立した前回 Push が残ったまま次の自動 Push が来る（自動 Push 15 秒設定, #346）', () => {
+    const secondResult = {
+      success: true,
+      message: 'github.pushSuccess',
+      variant: 'success' as const,
+      commitSha: 'second-sha',
+    }
+
+    it('orphan がリモートに届いていた場合: preflight が救済して次の Push は聞かずに進み、遅れて届いた orphan の結果で SHA が逆流しない', async () => {
+      const { resolvePush, stamp } = await runTimeoutPush()
+      // タイムアウトで UI ロックは外れている（次の自動 Push が入れる）
+      expect(stores.isPushing.value).toBe(false)
+      expect(stores.isPushingBackground.value).toBe(false)
+      mocks.getPushInFlightAt.mockReturnValue(stamp)
+      // orphan は実はリモートに届いていて、リモート HEAD は orphan のコミット → stale に見える
+      mocks.executeStaleCheck.mockResolvedValue({
+        status: 'stale',
+        localCommitSha: 'local-sha',
+        remoteCommitSha: 'orphan-sha',
+      })
+      mocks.tryRescueStalePush.mockReturnValue(true)
+      mocks.executePush.mockResolvedValue(secondResult)
+
+      await pushToGitHub({ unattended: true })
+
+      // 聞かずに（ダイアログなしで）救済して 2 本目を送れた。ロックは外れている
+      expect(mocks.tryRescueStalePush).toHaveBeenCalled()
+      expect(mocks.choiceAsync).not.toHaveBeenCalled()
+      expect(mocks.executePush).toHaveBeenCalledTimes(2)
+      expect(stores.isPushing.value).toBe(false)
+      expect(stores.isPushingBackground.value).toBe(false)
+      expect(stores.lastKnownCommitSha.value).toBe('second-sha')
+
+      // その後で orphan の応答が遅れて届く。2 本目の飛行中フラグが立っている（スロット不一致）想定。
+      // 実リモート HEAD は 2 本目のコミットなので、orphan のコミットには揃えない
+      mocks.getPushInFlightAt.mockReturnValue(stamp + 999)
+      mocks.executeStaleCheck.mockResolvedValue({
+        status: 'up_to_date',
+      })
+      resolvePush({
+        success: true,
+        message: 'github.pushSuccess',
+        variant: 'success',
+        commitSha: 'orphan-sha',
+      })
+      await flushThenChain()
+      expect(stores.lastKnownCommitSha.value).toBe('second-sha')
+      expect(mocks.showPushCompletionToast).not.toHaveBeenCalledWith(
+        'toast.pushLateSuccess',
+        'success'
+      )
+    })
+
+    it('orphan がまだリモートに届いていない場合: 通常どおり 2 本目が進み、遅れて失敗した orphan は 2 本目のフラグに触らない', async () => {
+      const { rejectPush, stamp } = await runTimeoutPush()
+      mocks.getPushInFlightAt.mockReturnValue(stamp)
+      mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
+      mocks.executePush.mockResolvedValue(secondResult)
+
+      await pushToGitHub({ unattended: true })
+
+      expect(mocks.choiceAsync).not.toHaveBeenCalled()
+      expect(mocks.executePush).toHaveBeenCalledTimes(2)
+      expect(stores.isPushing.value).toBe(false)
+      expect(stores.isPushingBackground.value).toBe(false)
+      expect(stores.lastKnownCommitSha.value).toBe('second-sha')
+
+      mocks.setPushInFlightAt.mockClear()
+      mocks.getPushInFlightAt.mockReturnValue(stamp + 999)
+      rejectPush(new Error('network down'))
+      await flushThenChain()
+      // 2 本目の飛行中フラグ（スロット不一致）は消さない
+      expect(mocks.setPushInFlightAt).not.toHaveBeenCalledWith(undefined)
+      expect(stores.lastKnownCommitSha.value).toBe('second-sha')
+    })
+
+    it('前提: 自動 Push の最小間隔は Push のタイムアウトより短い（だから上の 2 経路を縛る）', () => {
+      expect(AUTO_PUSH_INTERVAL_MIN_SEC * 1000).toBeLessThan(PUSH_TIMEOUT_MS)
+    })
   })
 })
 
