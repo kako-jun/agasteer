@@ -42,6 +42,7 @@ You can change both in Settings under GitHub Integration, in the two fields belo
 | Remote check interval (min) | 1-60 min            | 5 min   |
 
 - A value is applied when you leave the field or press Enter. Full-width digits also work. A number outside the range becomes the nearest value in the range. Only digits are accepted (a leading "-" is read, but a negative number is out of range and becomes the minimum). A value that is not only digits, such as "+5", "1e1", "0x20", "20 sec", empty, or letters, is invalid and goes back to the value you had before (not the default). The Enter key that confirms an IME conversion does not apply the value
+- The "−" and "+" buttons on either side of the field also change the value (5 sec at a time for auto-push, 1 min at a time for the remote check; always shown, on phones too). If the field holds a value you have not yet confirmed, the step starts from that value, and the result is saved immediately. At the lower or upper limit of the range, the button on that side is disabled. Holding a button does not repeat the step
 - A change takes effect from the next check, without restarting
 - A "Reset to Default" button appears next to a field only when its value differs from the default (it resets only that field)
 - There is no setting to turn auto-push or the remote check off. If you mostly work manually, make the intervals longer

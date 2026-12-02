@@ -145,14 +145,18 @@
         "description": "After you edit, Push automatically once you have been idle for this long.",
         "unit": "sec",
         "range": "Range: {min}–{max} sec (default: {default} sec)",
-        "resetAria": "Reset auto-push interval to default"
+        "resetAria": "Reset auto-push interval to default",
+        "decreaseAria": "Decrease auto-push interval by {step} sec",
+        "increaseAria": "Increase auto-push interval by {step} sec"
       },
       "remoteCheckInterval": {
         "label": "Remote check interval",
         "description": "Check the remote for changes at this interval, and Pull automatically when you have no unpushed edits.",
         "unit": "min",
         "range": "Range: {min}–{max} min (default: {default} min)",
-        "resetAria": "Reset remote check interval to default"
+        "resetAria": "Reset remote check interval to default",
+        "decreaseAria": "Decrease remote check interval by {step} min",
+        "increaseAria": "Increase remote check interval by {step} min"
       }
     },
     "appearance": {

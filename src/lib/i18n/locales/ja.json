@@ -145,14 +145,18 @@
         "description": "編集後、操作しない状態がこの時間続くと自動で Push します。",
         "unit": "秒",
         "range": "範囲: {min}〜{max}秒（デフォルト: {default}秒）",
-        "resetAria": "自動 Push の間隔をデフォルトに戻す"
+        "resetAria": "自動 Push の間隔をデフォルトに戻す",
+        "decreaseAria": "自動 Push の間隔を {step} 秒減らす",
+        "increaseAria": "自動 Push の間隔を {step} 秒増やす"
       },
       "remoteCheckInterval": {
         "label": "リモートの確認間隔",
         "description": "この間隔でリモートの変更を確認し、手元に未 Push の編集がなければ自動で Pull します。",
         "unit": "分",
         "range": "範囲: {min}〜{max}分（デフォルト: {default}分）",
-        "resetAria": "リモートの確認間隔をデフォルトに戻す"
+        "resetAria": "リモートの確認間隔をデフォルトに戻す",
+        "decreaseAria": "リモートの確認間隔を {step} 分減らす",
+        "increaseAria": "リモートの確認間隔を {step} 分増やす"
       }
     },
     "appearance": {
