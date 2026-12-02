@@ -1064,7 +1064,7 @@ export function initApp(deps: InitAppDeps): () => void {
   const BACKGROUND_THRESHOLD_MS = 5 * 60 * 1000 // 5分
 
   // #203: 復帰直後は回線復帰の都合で 1 回目の stale check が check_failed になりがち。
-  // そのまま放置すると次の周期チェック（5 分後）まで沈黙するので、短期リトライで救う。
+  // そのまま放置すると次の周期チェック（設定した間隔。既定 5 分）まで沈黙するので、短期リトライで救う。
   // visibilitychange / online 両経路で共通利用する。
   // shouldContinue は visibility と pull/push/archiveLoading の合成条件で、ユーザーが
   // 手動 Pull を押した直後やアーカイブロード中にバックグラウンドで stale check が

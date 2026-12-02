@@ -29,6 +29,10 @@ export interface Settings {
   cursorTrailEnabled?: boolean
   /** 添付画像の自動最適化（最大辺2048px縮小+WebP再エンコード）。既定 ON (#243) */
   mediaOptimizeImages?: boolean
+  /** 自動 Push の間隔（秒）。端末ごとの設定（GitHub には同期しない）。範囲は sync/constants.ts (#346) */
+  autoPushIntervalSec?: number
+  /** リモート確認の間隔（分）。端末ごとの設定（GitHub には同期しない）。範囲は sync/constants.ts (#346) */
+  remoteCheckIntervalMin?: number
   hasCustomFont?: boolean
   hasCustomBackgroundLeft?: boolean
   hasCustomBackgroundRight?: boolean
