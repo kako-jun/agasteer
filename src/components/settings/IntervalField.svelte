@@ -201,8 +201,9 @@
   input[type='text'] {
     box-sizing: border-box;
     width: 4.5rem;
+    height: 2.75rem;
     min-width: 0;
-    padding: 0.5rem;
+    padding: 0 0.5rem;
     text-align: center;
     border: 1px solid var(--border);
     border-radius: 4px;
@@ -237,7 +238,15 @@
     line-height: 1;
   }
 
-  .step-button:hover:not(:disabled),
+  /* タップ後に hover が残って色が付いたままになるのを避け、hover のあるデバイスだけに限る */
+  @media (hover: hover) {
+    .step-button:hover:not(:disabled) {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+  }
+
   .step-button:focus-visible {
     background: var(--accent);
     color: #fff;
