@@ -219,16 +219,18 @@ GitHubから全データをPull。
 
 AgasteerはHome/Archiveの2つのワールドを持ち、それぞれ異なるPull戦略を使用します。
 
-| ワールド | Pull対象             | タイミング                    | 関数               |
-| -------- | -------------------- | ----------------------------- | ------------------ |
-| Home     | `.agasteer/notes/`   | アプリ起動時、手動Pull        | `pullFromGitHub()` |
-| Archive  | `.agasteer/archive/` | ユーザーがArchiveに切り替え時 | `pullArchive()`    |
+| ワールド | Pull対象             | タイミング                                                                                          | 関数                                                     |
+| -------- | -------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Home     | `.agasteer/notes/`   | アプリ起動時、手動Pull                                                                              | `pullFromGitHub()`                                       |
+| Archive  | `.agasteer/archive/` | ユーザーがArchiveに切り替え時（端末にキャッシュが無いとき）、アーカイブを使っている端末の通常のPull | `pullArchive()`、`pullFromGitHub()`（`options.archive`） |
 
-**遅延Pull**:
+**遅延Pull**（#332 D で変更）:
 
-- 通常のPull（起動時、手動）では`.agasteer/notes/`のみ取得
-- Archiveに初めて切り替えた時に`.agasteer/archive/`をPull
-- 一度ロードしたArchiveは`isArchiveLoaded`フラグで管理
+- 通常のPull（起動時、手動）は、アーカイブを使っていない端末（メモリにロード済みでなく、端末のキャッシュも空）では`.agasteer/notes/`のみ取得
+- アーカイブを使っている端末（ロード済み、またはキャッシュが空でない）の通常のPullは、Homeを読んだのと同じ tree・同じコミットからアーカイブも読み直す（`PullOptions.archive`）。変わっていない本文は blob SHA キャッシュで省く。アーカイブ部分の失敗は Pull の失敗
+- Archiveを開いた時、端末にキャッシュがあればそれを使い通信しない。無ければ最後に同期したコミット（`lastKnownCommitSha`）で`.agasteer/archive/`をPull（`pullArchive(settings, { commitSha })`。ブランチ先頭ではない）
+- ロード済みかは`isArchiveLoaded`フラグで管理
+- 詳細は [push-pull.md の「アーカイブの読み方」](./push-pull.md#アーカイブの読み方332-d)
 
 ### 空リポジトリの処理
 
@@ -274,7 +276,7 @@ UI活性化（ノート作成可能）
 
 Pull（`pullFromGitHub` / `pullArchive`）は、**1 つのコミットの完全な状態を全部読めた時だけ成功**とします。失敗した読み込みを空や既定値の成功にしません。共通処理は `src/lib/api/github/pull-base.ts`、競合比較用の `fetchCommitSnapshot`（`snapshot.ts`）と同じ規律です。
 
-1. ブランチの ref を必須で読み、コミット SHA（C）を得る（`pullArchive` も C を返す）
+1. ブランチの ref を必須で読み、コミット SHA（C）を得る（`pullArchive` も C を返す。`pullArchive` に `commitSha` を渡したときは ref を読まず、そのコミットを C とする。#332 D）
 2. tree は **C を指定**して読む（`/git/trees/{C}?recursive=1`）。本文は Contents API に `?ref={C}` を付けて読む。読んでいる間にブランチが進んでも、別コミットの内容は混ざらない
 3. tree が 404/409 の場合は `/git/commits/{C}` を読み、そのコミットの tree が空 tree（`4b825dc642cb6eb9a060e54bf8d69288fbee4904`。全ファイルを削除した HEAD）の場合**だけ**空の成功（`commitSha` は C）。それ以外は失敗
 4. tree にある `metadata.json` が取得できない・応答が壊れている場合は失敗（E-2015 / E-2016）。取得できた内容が JSON として読めない場合も、**base64 を復号した元のバイト列**（文字列に直すと BOM の除去や不正な UTF-8 の置換で変わる）から計算した blob SHA が tree のエントリと一致しなければ（転送の破損かもしれない）失敗。E-2016 のメッセージ（`github.metadataUnreadable`）は、再試行しても直らない場合に metadata.json の内容を確認するよう案内する。**一致する場合だけ**（リポジトリのファイル自体が壊れている）従来どおり初期値で読み込む。tree に `metadata.json` が無いリポジトリは従来どおり初期値で成功

@@ -8,10 +8,10 @@ Store notes/leaves you no longer use in a separate location. Not deleted, so you
 
 Agasteer has two independent spaces.
 
-| World       | Purpose                    | Pull                  |
-| ----------- | -------------------------- | --------------------- |
-| **Home**    | Notes/leaves for daily use | Auto-Pull on startup  |
-| **Archive** | Things no longer in use    | Pull only when opened |
+| World       | Purpose                    | Pull                                                                                                         |
+| ----------- | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Home**    | Notes/leaves for daily use | Auto-Pull on startup                                                                                         |
+| **Archive** | Things no longer in use    | Fetched the first time it is opened; after that the cached copy is shown, and each Pull brings it up to date |
 
 > **Tip**: Archive is completely separate from Home, keeping Home lightweight.
 
@@ -26,9 +26,9 @@ Agasteer has two independent spaces.
 ### First Access
 
 - Selecting Archive **switches to the archive screen immediately**
-- Data is Pulled from GitHub in the background
+- If this device has no archive cache, the content as of the **last sync** is fetched from GitHub in the background (if fetching fails, an error is shown and the archive does not open)
 - The statistics display (leaf count, character count) in the bottom-right increases in real-time, showing progress
-- From the second time, it's cached and displays instantly
+- From the second time, the cached copy displays instantly **without any network access**. Changes made to the archive on other devices appear after the next Pull (the archive is brought up to date together with Home)
 
 ### Switching Restrictions
 

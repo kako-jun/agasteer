@@ -36,6 +36,12 @@ import { normalizeMetadata, normalizePulledMetadata, detectChanges } from './git
 import { buildPushMetadata, buildTreeItems } from './github/push-tree'
 import { buildLeafFromTarget, buildWorldStructure, getLeafPriority } from './github/pull-map'
 import {
+  prepareArchiveRead,
+  emptyArchiveContent,
+  type ArchiveContent,
+  type ArchiveReadOptions,
+} from './github/pull-archive'
+import {
   EMPTY_TREE_SHA,
   readPulledMetadata,
   resolvePullBase,
@@ -104,6 +110,8 @@ export interface PullResult {
   httpStatus?: number
   /** Pull成功時のcommit SHA（stale検出用） */
   commitSha?: string
+  /** PullOptions.archive を渡したときだけ。Home と同じコミットから読んだアーカイブ（#332 D） */
+  archive?: ArchiveContent
 }
 
 /**
@@ -144,6 +152,12 @@ export interface PullOptions {
   onPriorityComplete?: () => void
   /** blob SHAキャッシュ: SHAをキーにしたLeafのMap（一致すればfetchスキップ） */
   cachedLeaves?: Map<string, Leaf>
+  /**
+   * アーカイブも同じコミット（Home を読んだ tree）から読み直す（#332 D）。アーカイブを使っている
+   * 端末（ロード済み、またはキャッシュが空でない）だけが渡す。使っていない端末は渡さず、
+   * 取得量は従来と同じ。アーカイブ部分の失敗は Pull の失敗
+   */
+  archive?: ArchiveReadOptions
 }
 
 // Pull のエラーコード（pull-base.ts の共通処理に渡す）
@@ -911,6 +925,7 @@ export async function pullFromGitHub(
         leaves: [],
         metadata: defaultMetadata,
         commitSha: base.commitSha,
+        archive: options?.archive ? emptyArchiveContent() : undefined,
       }
     }
     const pullCommitSha = base.commitSha
@@ -930,6 +945,23 @@ export async function pullFromGitHub(
       if ('failure' in read)
         return { ...read.failure, notes: [], leaves: [], metadata: defaultMetadata }
       metadata = read.metadata
+    }
+
+    // アーカイブも同じ tree から読み直す場合は、構造（metadata.json）をここで読む。
+    // 失敗するなら、Home の onStructure（ストアへの反映）より前に Pull を失敗にできる
+    let archivePlan: Awaited<ReturnType<typeof prepareArchiveRead>> | undefined
+    if (options?.archive) {
+      archivePlan = await prepareArchiveRead({
+        repoName: settings.repoName,
+        token: settings.token,
+        entries,
+        commitSha: pullCommitSha,
+        codes: ARCHIVE_PULL_CODES,
+        options: options.archive,
+      })
+      if ('failure' in archivePlan) {
+        return { ...archivePlan.failure, notes: [], leaves: [], metadata: defaultMetadata }
+      }
     }
 
     // .gitkeep から空ノート、.md からリーフのターゲットを組み立てる（pull-map.ts の共通関数）。
@@ -1052,6 +1084,16 @@ export async function pullFromGitHub(
       }
     }
 
+    // アーカイブの本文を読む（Home が全部そろった後。1 件でも失敗したら Pull 全体の失敗）
+    let archive: ArchiveContent | undefined
+    if (archivePlan && 'fetchLeaves' in archivePlan) {
+      const read = await archivePlan.fetchLeaves()
+      if ('failure' in read) {
+        return { ...read.failure, notes: [], leaves: [], metadata: defaultMetadata }
+      }
+      archive = read.content
+    }
+
     // orderでソート
     const sortedLeaves = leaves.sort((a, b) => a.order - b.order)
 
@@ -1062,6 +1104,7 @@ export async function pullFromGitHub(
       leaves: sortedLeaves,
       metadata,
       commitSha: pullCommitSha,
+      archive,
     }
   } catch (error) {
     console.error('GitHub pull error:', error)
@@ -1310,13 +1353,18 @@ export interface ArchivePullOptions {
   onLeafFetched?: (leaf: Leaf) => void
   /** blob SHAキャッシュ: SHAをキーにしたLeafのMap（一致すればfetchスキップ） */
   cachedLeaves?: Map<string, Leaf>
+  /**
+   * 読むコミット（#332 D）。アーカイブは最後に同期したコミットで読む（Home と同じコミット）。
+   * 未指定ならブランチ先頭を読む
+   */
+  commitSha?: string
 }
 
 /**
  * GitHubからアーカイブをPull（遅延ローディング用）
  *
- * Homeとは別にアーカイブのみを取得する。
- * ユーザーがArchiveビューに切り替えた時に呼び出される。
+ * Homeとは別にアーカイブのみを取得する。端末にアーカイブのキャッシュが無いまま
+ * Archiveビューを開いた時に呼び出される（commitSha には最後に同期したコミットを渡す）。
  */
 export async function pullArchive(
   settings: Settings,
@@ -1390,7 +1438,8 @@ export async function pullArchive(
       settings.repoName,
       defaultBranch,
       headers,
-      ARCHIVE_PULL_CODES
+      ARCHIVE_PULL_CODES,
+      options.commitSha
     )
     if (base.kind === 'failed') {
       return { ...base.failure, notes: [], leaves: [], metadata: defaultMetadata }
@@ -1406,112 +1455,28 @@ export async function pullArchive(
       }
     }
     const archiveCommitSha = base.commitSha
-    const entries = base.entries
 
-    // アーカイブパスのエントリがあるか確認
-    const hasArchive = entries.some((e) => e.path.startsWith(`${ARCHIVE_PATH}/`))
-    if (!hasArchive) {
-      // アーカイブが存在しない場合は空を返す
-      return {
-        success: true,
-        message: 'github.pullOk',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        commitSha: archiveCommitSha,
-      }
-    }
-
-    // アーカイブのmetadata.jsonをtreeから取得してBlob APIでパース（同一commitから読み取り）
-    // 取得できなければ失敗にする（既定値の成功にしない）
-    let metadata: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
-    const archiveMetadataEntry = entries.find(
-      (e) => e.type === 'blob' && e.path === ARCHIVE_METADATA_PATH
-    )
-    if (archiveMetadataEntry) {
-      const read = await readPulledMetadata(
-        settings.repoName,
-        headers,
-        archiveMetadataEntry,
-        ARCHIVE_PULL_CODES
-      )
-      if ('failure' in read)
-        return { ...read.failure, notes: [], leaves: [], metadata: defaultMetadata }
-      metadata = read.metadata
-    }
-
-    // .gitkeep から空ノート、.md からリーフのターゲットを組み立てる（pull-map.ts の共通関数）
-    const { notes: sortedNotes, leafTargets } = buildWorldStructure({
-      entries,
-      basePath: ARCHIVE_PATH,
-      metadata,
+    // Home の Pull と同じ読み出し（コミット固定・metadata 失敗は失敗・本文取得の失敗は失敗）
+    const plan = await prepareArchiveRead({
+      repoName: settings.repoName,
+      token: settings.token,
+      entries: base.entries,
+      commitSha: archiveCommitSha,
+      codes: ARCHIVE_PULL_CODES,
+      options,
     })
-
-    // リーフを並列取得
-    // 失敗したリーフのパスを追跡
-    const failedLeafPaths: string[] = []
-
-    const leaves = await runWithConcurrency(
-      leafTargets,
-      CONTENT_FETCH_CONCURRENCY,
-      async (target) => {
-        // blob SHAキャッシュ: IndexedDBのSHAと一致すればfetchスキップ
-        const cached = options.cachedLeaves?.get(target.entry.sha)
-        if (cached?.content) {
-          const leaf = buildLeafFromTarget(target, cached.content, target.entry.sha)
-          options.onLeafFetched?.(leaf)
-          return leaf
-        }
-
-        const contentRes = await fetchGitHubContents(
-          target.entry.path,
-          settings.repoName,
-          settings.token,
-          { raw: true, ref: archiveCommitSha }
-        )
-        if (!contentRes.ok) {
-          // 失敗を記録
-          failedLeafPaths.push(target.relativePath)
-          console.error(
-            `Failed to fetch archive leaf: ${target.relativePath} (status: ${contentRes.status})`
-          )
-          return null
-        }
-        const content = await contentRes.text()
-
-        const leaf = buildLeafFromTarget(target, content, target.entry.sha)
-
-        // 進捗報告
-        options.onLeafFetched?.(leaf)
-
-        return leaf
-      }
-    )
-
-    // リーフ取得に失敗したものがあれば、Pull全体を失敗として扱う
-    if (failedLeafPaths.length > 0) {
-      console.error(
-        `Archive pull incomplete: ${failedLeafPaths.length} leaves failed to fetch:`,
-        failedLeafPaths
-      )
-      return {
-        success: false,
-        message: 'github.pullIncomplete',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode: 'E-4008',
-      }
-    }
-
-    const sortedLeaves = leaves.sort((a, b) => a.order - b.order)
+    if ('failure' in plan)
+      return { ...plan.failure, notes: [], leaves: [], metadata: defaultMetadata }
+    const read = await plan.fetchLeaves()
+    if ('failure' in read)
+      return { ...read.failure, notes: [], leaves: [], metadata: defaultMetadata }
 
     return {
       success: true,
       message: 'github.pullOk',
-      notes: sortedNotes,
-      leaves: sortedLeaves,
-      metadata,
+      notes: read.content.notes,
+      leaves: read.content.leaves,
+      metadata: read.content.metadata,
       commitSha: archiveCommitSha,
     }
   } catch (error) {

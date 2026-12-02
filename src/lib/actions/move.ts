@@ -1,14 +1,13 @@
 import { get } from 'svelte/store' // for svelte-i18n only
 import type { Note, Leaf, WorldType } from '../types'
 import type { Pane } from '../navigation'
-import { showPushToast, showPullToast, choiceAsync, alertAsync } from '../ui'
+import { showPushToast, choiceAsync, alertAsync } from '../ui'
 import {
   settings,
   notes,
   leaves,
   archiveNotes,
   archiveLeaves,
-  archiveMetadata,
   isPulling,
   isPushing,
   isPushingBackground,
@@ -26,8 +25,6 @@ import {
   updateLeaves,
   updateArchiveNotes,
   updateArchiveLeaves,
-  archiveLeafStatsStore,
-  setArchiveBaseline,
   applyLeafFieldUpdate,
   waitForRehydrate,
 } from '../stores'
@@ -39,7 +36,6 @@ import {
   moveLeafTo as moveLeafToLib,
   moveNoteTo as moveNoteToLib,
 } from '../data'
-import { pullArchive, translateGitHubMessage } from '../api'
 import { generateUniqueName } from '../utils'
 import { appState, appActions, getWorldForPane } from '../app-state.svelte'
 import { _ } from '../i18n'
@@ -48,6 +44,7 @@ import { _ } from '../i18n'
 // rehydrate もしない簡略版）があったが、git-pull.ts の実装（正本）に一本化した
 // （git-push.ts / pane-navigation.svelte.ts と同じ import 形）。
 import { runPendingRepoSyncIfIdle } from './git-pull'
+import { loadArchiveIntoStores } from '../archive-load.svelte'
 
 /**
  * アーカイブのキャッシュ（IndexedDB）を現在の内容で保存し終える。失敗しても移動の後処理は続ける
@@ -61,6 +58,26 @@ async function saveArchiveCache(): Promise<void> {
   ])
   for (const r of results) {
     if (r.status === 'rejected') console.error('Failed to persist the archive cache:', r.reason)
+  }
+}
+
+/**
+ * 移動の前にアーカイブをメモリに読み込む。ロック（isArchiveLoading）は読んでいる間だけ立てる。
+ * アーカイブを開く時と同じ読み方（キャッシュがあれば通信しない・無ければ最後に同期したコミット）。
+ * 読めなければ null（失敗の通知は読み込み側が出す）
+ */
+async function loadArchiveForMove(): Promise<{ notes: Note[]; leaves: Leaf[] } | null> {
+  const $settings = settings.value
+  // GitHub設定がない場合は到達しないはず（ガラス効果でブロックされる）
+  if (!($settings.token && $settings.repoName)) return null
+  appState.isArchiveLoading = true
+  try {
+    if (!(await loadArchiveIntoStores())) return null
+    // メモリに読み込んだ直後の内容を保持する（リアクティブ更新を待たずに使用）
+    return { notes: archiveNotes.value, leaves: archiveLeaves.value }
+  } finally {
+    appState.isArchiveLoading = false
+    await runPendingRepoSyncIfIdle()
   }
 }
 
@@ -92,58 +109,12 @@ export async function moveNoteToWorld(
   let freshArchiveLeaves: Leaf[] | null = null
 
   if (targetWorld === 'archive' && !isArchiveLoaded.value) {
-    const $settings = settings.value
-    if ($settings.token && $settings.repoName) {
-      appState.isArchiveLoading = true
-      archiveLeafStatsStore.reset()
-      try {
-        const result = await pullArchive($settings, {
-          onLeafFetched: (leaf) => archiveLeafStatsStore.addLeaf(leaf.id, leaf.content),
-        })
-        if (result.success) {
-          archiveNotes.value = result.notes
-          archiveLeaves.value = result.leaves
-          archiveMetadata.value = result.metadata
-          isArchiveLoaded.value = true
-          // Pull直後のデータを保持（リアクティブ更新を待たずに使用）
-          freshArchiveNotes = result.notes
-          freshArchiveLeaves = result.leaves
-          // Archive部分のベースラインのみ更新（Home側に影響しない）
-          setArchiveBaseline(result.notes, result.leaves)
-          saveArchiveNotes(result.notes).catch((err) =>
-            console.error('Failed to persist archive notes:', err)
-          )
-          saveArchiveLeaves(result.leaves).catch((err) =>
-            console.error('Failed to persist archive leaves:', err)
-          )
-        } else {
-          // Pull失敗時はアーカイブ操作を中止（データ損失防止）
-          showPullToast(
-            translateGitHubMessage(
-              result.message,
-              $_,
-              result.rateLimitInfo,
-              undefined,
-              result.errorCode,
-              result.httpStatus
-            ),
-            'error'
-          )
-          return
-        }
-      } catch (e) {
-        console.error('Archive pull failed before move:', e)
-        // エラー時はアーカイブ操作を中止
-        showPullToast($_('toast.pullFailed'), 'error')
-        return
-      } finally {
-        appState.isArchiveLoading = false
-        await runPendingRepoSyncIfIdle()
-      }
-    } else {
-      // GitHub設定がない場合は到達しないはず（ガラス効果でブロックされる）
-      return
-    }
+    // 端末のキャッシュがあればそれを使う（通信しない）。無ければ最後に同期したコミットで読む（#332 D）。
+    // 読めなければ移動を中止する（データ損失防止。失敗は読み込み側が利用者に知らせる）
+    const loaded = await loadArchiveForMove()
+    if (!loaded) return
+    freshArchiveNotes = loaded.notes
+    freshArchiveLeaves = loaded.leaves
   }
 
   const $notes = notes.value
@@ -391,58 +362,12 @@ export async function moveLeafToWorld(
   let freshArchiveLeaves: Leaf[] | null = null
 
   if (targetWorld === 'archive' && !isArchiveLoaded.value) {
-    const $settings = settings.value
-    if ($settings.token && $settings.repoName) {
-      appState.isArchiveLoading = true
-      archiveLeafStatsStore.reset()
-      try {
-        const result = await pullArchive($settings, {
-          onLeafFetched: (leaf) => archiveLeafStatsStore.addLeaf(leaf.id, leaf.content),
-        })
-        if (result.success) {
-          archiveNotes.value = result.notes
-          archiveLeaves.value = result.leaves
-          archiveMetadata.value = result.metadata
-          isArchiveLoaded.value = true
-          // Pull直後のデータを保持（リアクティブ更新を待たずに使用）
-          freshArchiveNotes = result.notes
-          freshArchiveLeaves = result.leaves
-          // Archive部分のベースラインのみ更新（Home側に影響しない）
-          setArchiveBaseline(result.notes, result.leaves)
-          saveArchiveNotes(result.notes).catch((err) =>
-            console.error('Failed to persist archive notes:', err)
-          )
-          saveArchiveLeaves(result.leaves).catch((err) =>
-            console.error('Failed to persist archive leaves:', err)
-          )
-        } else {
-          // Pull失敗時はアーカイブ操作を中止（データ損失防止）
-          showPullToast(
-            translateGitHubMessage(
-              result.message,
-              $_,
-              result.rateLimitInfo,
-              undefined,
-              result.errorCode,
-              result.httpStatus
-            ),
-            'error'
-          )
-          return
-        }
-      } catch (e) {
-        console.error('Archive pull failed before move:', e)
-        // エラー時はアーカイブ操作を中止
-        showPullToast($_('toast.pullFailed'), 'error')
-        return
-      } finally {
-        appState.isArchiveLoading = false
-        await runPendingRepoSyncIfIdle()
-      }
-    } else {
-      // GitHub設定がない場合は到達しないはず（ガラス効果でブロックされる）
-      return
-    }
+    // 端末のキャッシュがあればそれを使う（通信しない）。無ければ最後に同期したコミットで読む（#332 D）。
+    // 読めなければ移動を中止する（データ損失防止。失敗は読み込み側が利用者に知らせる）
+    const loaded = await loadArchiveForMove()
+    if (!loaded) return
+    freshArchiveNotes = loaded.notes
+    freshArchiveLeaves = loaded.leaves
   }
 
   const $notes = notes.value

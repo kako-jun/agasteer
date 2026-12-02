@@ -151,7 +151,7 @@ Use the "×" button on each dropdown entry to remove a repository from the histo
 When you switch repositories, the following data is automatically reset:
 
 - **Home notes and leaves**: Automatically fetched from the new repository when you close the settings screen
-- **Archive**: Cleared and re-fetched from the new repository the next time you view the archive
+- **Archive**: The on-screen archive is reset, and the new repository's content as of the last sync is fetched the next time you view the archive (the previous repository's archive stays in this browser)
 - **Unsaved changes**: Reset (make sure to Push before switching)
 - **Sync state**: Stale checks and Push history are also reset
 

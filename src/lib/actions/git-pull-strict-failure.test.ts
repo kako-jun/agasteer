@@ -115,6 +115,8 @@ vi.mock('../ui', () => ({
 }))
 
 vi.mock('../data', () => ({
+  // #332 D: アーカイブのキャッシュ（既定は空 = アーカイブを使っていない端末）
+  loadArchiveCacheForRepo: vi.fn(async () => ({ notes: [], leaves: [] })),
   getPersistedCacheState: mocks.getPersistedCacheState,
   setPersistedCacheBroken: mocks.setPersistedCacheBroken,
   setPersistedPulledOnce: mocks.setPersistedPulledOnce,

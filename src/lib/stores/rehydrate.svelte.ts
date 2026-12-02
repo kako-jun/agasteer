@@ -16,8 +16,6 @@ import { recordDiag } from '../diagnostics/record'
 import {
   notes,
   leaves,
-  archiveNotes,
-  archiveLeaves,
   metadata,
   lastKnownCommitSha,
   lastPulledPushCount,
@@ -38,6 +36,7 @@ import {
   getPersistedCacheState,
 } from '../data/storage'
 import { resetLocalCompleteness } from './local-completeness'
+import { resetArchive } from './repo-switch-reset'
 // #295 S4: metadata 永続化はstorage.tsから分離済み
 import { getPersistedMetadata, flushPersistedMetadata } from '../data/metadata-storage'
 import { flushPendingSaves } from './auto-save.svelte'
@@ -75,8 +74,10 @@ async function applyRehydrateForRepo(repoKey: string): Promise<void> {
   // 旧リポのインメモリをクリア（視覚的な残留を防ぐ）
   notes.value = []
   leaves.value = []
-  archiveNotes.value = []
-  archiveLeaves.value = []
+  // アーカイブはメモリだけ初期化する（キャッシュは旧リポの DB に残す。#332 C）。ロード済みの印も
+  // 下ろす。アーカイブのロード・Pull が進行中にリポ切替が保留されると、旧リポの内容がロード済みの
+  // 印つきで載ることがあり、内容だけ空にすると「空のアーカイブ」として Push で送られてしまう
+  resetArchive()
 
   // 新リポの DB に切り替え
   try {

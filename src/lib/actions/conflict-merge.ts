@@ -39,11 +39,10 @@ import {
   saveLeaves,
   saveArchiveNotes,
   saveArchiveLeaves,
-  loadArchiveNotes,
-  loadArchiveLeaves,
   setPersistedCacheBroken,
 } from '../data'
 import { getLocalCompleteness } from '../stores/local-completeness'
+import { loadArchiveCacheIntoMemory } from '../archive-cache'
 import { fetchRemoteHeadSha, fetchCommitSnapshot, type WorldData } from '../api'
 import { calculateGitBlobSha } from '../api/github/sha'
 import { isLeafSaveable, isNoteSaveable, PRIORITY_LEAF_ID, PRIORITY_LEAF_NAME } from '../utils'
@@ -65,8 +64,6 @@ export type MergeUnavailableReason =
    * （欠けや、基準と別の時点の本文が混ざりうる）の両方
    */
   | 'localIncomplete'
-  /** 手元で消えた項目が未ロードのアーカイブのキャッシュにある（未 Push のアーカイブ移動） */
-  | 'archiveNotLoaded'
   /** 手元がそろっている記録が無い（この記録を始める前からのキャッシュ。Pull が成功すれば解ける） */
   | 'completenessUnknown'
   /**
@@ -83,9 +80,9 @@ export type MergeUnavailableReason =
   /** metadata.json が壊れていて読めない */
   | 'metadataInvalid'
   /**
-   * ロード済みのアーカイブが共通の基準と別の時点の内容（アーカイブはブランチの最新を
-   * 読むため、最後に同期したコミットより新しいことがある）。そのまま比べると、
-   * 他の端末が消したものを「ローカルにある」と誤認して復活させるおそれがある
+   * ロード済みのアーカイブが共通の基準と別の時点の内容。アーカイブは最後に同期した
+   * コミットで読むので通常は起きないが（安全網）、そのまま比べると、他の端末が消したものを
+   * 「ローカルにある」と誤認して復活させるおそれがある
    */
   | 'archiveOutOfDate'
   /** 自動の試行が上限に達した（比較のたびに内容が変わる）。resolveConflict が使う */
@@ -210,8 +207,6 @@ function mergeMetadata(
   return { metadata: result, priorityBadgeConflict: false }
 }
 
-const idsOf = (world: WorldSnapshot): string[] => [...world.notes, ...world.leaves].map((x) => x.id)
-
 /**
  * 自動マージできるかの比較。
  */
@@ -266,6 +261,12 @@ async function analyze(
     if (completeness === 'unknown') {
       return { status: 'unavailable', reason: 'completenessUnknown' }
     }
+    // アーカイブを使っている端末（キャッシュが空でない）は、キャッシュをメモリに読んでから比べる
+    // （通信しない）。読まずに比べると、未 Push のアーカイブ移動が home の削除に見える。
+    // 別リポのキャッシュを読みかねない状態（リポ切替の保留中）では比べない
+    if ((await loadArchiveCacheIntoMemory()) === 'blocked') {
+      return { status: 'unavailable', reason: 'failed' }
+    }
     const local = readLocal()
     // ローカルの本文から blob SHA を計算しておけば、変わっていない本文は取得を省ける
     const contentCache = new Map<string, string>()
@@ -291,14 +292,19 @@ async function analyze(
     ) {
       return { status: 'unavailable', reason: 'localEmpty' }
     }
-    // ロード済みアーカイブの出どころが base コミットかを確かめる。アーカイブはブランチの
-    // 最新を読み込むため、ロード時のベースラインが base のアーカイブと違うなら、
-    // ローカルのアーカイブを base からの変更として比べられない（判定不能にする）
-    if (
-      includeArchive &&
-      (!base.archive || !sameWorldContent(getArchiveBaseline(), base.archive))
-    ) {
-      return { status: 'unavailable', reason: 'archiveOutOfDate' }
+    // ロード済みアーカイブの出どころが base コミットかを確かめる（安全網）。ベースラインが
+    // base のアーカイブと違うなら、ローカルのアーカイブを base からの変更として比べられない
+    // （判定不能にする）。端末のキャッシュから読んだアーカイブは、ベースラインに未 Push の
+    // 編集が入っていて（exact でない）一致で確かめられないが、キャッシュは常に最後に同期した
+    // コミットの内容 ＋ 編集なので、home と同じく基準として扱う
+    if (includeArchive) {
+      const archiveBaseline = getArchiveBaseline()
+      if (
+        !base.archive ||
+        (archiveBaseline.exact && !sameWorldContent(archiveBaseline, base.archive))
+      ) {
+        return { status: 'unavailable', reason: 'archiveOutOfDate' }
+      }
     }
     // up_to_date のときは base とリモートが同じコミットなので読み出しを使い回す
     const remote =
@@ -338,19 +344,6 @@ async function analyze(
     }
 
     const archiveMerged = archiveResult?.merged
-    // 未 Push のアーカイブ移動の後に再起動すると、アーカイブは未ロードに戻り、移動が home の削除に
-    // 見える。反映して Push すると home から消えたままリモートのアーカイブに入らないのでマージしない
-    if (!includeArchive) {
-      const kept = new Set(idsOf(homeResult.merged))
-      const removed = idsOf(remote.home).filter((id) => !kept.has(id))
-      if (removed.length > 0) {
-        const cached = (await Promise.all([loadArchiveNotes(), loadArchiveLeaves()])).flat()
-        const cachedIds = new Set(cached.map((x) => x.id))
-        if (removed.some((id) => cachedIds.has(id))) {
-          return { status: 'unavailable', reason: 'archiveNotLoaded' }
-        }
-      }
-    }
     const changesLocal =
       !sameWorldContent(local.home, homeResult.merged) ||
       (!!local.archive && !!archiveMerged && !sameWorldContent(local.archive, archiveMerged)) ||

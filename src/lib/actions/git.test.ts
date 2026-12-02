@@ -108,6 +108,13 @@ const mocks = vi.hoisted(() => ({
   setPersistedPulledOnce: vi.fn((_repo: string) => {}),
   saveArchiveNotes: vi.fn(),
   saveArchiveLeaves: vi.fn(),
+  // #332 D: 端末のアーカイブのキャッシュ。既定は空（アーカイブを使っていない）
+  loadArchiveCacheForRepo: vi.fn(
+    async (): Promise<{ notes: unknown[]; leaves: unknown[] } | null> => ({
+      notes: [],
+      leaves: [],
+    })
+  ),
 }))
 
 vi.mock('../stores', () => ({
@@ -121,6 +128,8 @@ vi.mock('../stores', () => ({
   refreshDirtyState: mocks.refreshDirtyState,
   flushPendingSaves: mocks.flushPendingSaves,
   leafStatsStore: { addLeaf: vi.fn() },
+  archiveLeafStatsStore: { rebuild: vi.fn(), reset: vi.fn() },
+  setArchiveBaseline: vi.fn(),
   pullProgressStore: { start: vi.fn(), increment: vi.fn(), reset: vi.fn() },
   flushAllEditors: mocks.flushAllEditors,
   getActiveEditorPane: mocks.getActiveEditorPane,
@@ -150,6 +159,7 @@ vi.mock('../ui', () => ({
 }))
 
 vi.mock('../data', () => ({
+  loadArchiveCacheForRepo: mocks.loadArchiveCacheForRepo,
   clearAllData: mocks.clearAllData,
   createBackup: mocks.createBackup,
   restoreFromBackup: mocks.restoreFromBackup,
@@ -2412,22 +2422,64 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     expect(stores.isPushing.value).toBe(false)
     expect(pausedToasts()).toBe(1)
     expect(diagnostics.recordDiag.mock.calls.filter((c) => c[0] === 'auto-push-paused')).toEqual([
-      ['auto-push-paused', {}],
+      ['auto-push-paused', { unknown: false }],
     ])
   })
 
-  // 更新前から使っているキャッシュ。マージはしないが、これまで動いていた自動 Push は止めない
-  it('そろっている記録の無いキャッシュは自動 Push を止めず、Push の成功で complete になる (#332 B)', async () => {
+  // #332 D: 旧版が作ったキャッシュ（記録なし）のアーカイブは最後に同期したコミットより古いことがあり、
+  // 無人で送るとリモートのアーカイブを巻き戻す。Pull の成功か手動 Push の確認まで止める
+  it('そろっている記録の無いキャッシュは、無人の自動 Push をせず、unknown 用の文言で一度だけ知らせる (#332 D)', async () => {
     load(UNKNOWN)
+    // アーカイブのキャッシュがある端末（旧キャッシュ）
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({
+      notes: [{ id: 'on', name: 'Old', order: 0 }],
+      leaves: [
+        { id: 'ol', noteId: 'on', title: 'Doc', content: 'v0 stale', updatedAt: 1, order: 0 },
+      ],
+    })
+
+    for (let i = 0; i < 3; i++) await pushToGitHub({ unattended: true })
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({ notes: [], leaves: [] })
+
+    expect(pushed()).toBe(0)
+    expect(mocks.executeStaleCheck).not.toHaveBeenCalled()
+    expect(stores.isArchiveLoaded.value).toBe(false)
+    const toasts = mocks.showPushCompletionToast.mock.calls.map((c) => String(c[0]))
+    expect(toasts.filter((t) => t.startsWith('toast.autoPushPausedUnknown'))).toHaveLength(1)
+    expect(toasts.filter((t) => t === 'toast.autoPushPaused')).toHaveLength(0)
+    expect(getLocalCompleteness()).toBe('unknown')
+  })
+
+  it('旧キャッシュ（記録なし＋アーカイブのキャッシュあり）の手動 Push は、確認が出てキャンセルすれば何も送らない (#332 D)', async () => {
+    load(UNKNOWN)
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({
+      notes: [{ id: 'on', name: 'Old', order: 0 }],
+      leaves: [
+        { id: 'ol', noteId: 'on', title: 'Doc', content: 'v0 stale', updatedAt: 1, order: 0 },
+      ],
+    })
+    mocks.choiceAsync.mockResolvedValue('cancel')
+
+    await pushToGitHub()
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({ notes: [], leaves: [] })
+    stores.isArchiveLoaded.value = false
+
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    expect(pushed()).toBe(0)
+  })
+
+  it('記録なしで止まった端末は、手動 Push（確認で上書き）の成功で解ける。その後は自動 Push も動く', async () => {
+    load(UNKNOWN)
+    await pushToGitHub({ unattended: true })
+    expect(pushed()).toBe(0)
+
+    mocks.choiceAsync.mockResolvedValue('push')
+    await pushToGitHub()
+    expect(pushed()).toBe(1)
+    expect(getLocalCompleteness()).toBe('complete')
 
     await pushToGitHub({ unattended: true })
-
-    expect(pushed()).toBe(1)
-    expect(pausedToasts()).toBe(0)
-    expect(records()).toEqual([])
-    // リモートは端末の内容そのものになったので、永続の記録も立てる
-    expect(pulled()).toBe(1)
-    expect(getLocalCompleteness()).toBe('complete')
+    expect(pushed()).toBe(2)
   })
 
   // 記録の無い端末が欠けうる状態になった（保存の失敗・metadata の無い起動）後の Push の成功
@@ -2474,7 +2526,11 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     mocks.saveArchiveLeaves.mockImplementation(async () => {
       if (fails) throw new Error('quota')
     })
-    mocks.executePull.mockResolvedValue(ok)
+    // #332 D: アーカイブを使っている端末の Pull は、アーカイブも同じコミットから読み直した内容を返す
+    mocks.executePull.mockResolvedValue({
+      ...ok,
+      archive: { notes: [], leaves: [], metadata: ok.metadata },
+    })
 
     await pullFromGitHub(false)
     stores.isArchiveLoaded.value = false
@@ -2531,6 +2587,210 @@ describe('Pull 中の「手元が欠けうる」の記録 (#321)', () => {
     mocks.executePush.mockClear()
     await pushToGitHub({ unattended: true })
     expect(pushed()).toBe(1)
+  })
+})
+
+// #332 D: アーカイブを使っている端末の Pull は、アーカイブも同じコミットから読み直す
+describe('Pull・Push とアーカイブ (#332 D)', () => {
+  const meta = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
+  const archiveMeta = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
+  const note = (id: string) => ({ id, name: id, order: 0 })
+  const leaf = (id: string, content: string) => ({
+    id,
+    noteId: 'n',
+    title: id,
+    content,
+    updatedAt: 1,
+    order: 0,
+    blobSha: `sha:${id}`,
+  })
+  const remoteArchive = {
+    notes: [note('r')],
+    leaves: [leaf('r1', 'remote')],
+    metadata: archiveMeta,
+  }
+  const ok = {
+    success: true,
+    message: 'github.pullOk',
+    variant: 'success',
+    notes: [],
+    leaves: [],
+    metadata: meta,
+    commitSha: 'new-sha',
+    archive: remoteArchive,
+  }
+  const failedPull = {
+    success: false,
+    message: 'github.pullIncomplete',
+    variant: 'error',
+    notes: [],
+    leaves: [],
+    metadata: meta,
+    errorCode: 'E-4008',
+  }
+  const pullOptions = () => mocks.executePull.mock.calls[0][1] as { archive?: unknown } | undefined
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stores.isPulling.value = false
+    stores.isPushing.value = false
+    stores.isPushingBackground.value = false
+    stores.isDirty.value = false
+    stores.isArchiveLoaded.value = false
+    stores.archiveNotes.value = []
+    stores.archiveLeaves.value = []
+    appState.isArchiveLoading = false
+    appState.isFirstPriorityFetched = true
+    appState.isPullCompleted = false
+    appState.pendingRepoSync = false
+    mocks.getPersistedDirtyFlag.mockReturnValue(false)
+    resetLocalCompleteness({ pulledOnce: true, cacheBroken: false })
+    mocks.getPersistedCacheState.mockReturnValue({ pulledOnce: true, cacheBroken: false })
+    mocks.executeStaleCheck.mockResolvedValue({
+      status: 'stale',
+      localCommitSha: 'a',
+      remoteCommitSha: 'b',
+    })
+    mocks.createBackup.mockResolvedValue({ notes: [{ id: 'n' }] as never[], leaves: [] as never[] })
+    mocks.saveNotes.mockResolvedValue(undefined)
+    mocks.saveLeaves.mockResolvedValue(undefined)
+    mocks.saveArchiveNotes.mockResolvedValue(undefined)
+    mocks.saveArchiveLeaves.mockResolvedValue(undefined)
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({ notes: [], leaves: [] })
+    stores.lastKnownCommitSha.value = 'old-sha'
+  })
+
+  afterEach(() => {
+    // 後続の describe にアーカイブの状態・読み出しの差し替えを持ち越さない
+    stores.isArchiveLoaded.value = false
+    stores.archiveNotes.value = []
+    stores.archiveLeaves.value = []
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({ notes: [], leaves: [] })
+  })
+
+  it('アーカイブを使っていない端末（メモリに無く、キャッシュも空）: アーカイブは読まない（取得量は従来と同じ）', async () => {
+    mocks.executePull.mockResolvedValue({ ...ok, archive: undefined })
+
+    await pullFromGitHub(false)
+
+    expect(pullOptions()?.archive).toBeUndefined()
+    expect(mocks.saveArchiveNotes).not.toHaveBeenCalled()
+    expect(stores.isArchiveLoaded.value).toBe(false)
+  })
+
+  it('アーカイブをロード済みの端末: アーカイブも読み直し、メモリとキャッシュを同じコミットの内容にする', async () => {
+    stores.isArchiveLoaded.value = true
+    stores.archiveNotes.value = [note('old')] as never
+    stores.archiveLeaves.value = [leaf('o1', 'stale')] as never
+    mocks.executePull.mockResolvedValue(ok)
+
+    await pullFromGitHub(false)
+
+    expect(pullOptions()?.archive).toBeDefined()
+    expect(stores.archiveLeaves.value.map((l) => l.id)).toEqual(['r1'])
+    expect(mocks.saveArchiveNotes).toHaveBeenCalledWith(remoteArchive.notes)
+    expect(mocks.saveArchiveLeaves).toHaveBeenCalledWith(remoteArchive.leaves)
+    expect(stores.isArchiveLoaded.value).toBe(true)
+    stores.isArchiveLoaded.value = false
+  })
+
+  it('キャッシュだけにアーカイブがある端末: アーカイブも読み直してキャッシュを揃える（メモリには載せない）', async () => {
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({
+      notes: [note('old')],
+      leaves: [leaf('o1', 'stale')],
+    })
+    mocks.executePull.mockResolvedValue(ok)
+
+    await pullFromGitHub(false)
+
+    expect(pullOptions()?.archive).toBeDefined()
+    expect(mocks.saveArchiveLeaves).toHaveBeenCalledWith(remoteArchive.leaves)
+    expect(stores.isArchiveLoaded.value).toBe(false)
+    expect(stores.archiveLeaves.value).toEqual([])
+  })
+
+  it('アーカイブの本文の blob SHA キャッシュを渡す（変わっていない本文は取り直さない）', async () => {
+    mocks.loadArchiveCacheForRepo.mockResolvedValue({
+      notes: [note('old')],
+      leaves: [leaf('o1', 'cached body')],
+    })
+    mocks.executePull.mockResolvedValue(ok)
+
+    await pullFromGitHub(false)
+
+    const archive = pullOptions()?.archive as { cachedLeaves?: Map<string, { content: string }> }
+    expect(archive.cachedLeaves?.get('sha:o1')?.content).toBe('cached body')
+  })
+
+  it('アーカイブ部分の失敗は Pull の失敗: アーカイブのメモリもキャッシュも書き換えない', async () => {
+    stores.isArchiveLoaded.value = true
+    stores.archiveNotes.value = [note('old')] as never
+    stores.archiveLeaves.value = [leaf('o1', 'unpushed move')] as never
+    mocks.executePull.mockResolvedValue(failedPull)
+
+    await pullFromGitHub(false)
+
+    expect(stores.archiveLeaves.value.map((l) => l.id)).toEqual(['o1'])
+    expect(mocks.saveArchiveNotes).not.toHaveBeenCalled()
+    expect(mocks.saveArchiveLeaves).not.toHaveBeenCalled()
+    expect(appState.isPullCompleted).toBe(false)
+    expect(stores.lastKnownCommitSha.value).not.toBe('new-sha')
+    stores.isArchiveLoaded.value = false
+  })
+
+  describe('Push', () => {
+    const pushOk = {
+      success: true,
+      message: 'github.pushSuccess',
+      variant: 'success',
+      commitSha: 'pushed-sha',
+    }
+    const pushArg = () => mocks.executePush.mock.calls[0][0]
+
+    beforeEach(() => {
+      mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
+      mocks.executePush.mockResolvedValue(pushOk)
+    })
+
+    it('アーカイブを使っている端末（キャッシュが空でない）は、キャッシュをメモリに読んでから送る', async () => {
+      // 未 Push の移動: 移動先はアーカイブのキャッシュにしかない
+      mocks.loadArchiveCacheForRepo.mockResolvedValue({
+        notes: [note('nm')],
+        leaves: [leaf('lm', 'unpushed move')],
+      })
+
+      await pushToGitHub()
+
+      expect(pushArg().isArchiveLoaded).toBe(true)
+      expect(pushArg().archiveLeaves.map((l: { id: string }) => l.id)).toEqual(['lm'])
+    })
+
+    it('アーカイブを使っていない端末は、アーカイブを送らない（リモートのアーカイブを残す）', async () => {
+      await pushToGitHub()
+
+      expect(mocks.executePush).toHaveBeenCalledTimes(1)
+      expect(pushArg().isArchiveLoaded).toBe(false)
+      expect(pushArg().archiveLeaves).toBeUndefined()
+    })
+
+    it('別リポのキャッシュを読みかねない状態（リポ切替の保留中など）では、何も送らない', async () => {
+      mocks.loadArchiveCacheForRepo.mockResolvedValue(null)
+
+      await pushToGitHub()
+
+      expect(mocks.executePush).not.toHaveBeenCalled()
+      expect(stores.isPushing.value).toBe(false)
+    })
+  })
+
+  it('キャッシュを読めない（リポ切替の保留中など）なら、何も変えずに Pull を取りやめる', async () => {
+    mocks.loadArchiveCacheForRepo.mockResolvedValue(null)
+
+    await pullFromGitHub(false)
+
+    expect(mocks.executePull).not.toHaveBeenCalled()
+    expect(mocks.clearAllData).not.toHaveBeenCalled()
+    expect(mocks.showPullToast).toHaveBeenCalledWith(expect.any(String), 'error')
   })
 })
 
@@ -2758,14 +3018,14 @@ describe('手動 Push の欠けチェック (#332 B)', () => {
     expect(mocks.executeStaleCheck).not.toHaveBeenCalled()
   })
 
-  it('無人の自動 Push: 完全性の記録がないだけなら今までどおり確認なしで送る', async () => {
+  it('無人の自動 Push: 完全性の記録がないなら、確認も出さず送らない（#332 D）', async () => {
     resetLocalCompleteness(UNKNOWN)
     mocks.executeStaleCheck.mockResolvedValue(UP)
 
     await pushToGitHub({ unattended: true })
 
     expect(mocks.choiceAsync).not.toHaveBeenCalled()
-    expect(mocks.executePush).toHaveBeenCalledTimes(1)
+    expect(mocks.executePush).not.toHaveBeenCalled()
   })
 
   it('無人の自動 Push: 判定不能（check_failed）なら今までどおり中止する', async () => {
@@ -2919,13 +3179,13 @@ describe('Push の成功で完全扱いにする条件 (#332 B)', () => {
     expect(mocks.setPersistedPulledOnce).not.toHaveBeenCalled()
   })
 
-  it('無人の自動 Push が unknown で成功しても立てる', async () => {
+  it('無人の自動 Push は unknown では送らないので、記録も立たない（#332 D）', async () => {
     resetLocalCompleteness(UNKNOWN)
 
     await pushToGitHub({ unattended: true })
 
-    expect(getLocalCompleteness()).toBe('complete')
-    expect(mocks.setPersistedPulledOnce).toHaveBeenCalledTimes(1)
+    expect(getLocalCompleteness()).toBe('unknown')
+    expect(mocks.setPersistedPulledOnce).not.toHaveBeenCalled()
   })
 })
 

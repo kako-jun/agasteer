@@ -116,6 +116,7 @@ vi.mock('./data', () => ({
   saveArchiveLeaves: vi.fn(),
   loadArchiveNotes: vi.fn(async () => []),
   loadArchiveLeaves: vi.fn(async () => []),
+  loadArchiveCacheForRepo: vi.fn(async () => ({ notes: [], leaves: [] })),
 }))
 
 vi.mock('./api', () => ({

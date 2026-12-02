@@ -35,7 +35,14 @@ function seed(record: Seed = {}, repoName = REPO): void {
     JSON.stringify({
       settings: { repoName },
       globalState: {},
-      byRepo: { [REPO]: { isDirty: true, ...record } },
+      byRepo: {
+        [REPO]: {
+          isDirty: true,
+          cacheBroken: record.cacheBroken,
+          // 永続の記録は世代つき（#332 D）
+          ...(record.pulledOnce ? { pulledGen: 2 } : {}),
+        },
+      },
     })
   )
 }

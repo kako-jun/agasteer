@@ -97,12 +97,20 @@ export interface PerRepoState {
   isDirty: boolean
   lastKnownCommitSha?: string | null // 最後に同期したリモートHEAD commit SHA（stale検出用）
   pushInFlightAt?: number // Push API呼び出し中のタイムスタンプ（スリープによるレスポンス消失検出用）
-  /** Pull で全件がそろったことがある（#321。CacheState） */
-  pulledOnce?: boolean
+  /**
+   * Pull で全件がそろったことがある（#321。CacheState）の世代。PULLED_GEN と同じときだけ「そろったことがある」。
+   * 旧キー `pulledOnce`（世代なし）は読まない。#332 D 以前のアーカイブのキャッシュは最後に同期したコミットより
+   * 古いことがあり（旧版は Pull でアーカイブ未ロードのキャッシュを更新しなかった）、更新後の最初の起動で
+   * 各リポが 1 回 Pull し直してそろえる
+   */
+  pulledGen?: number
   /** IndexedDB のキャッシュが欠けうる（#321。CacheState） */
   cacheBroken?: boolean
   lastPulledPushCount?: number // 直近同期済みの pushCount（skip 起動時の統計復元用）
 }
+
+/** pulledGen の現行の世代（#332 D で 2。旧キー pulledOnce は世代 1 相当で無効） */
+const PULLED_GEN = 2
 
 const defaultPerRepoState: PerRepoState = {
   isDirty: false,
@@ -476,7 +484,7 @@ export function setPersistedDirtyFlag(isDirty: boolean): void {
 export function getPersistedCacheState(repoName: string): CacheState {
   const state = repoName ? getPerRepoState(repoName) : undefined
   return {
-    pulledOnce: state?.pulledOnce === true,
+    pulledOnce: state?.pulledGen === PULLED_GEN,
     cacheBroken: state?.cacheBroken === true,
   }
 }
@@ -488,7 +496,7 @@ export function setPersistedCacheBroken(repoName: string, cacheBroken: boolean):
 
 export function setPersistedPulledOnce(repoName: string): void {
   if (!repoName) return
-  setPerRepoState(repoName, { pulledOnce: true })
+  setPerRepoState(repoName, { pulledGen: PULLED_GEN })
 }
 
 /**
@@ -1069,6 +1077,22 @@ export async function saveArchiveNotes(notes: Note[]): Promise<void> {
     console.error('Failed to save archive notes to IndexedDB:', error)
     throw error
   }
+}
+
+/**
+ * アーカイブのキャッシュを、リポ名を確かめて読む（#332 D）。
+ * リポ切替が保留される間は、設定のリポ名が新リポで、開いている DB は旧リポのままになる。
+ * そのまま読むと別リポの内容を表示・送信するので、開いている DB が expectedRepo のものでなければ
+ * 読まずに null を返す（読んでいる間に DB が切り替わった場合も null）。DB をまだ開いていなければ
+ * 設定のリポで開くので読む
+ */
+export async function loadArchiveCacheForRepo(
+  expectedRepo: string
+): Promise<{ notes: Note[]; leaves: Leaf[] } | null> {
+  const sameRepo = () => currentDbRepoKey === null || currentDbRepoKey === expectedRepo
+  if (!sameRepo()) return null
+  const [notes, leaves] = await Promise.all([loadArchiveNotes(), loadArchiveLeaves()])
+  return sameRepo() ? { notes, leaves } : null
 }
 
 /**

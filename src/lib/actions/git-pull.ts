@@ -23,6 +23,8 @@ import {
   lastPulledPushCount,
   archiveNotes,
   archiveLeaves,
+  archiveMetadata,
+  archiveLeafStatsStore,
   isArchiveLoaded,
   leftNote,
   leftLeaf,
@@ -56,6 +58,7 @@ import { executePull, translateGitHubMessage, canSync } from '../api'
 // #254: 添付フローの挿入フェーズ待ち（詳細は insert-phase.ts のモジュールコメント）
 import { waitForPendingMediaInserts } from '../api/media/insert-phase'
 import { appState, appActions } from '../app-state.svelte'
+import { readArchiveCache, hasArchiveCacheContent } from '../archive-cache'
 import * as nav from '../navigation'
 import { tick } from 'svelte'
 import { get } from 'svelte/store'
@@ -259,6 +262,23 @@ export async function pullFromGitHub(
         break
     }
 
+    // #332 D: アーカイブを使っている端末（メモリにロード済み、またはキャッシュが空でない）は、
+    // アーカイブも Home と同じコミットの tree から読み直す。アーカイブのキャッシュは常に
+    // 「最後に同期したコミットの内容 ＋ 未 Push の編集」なので、Pull 成功のたびに新しいコミットへ
+    // 揃える。使っていない端末は読まない（取得量は従来と同じ）
+    const archiveInMemory = isArchiveLoaded.value
+    const archiveCache = archiveInMemory ? null : await readArchiveCache()
+    if (!archiveInMemory && archiveCache === null) {
+      // リポ切替が保留される間などで、開いている DB が設定のリポのものでない（別リポのキャッシュを
+      // 見ない）。何も変えずに Pull を取りやめる
+      showPullToast($_('toast.pullBlockedRepoSwitch'), 'error')
+      return
+    }
+    const archiveInUse = archiveInMemory || (!!archiveCache && hasArchiveCacheContent(archiveCache))
+    const archiveCurrentLeaves = archiveInMemory
+      ? archiveLeaves.value
+      : (archiveCache?.leaves ?? [])
+
     // Pull開始準備
     appState.isLoadingUI = true
     appState.isFirstPriorityFetched = false
@@ -307,8 +327,16 @@ export async function pullFromGitHub(
     rightNote.value = null
     rightLeaf.value = null
 
+    // アーカイブの blob SHA キャッシュ（dirty でなければ、キャッシュ済みリーフの本文を再利用する）
+    const archiveCachedLeafMap = isDirty.value
+      ? new Map<string, Leaf>()
+      : buildBlobShaCache(archiveCurrentLeaves)
+
     const options: PullOptions = {
       cachedLeaves: cachedLeafMap.size > 0 ? cachedLeafMap : undefined,
+      archive: archiveInUse
+        ? { cachedLeaves: archiveCachedLeafMap.size > 0 ? archiveCachedLeafMap : undefined }
+        : undefined,
       // ノート構造確定時
       onStructure: (notesFromGitHub, metadataFromGitHub, leafSkeletons) => {
         notes.value = notesFromGitHub
@@ -412,6 +440,15 @@ export async function pullFromGitHub(
       leaves.value = sortedLeaves
       appActions.rebuildLeafStats(sortedLeaves, result.notes)
 
+      // #332 D: メモリにロード済みのアーカイブは、同じコミットから読み直した内容に差し替える
+      // （キャッシュだけのアーカイブはメモリに載せず、下の保存でキャッシュを新しいコミットに揃える）
+      if (result.archive && isArchiveLoaded.value) {
+        archiveNotes.value = result.archive.notes
+        archiveLeaves.value = result.archive.leaves
+        archiveMetadata.value = result.archive.metadata
+        archiveLeafStatsStore.rebuild(result.archive.leaves, result.archive.notes)
+      }
+
       if (result.commitSha) {
         lastKnownCommitSha.value = result.commitSha
       }
@@ -426,9 +463,10 @@ export async function pullFromGitHub(
       const [notesResult, leavesResult, ...archiveResults] = await Promise.allSettled([
         saveNotes(result.notes),
         saveLeaves(sortedLeaves),
-        // #321: 読み込み済みのアーカイブも保存し直す（以前の保存の失敗が残ったまま記録を解かない）
-        ...(isArchiveLoaded.value
-          ? [saveArchiveNotes(archiveNotes.value), saveArchiveLeaves(archiveLeaves.value)]
+        // #321: アーカイブも保存し直す（以前の保存の失敗が残ったまま記録を解かない）。
+        // #332 D: 保存するのは同じコミットから読み直した内容
+        ...(result.archive
+          ? [saveArchiveNotes(result.archive.notes), saveArchiveLeaves(result.archive.leaves)]
           : []),
       ])
       if (notesResult.status === 'rejected') {

@@ -240,6 +240,11 @@ vi.mock('../data', () => ({
   saveArchiveNotes: mocks.saveArchiveNotes,
   saveArchiveLeaves: mocks.saveArchiveLeaves,
   loadArchiveNotes: mocks.loadArchiveNotes,
+  // #332 D: アーカイブのキャッシュ（loadArchiveNotes / loadArchiveLeaves の結果）
+  loadArchiveCacheForRepo: vi.fn(async () => ({
+    notes: await mocks.loadArchiveNotes(),
+    leaves: await mocks.loadArchiveLeaves(),
+  })),
   loadArchiveLeaves: mocks.loadArchiveLeaves,
 }))
 
