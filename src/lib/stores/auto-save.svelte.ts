@@ -197,6 +197,8 @@ function retryOnFailure(
   archive: boolean,
   restore: () => void
 ): Promise<void> {
+  // 呼び出し側は、保存を始めた直後（同じ同期の区間）にここへ渡す。世代はその時点のものなので、
+  // 置き換え（discardPendingCacheSaves）が間に入った場合だけ、後の失敗で世代が食い違う
   const generation = archive ? archiveGeneration : homeGeneration
   return save.catch((err) => {
     console.error(`Failed to persist ${label}:`, err)

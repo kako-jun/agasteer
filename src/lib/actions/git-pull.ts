@@ -325,8 +325,9 @@ export async function pullFromGitHub(
     notes.value = []
     leaves.value = []
     // #332 E: ストアを空にしたので、残った保留（保存失敗の再試行を含む）は取り下げる。
-    // 後で発火すると、空のストアでキャッシュを全置換する
-    discardPendingCacheSaves('home')
+    // 後で発火すると、空のストアでキャッシュを全置換する。
+    // 失敗経路の取り下げと同じ効果なので、失敗する Pull では冗長。成功経路（取得中に編集された
+    // 保留をそのままにしない）の読み手のために、ここにも置いている
     appState.loadingLeafIds = new Set()
     appActions.resetLeafStats()
     leftNote.value = null
