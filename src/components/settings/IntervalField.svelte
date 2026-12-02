@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * 間隔（整数）の入力欄（#346）。自動 Push の間隔・リモートの確認間隔で共用する。
-   * - 入力中は下書き（draft）だけを変え、設定は書き換えない。確定（フォーカスを外す / Enter）で補正して保存する
+   * - 入力中は下書き（draft）だけを変え、設定は書き換えない。確定（フォーカスを外す / Enter。IME 変換中の Enter は除く）で補正して保存する
    * - 許容範囲は常に表示する
    * - 既定値と違うときだけ、この項目だけを既定値に戻すボタンを出す（ほかの項目・設定には触れない）
    */
@@ -16,8 +16,11 @@
     /** 保存済みの値（補正済み） */
     value: number
     defaultValue: number
-    /** 確定時の補正（範囲外は最も近い許容値、不正は既定値） */
-    normalize: (raw: unknown) => number
+    /**
+     * 確定時の補正。範囲外の数値は最も近い許容値、不正な値（空・文字・「20秒」など）は
+     * 第 2 引数（直前の保存値）に戻す。既定値には戻さない（打ち間違えで消えないように）
+     */
+    normalize: (raw: unknown, fallback: number) => number
     onCommit: (value: number) => void
   }
 
@@ -39,12 +42,14 @@
   let draft = $derived(String(value))
 
   function commit() {
-    const next = normalize(draft)
+    const next = normalize(draft, value)
     draft = String(next)
     if (next !== value) onCommit(next)
   }
 
   function handleKeydown(event: KeyboardEvent) {
+    // IME の変換確定の Enter では確定しない（変換中は isComposing、一部の環境は keyCode 229）
+    if (event.isComposing || event.keyCode === 229) return
     if (event.key === 'Enter') {
       event.preventDefault()
       commit()

@@ -134,8 +134,7 @@ describe('間隔の入力欄（#346）', () => {
     ['-3', '15'],
     ['99999', '600'],
     ['20.6', '21'],
-    ['abc', '42'],
-    ['', '42'],
+    ['４５', '45'],
   ])('自動 Push に %j を入れて確定すると %j に直る', async (typed, shown) => {
     render({ autoPushIntervalSec: 100 })
     await tick()
@@ -147,13 +146,45 @@ describe('間隔の入力欄（#346）', () => {
   it.each([
     ['0', '1'],
     ['61', '60'],
-    ['x', '5'],
+    ['９９', '60'],
   ])('リモート確認に %j を入れて確定すると %j に直る', async (typed, shown) => {
     render({ remoteCheckIntervalMin: 20 })
     await tick()
     await typeAndCommit(check(), typed)
     expect(check().value).toBe(shown)
     expect(changes[changes.length - 1]).toEqual({ remoteCheckIntervalMin: Number(shown) })
+  })
+
+  it.each(['abc', '', '20秒', '0x20', '1e1', '  '])(
+    '不正な値 %j を確定すると、既定値でなく直前の保存値に戻り、保存は呼ばれない',
+    async (typed) => {
+      render({ autoPushIntervalSec: 100, remoteCheckIntervalMin: 20 })
+      await tick()
+      await typeAndCommit(push(), typed)
+      await typeAndCommit(check(), typed)
+      expect(push().value).toBe('100')
+      expect(check().value).toBe('20')
+      expect(changes).toEqual([])
+    }
+  )
+
+  it('IME 変換中の Enter（isComposing / keyCode 229）では確定しない。変換後の Enter で確定する', async () => {
+    render()
+    await tick()
+    push().value = '９０'
+    push().dispatchEvent(new Event('input', { bubbles: true }))
+    push().dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })
+    )
+    push().dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true })
+    )
+    await tick()
+    expect(changes).toEqual([])
+    expect(push().value).toBe('９０')
+    push().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await tick()
+    expect(changes).toEqual([{ autoPushIntervalSec: 90 }])
   })
 
   it('保存済みの壊れた値は補正して表示される', async () => {
