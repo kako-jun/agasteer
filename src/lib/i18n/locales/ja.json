@@ -311,6 +311,7 @@
       "format_not_allowed": "この形式のファイルは添付できません: {name}",
       "size_exceeded": "100MBを超えるファイルは添付できません: {name}",
       "storage_failed": "ローカル保存に失敗したため添付できません: {name}",
+      "file_unreadable": "ファイルを読み込めませんでした: {name}（ファイル選択ボタンから追加してください）",
       "repo_unavailable": "メディアリポジトリにアクセスできません",
       "invalid_url": "メディアURLが不正です",
       "fetch_failed": "メディアの取得に失敗しました"

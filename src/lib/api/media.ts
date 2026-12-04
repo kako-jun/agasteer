@@ -52,7 +52,8 @@ export type MediaErrorKind =
   | 'repo_unavailable' // メディアリポの確認・lazy 作成に失敗
   | 'invalid_url' // raw URL としてパースできない
   | 'fetch_failed' // 認証付き取得に失敗
-  | 'storage_failed' // ファイル読み取り・pending キュー書き込み（ローカル）に失敗
+  | 'storage_failed' // pending キュー書き込み（IndexedDB）に失敗・タイムアウト
+  | 'file_unreadable' // File の実体を読めない（Flatpak 等サンドボックスのドラッグ/貼り付け #354）
 
 export type MediaUploadResult =
   | {
@@ -215,6 +216,8 @@ export async function uploadMedia(file: File, settings: Settings): Promise<Media
     return { ok: false, errorKind: validationError }
   }
 
+  // File 実体の読み取り段階。サンドボックス（Flatpak 版ブラウザのドラッグ/貼り付け等）では
+  // File の実体を読めず NotFoundError になる。IndexedDB の失敗とは別物なので区別する（#354）
   let item: MediaPendingItem
   try {
     const data = await file.arrayBuffer()
@@ -229,13 +232,19 @@ export async function uploadMedia(file: File, settings: Settings): Promise<Media
       mimeType: file.type,
       enqueuedAt: Date.now(),
     }
+  } catch (error) {
+    console.error('Media file read failed:', error)
+    return { ok: false, errorKind: 'file_unreadable' }
+  }
+
+  try {
     // #261: enqueue の IDB 書き込みがハングすると uploadMedia が永遠に返らず、
     // 添付ループ（attachMediaFiles）ごと止まる。有限化して storage_failed に落とす。
     // タイムアウト後に書き込みが遅延成立した場合、URL 未挿入のアイテムが pending に
     // 残りリトライでアップロードされうるが、ライブラリに「未参照」として現れ削除できる
     await boundIdb(putPendingMedia(item), 'putPendingMedia')
   } catch (error) {
-    // File 読み取り失敗・IndexedDB 書き込み失敗。pending に実体が残らないため
+    // IndexedDB 書き込み失敗。pending に実体が残らないため
     // URL を返さず失敗にする（結果オブジェクト契約: この層は throw しない）
     console.error('Media enqueue failed:', error)
     return { ok: false, errorKind: 'storage_failed' }

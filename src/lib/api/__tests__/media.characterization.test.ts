@@ -475,7 +475,7 @@ describe('uploadMedia', () => {
     expect(console.error).toHaveBeenCalledWith('Media enqueue failed:', expect.anything())
   })
 
-  it('file.arrayBuffer() が reject したら ok:false storage_failed を返す（#245 should-5）', async () => {
+  it('file.arrayBuffer() が reject したら ok:false file_unreadable を返す（IDB 失敗と区別 #354）（#245 should-5）', async () => {
     const media = await loadMedia()
     const broken = {
       name: 'broken.png',
@@ -488,7 +488,7 @@ describe('uploadMedia', () => {
 
     const res = await media.uploadMedia(broken, makeSettings())
 
-    expect(res).toEqual({ ok: false, errorKind: 'storage_failed' })
+    expect(res).toEqual({ ok: false, errorKind: 'file_unreadable' })
     expect(mediaStore.fns.putPendingMedia).not.toHaveBeenCalled()
     expect(mock.calls).toHaveLength(0)
   })
