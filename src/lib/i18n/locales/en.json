@@ -310,6 +310,7 @@
       "format_not_allowed": "This file type cannot be attached: {name}",
       "size_exceeded": "Files over 100MB cannot be attached: {name}",
       "storage_failed": "Could not attach {name} (local storage failed)",
+      "file_unreadable": "Could not read {name}. Please add it with the file picker button.",
       "repo_unavailable": "Cannot access the media repository",
       "invalid_url": "Invalid media URL",
       "fetch_failed": "Failed to fetch media"

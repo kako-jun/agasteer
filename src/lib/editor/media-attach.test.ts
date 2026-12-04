@@ -327,6 +327,22 @@ describe('attachMediaFiles', () => {
     ])
   })
 
+  it('uploadMedia が file_unreadable を返したら error 通知する（#354）', async () => {
+    uploadMediaMock.mockResolvedValue({ ok: false, errorKind: 'file_unreadable' })
+    const notices: any[] = []
+    await attachMediaFiles([makeFile('drop.png')], {
+      settings,
+      optimizeImages: false,
+      insert: vi.fn(),
+      notify: (n) => notices.push(n),
+    })
+    expect(notices).toContainEqual({
+      kind: 'error',
+      errorKind: 'file_unreadable',
+      name: 'drop.png',
+    })
+  })
+
   it('検証エラー: 挿入せず error 通知して次のファイルに進む', async () => {
     uploadMediaMock
       .mockResolvedValueOnce({ ok: false, errorKind: 'size_exceeded' })
@@ -749,6 +765,7 @@ describe('i18n キー整合（media / footer / settings）', () => {
     'invalid_url',
     'fetch_failed',
     'storage_failed',
+    'file_unreadable',
   ] as const satisfies readonly MediaErrorKind[]
   // MediaErrorKind に値が増えると true が代入不能になり型エラーで検出される
   const _exhaustive: Exclude<MediaErrorKind, (typeof ALL_MEDIA_ERROR_KINDS)[number]> extends never
