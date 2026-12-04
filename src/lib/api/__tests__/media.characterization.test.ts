@@ -475,7 +475,7 @@ describe('uploadMedia', () => {
     expect(console.error).toHaveBeenCalledWith('Media enqueue failed:', expect.anything())
   })
 
-  it('file.arrayBuffer() が reject したら ok:false file_unreadable を返す（IDB 失敗と区別 #354）（#245 should-5）', async () => {
+  it('file.arrayBuffer() が reject したら ok:false file_unreadable を返す（IDB 失敗と区別。#245 should-5・#354）', async () => {
     const media = await loadMedia()
     const broken = {
       name: 'broken.png',
