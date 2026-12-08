@@ -6,6 +6,7 @@
   import { openExternalUrl } from '../../lib/utils'
   import { settings } from '../../lib/stores'
   import { createPreviewMediaResolver } from '../../lib/preview/media-resolve'
+  import { openLightbox } from '../../lib/ui'
   import LeafSpinner from '../icons/LeafSpinner.svelte'
 
   interface Props {
@@ -220,11 +221,20 @@
     }
   }
 
-  // プレビュー内のリンククリックを処理
+  // プレビュー内のリンククリックと画像クリックを処理
   async function handleClick(event: MouseEvent) {
     const target = event.target as HTMLElement
     const anchor = target.closest('a')
-    if (!anchor) return
+    if (!anchor) {
+      // リンク無しの画像単体はライトボックスで原寸表示する（#358）。
+      // リンク付き画像（a > img）は既存のリンク処理を優先するため対象外
+      const img = target.closest('img')
+      if (img) {
+        event.preventDefault()
+        openLightbox(img.currentSrc || img.src, img.alt)
+      }
+      return
+    }
 
     const href = anchor.getAttribute('href')
     if (!href) return
@@ -413,6 +423,7 @@
   .preview-content :global(img) {
     max-width: 100%;
     height: auto;
+    cursor: zoom-in;
   }
 
   .preview-content :global(hr) {
