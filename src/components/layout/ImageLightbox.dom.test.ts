@@ -157,6 +157,20 @@ describe('読み込み失敗表示 (#358)', () => {
     expect(img()!.getAttribute('src')).toBe('blob:agasteer/2')
   })
 
+  it('エラー表示中の閉じるボタンにフォーカスがあっても Esc で閉じる (#358 s4)', async () => {
+    openLightbox('blob:agasteer/broken', 'broken.png')
+    await tick()
+    img()!.dispatchEvent(new window.Event('error'))
+    await tick()
+    const btn = errorBox()!.querySelector<HTMLButtonElement>('.lightbox-error-close')!
+    btn.focus()
+    // フォーカス内からの Esc は .lightbox-content をバブリングして window に届く
+    btn.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await tick()
+    expect(lightboxState.value.show).toBe(false)
+    expect(overlay()).toBeNull()
+  })
+
   it('エラー表示中の閉じるボタンで閉じられる', async () => {
     openLightbox('blob:agasteer/broken', 'broken.png')
     await tick()

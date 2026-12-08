@@ -6,7 +6,8 @@
   import { openExternalUrl } from '../../lib/utils'
   import { settings } from '../../lib/stores'
   import { createPreviewMediaResolver } from '../../lib/preview/media-resolve'
-  import { openLightbox } from '../../lib/ui'
+  import { resolvePreviewImageClick } from '../../lib/preview/click-resolve'
+  import { closeLightbox, lightboxState, openLightbox } from '../../lib/ui'
   import LeafSpinner from '../icons/LeafSpinner.svelte'
 
   interface Props {
@@ -226,12 +227,12 @@
     const target = event.target as HTMLElement
     const anchor = target.closest('a')
     if (!anchor) {
-      // リンク無しの画像単体はライトボックスで原寸表示する（#358）。
+      // リンク無しの画像単体はライトボックスで原寸表示する（#358。振り分けは click-resolve）。
       // リンク付き画像（a > img）は既存のリンク処理を優先するため対象外
-      const img = target.closest('img')
-      if (img) {
+      const hit = resolvePreviewImageClick(target)
+      if (hit) {
         event.preventDefault()
-        openLightbox(img.currentSrc || img.src, img.alt)
+        openLightbox(hit.src, hit.alt)
       }
       return
     }
@@ -260,7 +261,11 @@
     if (previewSection) {
       previewSection.removeEventListener('click', handleClick)
     }
-    // プレビュー破棄時に Blob URL を全て解放する（リーク防止）
+    // プレビュー破棄時に Blob URL を全て解放する（リーク防止）。
+    // 解放後に開きっぱなしだと失効 URL の残像になるため、blob 表示中は畳む（#358 レビュー q1）
+    if (lightboxState.value.show && lightboxState.value.src.startsWith('blob:')) {
+      closeLightbox()
+    }
     mediaResolver.revokeAll()
   })
 </script>
@@ -424,6 +429,11 @@
     max-width: 100%;
     height: auto;
     cursor: zoom-in;
+  }
+
+  /* リンク付き画像（a > img）は拡大しないためリンクのカーソルに戻す（#358 レビュー n2） */
+  .preview-content :global(a img) {
+    cursor: pointer;
   }
 
   .preview-content :global(hr) {

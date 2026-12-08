@@ -9,6 +9,9 @@
  * `message/type/callback` のテキストダイアログ専用形状では画像表示に合わないし、
  * 単一スロットのため削除確認ダイアログと競合しうる。overlay・Esc・背景
  * クリック・閉じるボタンの流儀だけ `Modal.svelte` を踏襲する。
+ *
+ * `lightboxState.value` の setter 公開も `modalState` と同型で意図どおり。
+ * 通常は `openLightbox`/`closeLightbox` を使い、setter は状態リセット用に残す。
  */
 export interface LightboxState {
   show: boolean

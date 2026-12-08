@@ -20,10 +20,10 @@
     }
   })
 
-  // 上の $effect の cleanup が unmount 時にも走るが、設計どおり onDestroy でも復元する
+  // unmount 時の overflow 復元は上の $effect の cleanup に一本化する（previous 復元。
+  // 固定値 '' への戻しは残さない）。ここでは開きっぱなしの状態だけ畳む（#358 レビュー n1）
   onDestroy(() => {
     if (lightboxState.value.show) {
-      document.body.style.overflow = ''
       closeLightbox()
     }
   })
@@ -41,16 +41,12 @@
 
 {#if lightboxState.value.show}
   <!-- role="dialog" にイベントハンドラを付けているのは、画像内のクリックがオーバーレイに伝播してライトボックスが閉じるのを防止するため（Modal.svelte と同型） -->
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <!-- Esc は svelte:window ハンドラが担うため overlay 側の重複は持たない（#358 レビュー n3）。
+       role="button" のキーボード対応は window ハンドラが担う -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
   <div
     class="lightbox-overlay"
     onclick={closeLightbox}
-    onkeydown={(e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        closeLightbox()
-      }
-    }}
     role="button"
     tabindex="-1"
     aria-label={$_('common.close')}
@@ -70,6 +66,9 @@
         e.stopPropagation()
       }}
       onkeydown={(e) => {
+        // Esc は止めず window ハンドラに届ける。エラー表示中の閉じるボタンに
+        // フォーカスがある状態でも Esc で閉じられるようにする（#358 レビュー s4）
+        if (e.key === 'Escape') return
         e.stopPropagation()
       }}
       role="dialog"
