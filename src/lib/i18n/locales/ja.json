@@ -338,6 +338,10 @@
       "deleteConfirmOrphan": "「{name}」を削除しますか？\nこのメディアはどのノートからも参照されていません（未参照）。削除しても表示は壊れません。",
       "deleted": "「{name}」を削除しました",
       "deleteFailed": "削除に失敗しました"
+    },
+    "lightbox": {
+      "open": "画像を拡大表示する",
+      "loadFailed": "画像を表示できませんでした"
     }
   },
   "ocr": {

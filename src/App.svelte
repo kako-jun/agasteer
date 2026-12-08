@@ -31,6 +31,7 @@
   import { toggleSearch } from './lib/utils'
 
   import Header from './components/layout/Header.svelte'
+  import ImageLightbox from './components/layout/ImageLightbox.svelte'
   import Modal from './components/layout/Modal.svelte'
   import Toast from './components/layout/Toast.svelte'
   import MoveModal from './components/layout/MoveModal.svelte'
@@ -258,6 +259,8 @@
       onConfirm={handleMoveConfirm}
       onClose={closeMoveModal}
     />
+
+    <ImageLightbox />
 
     <Modal
       show={modalState.value.show}
