@@ -119,7 +119,7 @@ All colors are CSS custom properties, dynamically computed via `color-mix()`.
 - Content: `var(--bg)`, padding `2rem`, radius `8px`, max-width `400px`
 - Shadow: `0 4px 20px rgba(0,0,0,0.3)`
 - 画像ライトボックス overlay: `rgba(0,0,0,0.5)`（Modal と同色）, z-index `900`
-  （Modal を下に置き削除確認ダイアログを優先するため）
+  （ライトボックスを Modal より下に置き削除確認ダイアログを優先するため）
 
 ### Toast Notifications
 

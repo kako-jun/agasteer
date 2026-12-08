@@ -89,6 +89,12 @@ export interface PreviewMediaResolver {
   apply(container: HTMLElement, settings: Settings, translate: Translate): void
   /** 保持している Blob URL を全て解放する（コンポーネント破棄時に呼ぶ） */
   revokeAll(): void
+  /**
+   * 指定 URL がこの resolver の解決で生成した Blob URL かを返す。
+   * 破棄時にライトボックス表示中か判定するため。他所（メディアライブラリ等）
+   * 由来の blob: URL に巻き添えで閉じないよう startsWith('blob:') は使わない（#358 レビュー n1）
+   */
+  hasBlobUrl(url: string): boolean
 }
 
 /**
@@ -279,5 +285,12 @@ export function createPreviewMediaResolver(): PreviewMediaResolver {
     blobUrls.clear()
   }
 
-  return { apply, revokeAll }
+  function hasBlobUrl(url: string): boolean {
+    for (const blobUrl of blobUrls.values()) {
+      if (blobUrl === url) return true
+    }
+    return false
+  }
+
+  return { apply, revokeAll, hasBlobUrl }
 }

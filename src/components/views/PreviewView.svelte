@@ -262,8 +262,10 @@
       previewSection.removeEventListener('click', handleClick)
     }
     // プレビュー破棄時に Blob URL を全て解放する（リーク防止）。
-    // 解放後に開きっぱなしだと失効 URL の残像になるため、blob 表示中は畳む（#358 レビュー q1）
-    if (lightboxState.value.show && lightboxState.value.src.startsWith('blob:')) {
+    // 解放後に開きっぱなしだと失効 URL の残像になるため、自前解決の表示中は畳む
+    // （#358 レビュー q1）。他所（メディアライブラリ等）由来の blob: 表示中は
+    // 巻き添えで閉じないよう、自 resolver の所有判定を使う（#358 レビュー n1）
+    if (lightboxState.value.show && mediaResolver.hasBlobUrl(lightboxState.value.src)) {
       closeLightbox()
     }
     mediaResolver.revokeAll()

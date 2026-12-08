@@ -434,6 +434,23 @@ describe('apply / revokeAll: Blob URL ライフサイクル', () => {
     expect(revokeObjectURLMock).toHaveBeenCalledTimes(1)
   })
 
+  it('S20: hasBlobUrl は自前解決の Blob URL のみ真（他所由来の blob: は偽）', async () => {
+    resolveMediaMock.mockResolvedValue(okResult())
+    const container = renderContainer(`<img src="${PNG_URL}" alt="photo">`)
+    const resolver = createPreviewMediaResolver()
+    resolver.apply(container, settings, translate)
+    await flush()
+    // 自前解決で生成された Blob URL は所有と判定する
+    expect(resolver.hasBlobUrl('blob:agasteer/1')).toBe(true)
+    // 他所（メディアライブラリ等）由来の blob: URL は所有しない。破棄時の
+    // startsWith('blob:') 判定だと巻き添えで閉じてしまう稀経路の回帰止め（#358 レビュー n1）
+    expect(resolver.hasBlobUrl('blob:agasteer/999')).toBe(false)
+    expect(resolver.hasBlobUrl('')).toBe(false)
+    // revokeAll 後は所有しない（解放済み URL を指さない）
+    resolver.revokeAll()
+    expect(resolver.hasBlobUrl('blob:agasteer/1')).toBe(false)
+  })
+
   it('S18: 未解決のまま同一 URL で apply を連打しても resolveMedia は 1 回', async () => {
     const d = deferred<MediaFetchResult>()
     resolveMediaMock.mockReturnValue(d.promise)
