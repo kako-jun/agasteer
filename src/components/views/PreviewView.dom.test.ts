@@ -55,10 +55,11 @@ function flush(): Promise<void> {
 }
 
 async function settle() {
-  await tick()
-  await flush()
-  await tick()
-  await flush()
+  // 非同期の動的 import（marked/DOMPurify）と Blob 解決を、負荷下でも待ち切る
+  for (let i = 0; i < 20; i++) {
+    await tick()
+    await flush()
+  }
   await tick()
 }
 
