@@ -150,6 +150,8 @@ describe('apply: 対象検出と差し替え', () => {
     const img = container.querySelector('img')
     expect(img?.getAttribute('src')).toBe('blob:agasteer/1')
     expect(img?.alt).toBe('写真テスト')
+    // キーボードでも開けるようフォーカス可能にする（#358 S4）
+    expect(img?.tabIndex).toBe(0)
   })
 
   it('S3: a×zip の解決成功で <a download> になりラベルを引き継ぐ（ラベル空はファイル名フォールバック）', async () => {
@@ -432,6 +434,23 @@ describe('apply / revokeAll: Blob URL ライフサイクル', () => {
     // map 未登録: 再度 revokeAll しても追加の revoke はない
     resolver.revokeAll()
     expect(revokeObjectURLMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('S20: hasBlobUrl は自前解決の Blob URL のみ真（他所由来の blob: は偽）', async () => {
+    resolveMediaMock.mockResolvedValue(okResult())
+    const container = renderContainer(`<img src="${PNG_URL}" alt="photo">`)
+    const resolver = createPreviewMediaResolver()
+    resolver.apply(container, settings, translate)
+    await flush()
+    // 自前解決で生成された Blob URL は所有と判定する
+    expect(resolver.hasBlobUrl('blob:agasteer/1')).toBe(true)
+    // 他所（メディアライブラリ等）由来の blob: URL は所有しない。破棄時の
+    // startsWith('blob:') 判定だと巻き添えで閉じてしまう稀経路の回帰止め（#358 レビュー n1）
+    expect(resolver.hasBlobUrl('blob:agasteer/999')).toBe(false)
+    expect(resolver.hasBlobUrl('')).toBe(false)
+    // revokeAll 後は所有しない（解放済み URL を指さない）
+    resolver.revokeAll()
+    expect(resolver.hasBlobUrl('blob:agasteer/1')).toBe(false)
   })
 
   it('S18: 未解決のまま同一 URL で apply を連打しても resolveMedia は 1 回', async () => {

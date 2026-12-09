@@ -6,6 +6,8 @@
   import { openExternalUrl } from '../../lib/utils'
   import { settings } from '../../lib/stores'
   import { createPreviewMediaResolver } from '../../lib/preview/media-resolve'
+  import { resolvePreviewImageClick } from '../../lib/preview/click-resolve'
+  import { closeLightbox, lightboxState, openLightbox } from '../../lib/ui'
   import LeafSpinner from '../icons/LeafSpinner.svelte'
 
   interface Props {
@@ -42,7 +44,27 @@
     const container = previewContent
     void htmlContent // {@html} 再レンダリングのたびに再解決する
     if (!container) return
-    untrack(() => mediaResolver.apply(container, settings.value, get(_)))
+    untrack(() => {
+      // 再レンダリングで対象画像が消えた場合、apply がその Blob URL を
+      // revoke する。表示中が自 resolver 由来だったときは、失効 URL の
+      // 残像を開き続けないよう apply 後に畳む（hasBlobUrl の所有判定）
+      const wasOwned = lightboxState.value.show && mediaResolver.hasBlobUrl(lightboxState.value.src)
+      mediaResolver.apply(container, settings.value, get(_))
+      if (
+        wasOwned &&
+        lightboxState.value.show &&
+        !mediaResolver.hasBlobUrl(lightboxState.value.src)
+      ) {
+        closeLightbox()
+      }
+      // リゾルバを経由しない画像（外部 URL 等）もキーボードで開けるよう
+      // フォーカス可能にする。リゾルバ生成画像は buildMediaElement 側で
+      // tabindex を付与済みで、ここはその残りを補う
+      for (const img of Array.from(container.querySelectorAll('img'))) {
+        if (img.closest('a')) continue
+        img.tabIndex = 0
+      }
+    })
   })
 
   // marked/DOMPurifyを動的ロード
@@ -61,6 +83,7 @@
     // リンククリックハンドラを登録
     if (previewSection) {
       previewSection.addEventListener('click', handleClick)
+      previewSection.addEventListener('keydown', handleKeydown)
     }
   })
 
@@ -220,11 +243,20 @@
     }
   }
 
-  // プレビュー内のリンククリックを処理
+  // プレビュー内のリンククリックと画像クリックを処理
   async function handleClick(event: MouseEvent) {
     const target = event.target as HTMLElement
     const anchor = target.closest('a')
-    if (!anchor) return
+    if (!anchor) {
+      // リンク無しの画像単体はライトボックスで原寸表示する（#358。振り分けは click-resolve）。
+      // リンク付き画像（a > img）は既存のリンク処理を優先するため対象外
+      const hit = resolvePreviewImageClick(target)
+      if (hit) {
+        event.preventDefault()
+        openLightbox(hit.src, hit.alt)
+      }
+      return
+    }
 
     const href = anchor.getAttribute('href')
     if (!href) return
@@ -246,11 +278,30 @@
     }
   }
 
+  // プレビュー画像のキーボード操作（ライブラリ側の Enter/Space と対称）。
+  // リンク付き画像・空 src は click-resolve が対象外にするため開かない
+  function handleKeydown(event: KeyboardEvent) {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    const target = event.target as HTMLElement
+    const hit = resolvePreviewImageClick(target)
+    if (hit) {
+      event.preventDefault()
+      openLightbox(hit.src, hit.alt)
+    }
+  }
+
   onDestroy(() => {
     if (previewSection) {
       previewSection.removeEventListener('click', handleClick)
+      previewSection.removeEventListener('keydown', handleKeydown)
     }
-    // プレビュー破棄時に Blob URL を全て解放する（リーク防止）
+    // プレビュー破棄時に Blob URL を全て解放する（リーク防止）。
+    // 解放後に開きっぱなしだと失効 URL の残像になるため、自前解決の表示中は畳む
+    // （#358 レビュー q1）。他所（メディアライブラリ等）由来の blob: 表示中は
+    // 巻き添えで閉じないよう、自 resolver の所有判定を使う（#358 レビュー n1）
+    if (lightboxState.value.show && mediaResolver.hasBlobUrl(lightboxState.value.src)) {
+      closeLightbox()
+    }
     mediaResolver.revokeAll()
   })
 </script>
@@ -413,6 +464,17 @@
   .preview-content :global(img) {
     max-width: 100%;
     height: auto;
+    cursor: zoom-in;
+  }
+
+  .preview-content :global(img:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* リンク付き画像（a > img）は拡大しないためリンクのカーソルに戻す（#358 レビュー n2） */
+  .preview-content :global(a img) {
+    cursor: pointer;
   }
 
   .preview-content :global(hr) {

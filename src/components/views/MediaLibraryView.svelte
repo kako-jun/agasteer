@@ -18,7 +18,14 @@
   import { resolveMedia } from '../../lib/api/media'
   import { formatMediaSize } from '../../lib/api/media/library'
   import { createMediaLibraryController } from '../../lib/media/library-controller.svelte'
-  import { confirmAsync, showPushToast } from '../../lib/ui'
+  import { shouldCloseLightboxAfterDelete } from '../../lib/media/lightbox-close'
+  import {
+    confirmAsync,
+    showPushToast,
+    openLightbox,
+    closeLightbox,
+    lightboxState,
+  } from '../../lib/ui'
   import { leaves, archiveLeaves, isArchiveLoaded, offlineLeafStore } from '../../lib/stores'
   import LeafSpinner from '../icons/LeafSpinner.svelte'
   import ArrowLeftIcon from '../icons/ArrowLeftIcon.svelte'
@@ -86,9 +93,34 @@
     void controller.load()
   })
 
+  /**
+   * 削除実行時にライトボックスが同一 src を表示中なら閉じる（#358。判定は lightbox-close）。
+   * revoke 済み URL の残像を出さないためのもので、削除失敗時（thumbUrls に
+   * 残る）や別画像表示中は閉じない
+   */
+  async function handleDeleteWithLightbox(asset: MediaAsset) {
+    const thumbUrl = controller.thumbUrls[asset.rawUrl]
+    await controller.handleDelete(asset)
+    if (
+      shouldCloseLightboxAfterDelete(thumbUrl, controller.thumbUrls, asset.rawUrl, {
+        show: lightboxState.value.show,
+        src: lightboxState.value.src,
+      })
+    ) {
+      closeLightbox()
+    }
+  }
+
   onDestroy(() => {
     observer?.disconnect()
     observer = null
+    // dispose で全 Blob URL を revoke するため、表示中があれば先に畳む（#358 レビュー q1）
+    if (
+      lightboxState.value.show &&
+      Object.values(controller.thumbUrls).includes(lightboxState.value.src)
+    ) {
+      closeLightbox()
+    }
     controller.dispose()
   })
 </script>
@@ -132,7 +164,22 @@
           <div class="media-card">
             <div class="media-thumb">
               {#if controller.kindOf(asset) === 'image' && controller.thumbUrls[asset.rawUrl]}
-                <img src={controller.thumbUrls[asset.rawUrl]} alt={asset.name} />
+                <div
+                  class="media-thumb-zoomable"
+                  role="button"
+                  tabindex="0"
+                  aria-label={`${$_('media.lightbox.open')}: ${asset.name}`}
+                  title={$_('media.lightbox.open')}
+                  onclick={() => openLightbox(controller.thumbUrls[asset.rawUrl], asset.name)}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      openLightbox(controller.thumbUrls[asset.rawUrl], asset.name)
+                    }
+                  }}
+                >
+                  <img src={controller.thumbUrls[asset.rawUrl]} alt={asset.name} />
+                </div>
               {:else if controller.kindOf(asset) === 'image'}
                 <div class="media-thumb-placeholder" use:thumbObserve={asset}>
                   <span class="media-ext">{controller.extLabel(asset)}</span>
@@ -156,7 +203,7 @@
             </div>
             <button
               class="media-delete"
-              onclick={() => controller.handleDelete(asset)}
+              onclick={() => handleDeleteWithLightbox(asset)}
               disabled={controller.deletingPath === asset.path}
               title={$_('media.library.delete')}
               aria-label={$_('media.library.delete')}
@@ -302,6 +349,18 @@
     height: 100%;
     object-fit: cover;
     display: block;
+  }
+
+  /* 解決済み画像のクリック領域（#358）。未解決・非画像は対象外のまま */
+  .media-thumb-zoomable {
+    width: 100%;
+    height: 100%;
+    cursor: zoom-in;
+  }
+
+  .media-thumb-zoomable:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   .media-thumb-placeholder {
