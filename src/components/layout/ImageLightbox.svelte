@@ -2,12 +2,34 @@
   import { onDestroy } from 'svelte'
   import { _ } from '../../lib/i18n'
   import { lightboxState, closeLightbox } from '../../lib/ui/lightbox.svelte'
+  import { modalState } from '../../lib/ui/ui.svelte'
+
+  let closeButtonEl = $state<HTMLButtonElement | null>(null)
+  let previouslyFocused: HTMLElement | null = null
 
   // 画像の読み込み失敗表示。src が差し替わったらリセットする
   let loadFailed = $state(false)
   $effect(() => {
     void lightboxState.value.src
     loadFailed = false
+  })
+
+  // 開時に閉じるボタンへフォーカスを移し、閉時に開く前の要素へ復帰する。
+  // トラップは window keydown の Tab ハンドリングが担う（Modal の prompt
+  // フォーカスと同型に、DOM 反映後の次タスクで移す）
+  $effect(() => {
+    if (!lightboxState.value.show) return
+    previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const id = setTimeout(() => {
+      closeButtonEl?.focus()
+    }, 0)
+    return () => {
+      clearTimeout(id)
+      const target = previouslyFocused
+      previouslyFocused = null
+      if (target?.isConnected) target.focus()
+    }
   })
 
   // 表示中は背面スクロールをロックし、閉じたら（例外時も）必ず復元する
@@ -30,9 +52,37 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (!lightboxState.value.show) return
+    // Modal（z-index 1000）がライトボックス（900）より前面にある間は、
+    // Esc・Tab ともライトボックス側で処理しない（前面モーダルを優先する）
+    if (modalState.value.show) return
     if (e.key === 'Escape') {
       e.preventDefault()
       closeLightbox()
+      return
+    }
+    if (e.key === 'Tab') {
+      const overlayEl =
+        closeButtonEl?.closest('.lightbox-overlay') ?? document.querySelector('.lightbox-overlay')
+      if (!(overlayEl instanceof HTMLElement)) return
+      const focusables = Array.from(
+        overlayEl.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      )
+      if (focusables.length === 0) return
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      const active = document.activeElement
+      if (!overlayEl.contains(active)) {
+        e.preventDefault()
+        first.focus()
+      } else if (e.shiftKey && active === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault()
+        first.focus()
+      }
     }
   }
 </script>
@@ -52,6 +102,7 @@
     aria-label={$_('common.close')}
   >
     <button
+      bind:this={closeButtonEl}
       class="lightbox-close"
       onclick={closeLightbox}
       aria-label={$_('common.close')}

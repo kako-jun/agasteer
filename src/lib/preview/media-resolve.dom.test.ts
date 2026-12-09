@@ -150,6 +150,8 @@ describe('apply: 対象検出と差し替え', () => {
     const img = container.querySelector('img')
     expect(img?.getAttribute('src')).toBe('blob:agasteer/1')
     expect(img?.alt).toBe('写真テスト')
+    // キーボードでも開けるようフォーカス可能にする（#358 S4）
+    expect(img?.tabIndex).toBe(0)
   })
 
   it('S3: a×zip の解決成功で <a download> になりラベルを引き継ぐ（ラベル空はファイル名フォールバック）', async () => {

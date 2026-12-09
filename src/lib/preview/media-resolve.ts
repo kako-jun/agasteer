@@ -168,6 +168,9 @@ export function createPreviewMediaResolver(): PreviewMediaResolver {
         const img = document.createElement('img')
         img.src = blobUrl
         img.alt = target.label
+        // プレビュー画像をキーボードでも開けるようにする（ライブラリ側と対称。
+        // Enter/Space の処理は PreviewView の keydown 委譲が担う）
+        img.tabIndex = 0
         return img
       }
       case 'video': {

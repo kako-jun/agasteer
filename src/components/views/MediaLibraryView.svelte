@@ -168,7 +168,7 @@
                   class="media-thumb-zoomable"
                   role="button"
                   tabindex="0"
-                  aria-label={$_('media.lightbox.open')}
+                  aria-label={`${$_('media.lightbox.open')}: ${asset.name}`}
                   title={$_('media.lightbox.open')}
                   onclick={() => openLightbox(controller.thumbUrls[asset.rawUrl], asset.name)}
                   onkeydown={(e) => {

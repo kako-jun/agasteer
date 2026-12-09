@@ -137,6 +137,7 @@ agasteer/
 │   │   │   ├── Breadcrumbs.svelte       # パンくずリスト（ワールド切替UI含む）
 │   │   │   ├── Footer.svelte            # フッター
 │   │   │   ├── Header.svelte            # ヘッダー
+│   │   │   ├── ImageLightbox.svelte     # 画像ライトボックス（#358、z-index 900・Esc/フォーカストラップ）
 │   │   │   ├── InstallBanner.svelte     # PWAインストールバナー
 │   │   │   ├── Loading.svelte           # ローディング表示
 │   │   │   ├── Modal.svelte             # 確認/アラートダイアログ
@@ -252,6 +253,7 @@ agasteer/
 │   │   │       ├── en.json              # 英語翻訳
 │   │   │       └── ja.json              # 日本語翻訳
 │   │   ├── media/                        # (api/media/ とは別) メディアライブラリ画面のUI状態コントローラ
+│   │   │   ├── lightbox-close.ts        # #358 削除時にライトボックスを閉じる判定（純粋）
 │   │   │   └── library-controller.svelte.ts # #250 loading/assets/削除等の状態・副作用を切り出し
 │   │   ├── navigation/
 │   │   │   ├── navigation.ts            # ナビゲーション状態の型（Pane, NavigationState等）
@@ -259,6 +261,7 @@ agasteer/
 │   │   │   ├── drag-drop.ts             # ドラッグ&ドロップヘルパー
 │   │   │   └── index.ts                 # ナビゲーション関連エクスポート
 │   │   ├── preview/                      # プレビュー機能のロジック
+│   │   │   ├── click-resolve.ts         # プレビュー内クリック対象から拡大対象画像を判定（#358、リンク内・空srcは対象外）
 │   │   │   └── media-resolve.ts         # 添付メディアの表示解決（Blob URL差し替え、#244）
 │   │   ├── stores/                       # 状態管理モジュール（#300で関心ごとに分割）
 │   │   │   ├── stores.svelte.ts         # 分割後の re-export 互換バレル（直接importしている既存コード用）
@@ -296,6 +299,7 @@ agasteer/
 │   │   │   ├── icons.ts                 # Pull/PushアイコンSVG文字列
 │   │   │   ├── ui.svelte.ts             # Pull トースト・モーダル状態管理（push は re-export）
 │   │   │   ├── push-toast.svelte.ts     # Push トーストのペーシング状態機械（#238）
+│   │   │   ├── lightbox.svelte.ts       # 画像ライトボックスの表示状態（#358）
 │   │   │   └── index.ts                 # UI関連エクスポート
 │   │   ├── utils/
 │   │   │   ├── utils.ts                 # 共通ユーティリティ（ユニーク名生成等）
@@ -479,12 +483,14 @@ agasteer/
 
 **メディアライブラリUI状態（`media/` — `api/media/` とは別物）:**
 
+- `media/lightbox-close.ts`: メディア削除時にライトボックスを閉じるかの純粋判定（#358。同一 src 表示中のみ true）
 - `media/library-controller.svelte.ts`: メディアライブラリ画面のコントローラ（#250）。`MediaLibraryView.svelte` にインラインだった状態機械（loading/loaded/error・assets・thumbUrls・deletingPath）と副作用（一覧取得・削除・サムネイル解決・Blob URLライフサイクル）を切り出したもの。IntersectionObserverのDOM配線・確認ダイアログ本体・グリッド描画はSvelte側に残す
 
 **メディア添付 UI（#243）:**
 
 - `editor/media-attach.ts`: エディタ添付の共通ロジック。ファイル取り出し（paste/drop/ファイル選択）・挿入記法の組み立て（画像=`![]()`/他=`[]()`）・CodeMirror `domEventHandlers` の生成・添付編成（最適化 → uploadMedia[enqueue で即返る] → **背景アップロードを待つ前に挿入** → 終端トーストは `uploadDone` 解決後、#247）。挿入が背景待ちの前に走るため、直後の editorView 破棄でも挿入が消えない。Svelte 側（MarkdownEditor/EditorFooter）は insert/notify コールバックの薄い配線のみ
 - `utils/image-optimize.ts`: 添付画像の自動最適化（最大辺2048px縮小 + WebP再エンコード。設定 `mediaOptimizeImages` 既定ON）。gif/svg/非画像は無変換。uploadMedia に渡す前に適用するため、ハッシュ・raw URL は最適化後の内容で確定する。寸法計算・対象判定は純粋関数として分離
+- `preview/click-resolve.ts`: プレビュー画像クリック/Enter/Space の拡大対象判定（#358。リンク内画像・空 src は null）
 - `preview/media-resolve.ts`: プレビューでの添付メディア表示解決（#244）。sanitize 済み DOM から `parseRawMediaUrl` 受理の URL だけを検出し、`resolveMedia`（pending → cache → 認証 fetch）の実体を Blob URL 化して `<img>`/`<video>`/`<audio>`/`<a download>` に差し替え。URL→Blob URL の Map で重複排除し、破棄時に revoke。純粋関数（種別判定・MIME・ファイル名）と副作用（解決・DOM 差し替え）を分離
 
 **エディタ拡張（editor/）:**
@@ -531,6 +537,7 @@ CodeMirrorの拡張ロジックをDOM非依存の形に分離し、node環境の
 - `ui/breadcrumbs.ts`: パンくずリスト生成
 - `ui/scroll-sync.ts`: 左右ペインで同じリーフを開いている場合のスクロール同期
 - `ui/icons.ts`: Pull/PushアイコンのSVG文字列
+- `ui/lightbox.svelte.ts`: 画像ライトボックスの表示状態（#358。`openLightbox`/`closeLightbox`。描画は `layout/ImageLightbox.svelte`）
 - `ui/ui.svelte.ts`: Pull トースト・モーダル状態管理（Push トーストは `push-toast.svelte.ts` を同名 re-export し公開 API 不変）
 - `ui/push-toast.svelte.ts`: Push トーストのペーシング状態機械（カウントダウン・単調減少ガード・MIN_HOLD キュー、#238）
 

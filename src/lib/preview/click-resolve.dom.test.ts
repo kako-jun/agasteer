@@ -64,6 +64,20 @@ describe('resolvePreviewImageClick (#358 s3)', () => {
     expect(resolvePreviewImageClick(div)).toBeNull()
   })
 
+  it('空 src（currentSrc・src とも空）は対象外（null）', () => {
+    const div = document.createElement('div')
+    const img = imgIn(div, { alt: 'photo' })
+    Object.defineProperty(img, 'currentSrc', { value: '', configurable: true })
+    expect(resolvePreviewImageClick(img)).toBeNull()
+  })
+
+  it('src 属性が空文字の画像は対象外（null）', () => {
+    const div = document.createElement('div')
+    const img = imgIn(div, { src: '', alt: 'photo' })
+    Object.defineProperty(img, 'currentSrc', { value: '', configurable: true })
+    expect(resolvePreviewImageClick(img)).toBeNull()
+  })
+
   it('画像のないリンクのクリックは対象外（null・リンク処理に委ねる）', () => {
     const div = document.createElement('div')
     const a = document.createElement('a')

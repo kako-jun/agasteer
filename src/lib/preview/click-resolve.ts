@@ -23,5 +23,11 @@ export function resolvePreviewImageClick(target: HTMLElement): PreviewImageClick
   if (target.closest('a')) return null
   const img = target.closest('img')
   if (!img) return null
-  return { src: img.currentSrc || img.src, alt: img.alt }
+  // 空 src は対象外。`img.src` プロパティは src 属性が空でも文書 URL に
+  // 解決されてしまうため、属性の有無でも判定する（srcset 由来の
+  // currentSrc がある場合はそちらを優先して生かす）
+  if (!img.currentSrc && !img.getAttribute('src')) return null
+  const src = img.currentSrc || img.src
+  if (!src) return null
+  return { src, alt: img.alt }
 }
