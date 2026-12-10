@@ -1,7 +1,8 @@
-// #360 T37: stale 判定が取れなかった（check_failed）ために Push を中止するとき、
-// 利用者に出すエラー文言を選ぶ。以前は中止せずに下流の送信へ流し、送信側が出す
-// 「トークンが無効です」「リポジトリが見つかりません」「LIMIT BREAK!」を見せていた。
-// 中止にしてもこれらの文言が変わらないよう、判定結果の HTTP ステータスから同じものを選ぶ。
+// #360 T37: stale 判定が取れなかった（check_failed）ために手動 Push を中止するとき、
+// 利用者に出すエラー文言とコードを選ぶ。以前は中止せずに下流の送信（pushAllWithTreeAPI）へ流し、
+// 送信側が同じ原因で返す文言とコードを見せていた。GitHub の挙動が変わる範囲を最小にするため、
+// 中止しても同じ原因には同じ文言・コード・HTTP ステータスを出す（割り当ては送信側のものに揃える。
+// 一致は stale-check-failure.parity.test.ts が旧送信側の出力との比較で固定している）。
 import type { Settings } from '../types'
 import type { RateLimitInfo } from '../api/github/rate-limit'
 import { validateGitHubSettings } from '../api/github/http'
@@ -15,10 +16,10 @@ export interface StaleCheckFailureMessage {
   httpStatus?: number
 }
 
-/** Push 前のリモート確認が取れず中止した（原因不明）。executePush の E-5001〜E-5002 の続き */
+/** 原因を特定できない（判定結果が想定外の形）ときの中止。executePush の E-5001〜E-5002 の続き */
 export const PUSH_ABORTED_ERROR_CODE = 'E-5003'
 
-/** 判定できないが、原因の分からない（ネットワーク断など）ときの文言 */
+/** 原因を特定できないときの文言 */
 export const PUSH_ABORTED_CHECK_FAILED_KEY = 'toast.pushAbortedCheckFailed'
 
 export function describeStaleCheckFailure(
@@ -32,32 +33,29 @@ export function describeStaleCheckFailure(
     rateLimitInfo?: RateLimitInfo
   }
   const httpStatus = r.httpStatus
-  // レート制限（GitHub は 403＋制限ヘッダ、GitLab は 429）。旧実装の Push は repo = E-1001、ref = E-1003
+  const ref = r.stage === 'ref'
+  // レート制限（GitHub は 403＋制限ヘッダ、GitLab は 429）
   if (r.rateLimitInfo?.isRateLimited) {
     return {
       messageKey: 'github.rateLimited',
       rateLimitInfo: r.rateLimitInfo,
-      errorCode: r.stage === 'ref' ? 'E-1003' : 'E-1001',
+      errorCode: ref ? 'E-1003' : 'E-1001',
       httpStatus,
     }
   }
   if (r.status === 'settings_invalid') {
     const validation = validateGitHubSettings(settings)
-    return {
-      messageKey: validation.errorKey ?? 'github.tokenNotSet',
-      errorCode: PUSH_ABORTED_ERROR_CODE,
-    }
+    return { messageKey: validation.errorKey || 'github.networkError', errorCode: 'E-1018' }
   }
-  // トークン無効は接続テストと同じ E-3002、リポ無しは Pull と同じ E-2001
-  if (r.status === 'auth_error') {
-    return { messageKey: 'github.invalidToken', errorCode: 'E-3002', httpStatus }
+  // HTTP 応答が返った失敗（401・403・404・5xx のすべて）: リポ取得 E-1002、ブランチ取得 E-1005
+  if ((r.status === 'auth_error' || r.status === 'network_error') && httpStatus !== undefined) {
+    return ref
+      ? { messageKey: 'github.branchFetchFailed', errorCode: 'E-1005', httpStatus }
+      : { messageKey: 'github.repoFetchFailed', errorCode: 'E-1002', httpStatus }
   }
-  if (r.status === 'network_error' && httpStatus === 404) {
-    return { messageKey: 'github.repoNotFound', errorCode: 'E-2001', httpStatus }
+  // 通信例外（応答なし）
+  if (r.status === 'network_error') {
+    return { messageKey: 'github.networkError', errorCode: 'E-1017' }
   }
-  return {
-    messageKey: PUSH_ABORTED_CHECK_FAILED_KEY,
-    errorCode: PUSH_ABORTED_ERROR_CODE,
-    httpStatus,
-  }
+  return { messageKey: PUSH_ABORTED_CHECK_FAILED_KEY, errorCode: PUSH_ABORTED_ERROR_CODE }
 }

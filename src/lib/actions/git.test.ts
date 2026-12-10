@@ -875,7 +875,7 @@ describe('pushToGitHub preflight rescue / unattended (#235)', () => {
     expect(mocks.executePush).not.toHaveBeenCalled()
     expect(mocks.choiceAsync).not.toHaveBeenCalled()
     expect(mocks.showPushCompletionToast).toHaveBeenCalledExactlyOnceWith(
-      'toast.pushAbortedCheckFailed',
+      'github.networkError',
       'error'
     )
     expect(stores.isPushing.value).toBe(false)
@@ -883,32 +883,36 @@ describe('pushToGitHub preflight rescue / unattended (#235)', () => {
   })
 
   it.each([
-    ['auth_error（401）', { status: 'auth_error', httpStatus: 401 }, 'github.invalidToken'],
-    ['リポ 404', { status: 'network_error', httpStatus: 404 }, 'github.repoNotFound'],
-    ['トークン未設定', { status: 'settings_invalid' }, 'github.tokenNotSet'],
-    ['ネットワーク断', { status: 'network_error' }, 'toast.pushAbortedCheckFailed'],
-  ])('手動 Push の中止の文言: %s', async (_n, reason, key) => {
+    [
+      'リポ取得 401',
+      { status: 'auth_error', httpStatus: 401, stage: 'repo' },
+      'github.repoFetchFailed (E-1002/401)',
+    ],
+    [
+      'リポ取得 404',
+      { status: 'network_error', httpStatus: 404, stage: 'repo' },
+      'github.repoFetchFailed (E-1002/404)',
+    ],
+    [
+      'ブランチ取得 403',
+      { status: 'auth_error', httpStatus: 403, stage: 'ref' },
+      'github.branchFetchFailed (E-1005/403)',
+    ],
+    ['トークン未設定', { status: 'settings_invalid' }, 'github.tokenNotSet (E-1018)'],
+    ['通信例外', { status: 'network_error' }, 'github.networkError (E-1017)'],
+    ['想定外の形', 'x', 'toast.pushAbortedCheckFailed (E-5003)'],
+  ])('手動 Push の中止の文言（旧送信側と同じ割り当て）: %s', async (_n, reason, text) => {
     const actual =
       await vi.importActual<typeof import('../api/sync-handlers')>('../api/sync-handlers')
     mocks.translateGitHubMessage.mockImplementationOnce(actual.translateGitHubMessage)
     stores.settings.value = {
       ...stores.settings.value,
-      token: reason.status === 'settings_invalid' ? '' : 'token',
+      token: (reason as { status?: string }).status === 'settings_invalid' ? '' : 'token',
     }
     mocks.executeStaleCheck.mockResolvedValue({ status: 'check_failed', reason })
     await pushToGitHub()
     expect(mocks.executePush).not.toHaveBeenCalled()
-    // エラーコードと HTTP ステータスは旧実装と同じ原因に同じものを付ける（バグ報告の切り分け用）
-    const code = {
-      'github.invalidToken': 'E-3002/401',
-      'github.repoNotFound': 'E-2001/404',
-      'github.tokenNotSet': 'E-5003',
-      'toast.pushAbortedCheckFailed': 'E-5003',
-    }[key]
-    expect(mocks.showPushCompletionToast).toHaveBeenCalledExactlyOnceWith(
-      `${key} (${code})`,
-      'error'
-    )
+    expect(mocks.showPushCompletionToast).toHaveBeenCalledExactlyOnceWith(text, 'error')
   })
 
   it('手動 Push の中止の文言: レート制限（403＋制限ヘッダ・429）は github.rateLimited 系', async () => {

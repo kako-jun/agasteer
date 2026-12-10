@@ -1,8 +1,8 @@
-import type { RateLimitInfo } from './api/github/rate-limit'
 /**
  * 型定義
  * アプリケーション全体で使用される型を定義
  */
+import type { RateLimitInfo } from './api/github/rate-limit'
 
 export type UUID = string
 
@@ -138,13 +138,13 @@ export type FetchPushCountResult =
   | { status: 'auth_error' } // 認証エラー（401/403）
   | { status: 'network_error'; error?: unknown } // ネットワークエラー
 
+/** 失敗した段階（リポの取得 / ブランチ先頭の取得）。中止時のエラーコードの出し分けに使う（#360 T37） */
+export type HeadShaStage = 'repo' | 'ref'
+
 /**
  * リモートHEAD commit SHA取得の結果
  * stale検出用（pushCountではなくcommit SHAで比較）
  */
-/** 失敗した段階（リポの取得 / ブランチ先頭の取得）。中止時のエラーコードの出し分けに使う（#360 T37） */
-export type HeadShaStage = 'repo' | 'ref'
-
 export type FetchHeadShaResult =
   | { status: 'success'; commitSha: string }
   | { status: 'empty_repository' }
