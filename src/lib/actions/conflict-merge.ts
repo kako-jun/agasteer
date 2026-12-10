@@ -44,7 +44,12 @@ import {
 } from '../data'
 import { getLocalCompleteness } from '../stores/local-completeness'
 import { loadArchiveCacheIntoMemory } from '../archive-cache'
-import { fetchRemoteHeadSha, fetchCommitSnapshot, type WorldData } from '../api'
+import {
+  fetchRemoteHeadSha,
+  fetchCommitSnapshot,
+  type CommitSnapshotResult,
+  type WorldData,
+} from '../api'
 import { calculateGitBlobSha } from '../api/github/sha'
 import { isLeafSaveable, isNoteSaveable, PRIORITY_LEAF_ID, PRIORITY_LEAF_NAME } from '../utils'
 import {
@@ -121,7 +126,8 @@ export interface MergePlan {
   overwritten: number
   /** 反映で手元の内容が変わる（リモートから取り込むものがある） */
   changesLocal: boolean
-  baseSha: string
+  /** 比較の基準のコミット。一度も同期していない端末（空のリモートを Pull 済み）は null＝空を基準にした（#360 T38） */
+  baseSha: string | null
   remoteSha: string
   /** 比較に使ったローカルの内容（適用直前の変化検出用） */
   localFingerprint: string
@@ -186,6 +192,11 @@ function snapshotReason(reason: string, side: 'base' | 'remote'): MergeUnavailab
     default:
       return side === 'base' ? 'baseUnavailable' : 'remoteUnavailable'
   }
+}
+
+/** 空のリモートを表す基準（ノート・リーフなし、既定の metadata）。一度も同期していない端末の比較に使う（#360 T38） */
+function emptyWorldData(): WorldData {
+  return { notes: [], leaves: [], metadata: { version: 1, notes: {}, leaves: {}, pushCount: 0 } }
 }
 
 function priorityBadgeKey(meta: Metadata | undefined): string {
@@ -260,8 +271,20 @@ async function analyze(
   }
   const baseSha =
     staleResult.status === 'stale' ? staleResult.localCommitSha : lastKnownCommitSha.value
-  if (!baseSha) return { status: 'unavailable', reason: 'baseUnavailable' }
-  const remoteSha = staleResult.status === 'stale' ? staleResult.remoteCommitSha : baseSha
+  // #360 T38: 一度も同期していない（SHA が null）stale でも、手元が完全（null のまま完全になるのは
+  // 空のリポの Pull 成功だけ）なら、基準は「空」と分かっている。空を基準に比べる
+  // （これが無いと、手元のノートをリモートへ足す道が無くなる）。完全でなければ基準が無い扱い。
+  // 前提: 「SHA が null のまま complete」になるのは、空のリポの Pull 成功だけ（Push の成功と、
+  // 中身のあるリポの Pull は SHA を入れる）。この前提が破れても（例: 実は基準が空でなかった）、
+  // 起きるのは「リモートの削除が手元に反映されず、手元の項目が残る」だけで、手元・リモートの
+  // データは失われない（手元にあるものは常に残し、基準が空なので手元の削除も起きない）
+  const emptyBase =
+    !baseSha && staleResult.status === 'stale' && getLocalCompleteness() === 'complete'
+  if (!baseSha && !emptyBase) return { status: 'unavailable', reason: 'baseUnavailable' }
+  let remoteSha: string
+  if (staleResult.status === 'stale') remoteSha = staleResult.remoteCommitSha
+  else if (baseSha) remoteSha = baseSha
+  else return { status: 'unavailable', reason: 'baseUnavailable' }
 
   try {
     // 欠けは削除として確認できるが、途中の Pull の内容には基準より新しい本文が混ざる。
@@ -293,11 +316,21 @@ async function analyze(
       })
     )
     const includeArchive = local.archive !== undefined
-    const base = await fetchCommitSnapshot(settings, baseSha, {
-      includeArchive,
-      contentCache,
-      signal,
-    })
+    // baseSha が無いのは emptyBase のときだけ（上で、それ以外は判定不能にしている）
+    const base: CommitSnapshotResult = !baseSha
+      ? {
+          status: 'success',
+          // 空の基準にはコミットが無い。この値は使われない（plan.baseSha には null を入れる）
+          commitSha: '',
+          home: emptyWorldData(),
+          archive: includeArchive ? emptyWorldData() : undefined,
+          hasUntrackedEntries: false,
+        }
+      : await fetchCommitSnapshot(settings, baseSha, {
+          includeArchive,
+          contentCache,
+          signal,
+        })
     if (base.status === 'error') {
       return { status: 'unavailable', reason: snapshotReason(base.reason, 'base') }
     }

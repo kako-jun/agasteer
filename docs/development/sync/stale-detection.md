@@ -22,7 +22,7 @@ Pull成功後およびPush成功後に更新される。
 
 **判定ロジック:**
 
-- `lastKnownCommitSha === null` → まだ一度もPull/Pushしていない → up_to_date
+- `lastKnownCommitSha === null`（`''` も同じ扱い）で、リモートに中身がある → まだ一度も同期していない → **stale**（`localCommitSha: null`）。Push の前にまず Pull（#360 T38）。リモートが空なら下の「空リポジトリの扱い」で up_to_date
 - `remoteCommitSha !== lastKnownCommitSha` → stale（リモートに新しい変更がある）
 - `remoteCommitSha === lastKnownCommitSha` → 最新（Pushして問題なし）
 
@@ -33,6 +33,15 @@ Pull成功後およびPush成功後に更新される。
 **空リポジトリの扱い:**
 
 Refs APIが404/409を返す場合は`empty_repository`として`up_to_date`を返します。空リポジトリの場合は初回Pullで正常に処理されます。
+
+**一度も同期していない（SHA が null）端末の扱い（#360 T38）:**
+
+SHA が null のまま Push まで届くのは、空のリポジトリを Pull しただけで、まだ一度も Push していない端末だけです（初回接続・リポ切替・旧版からの移行は、Pull が先に走って SHA が入ります）。この端末は「空と同期済み」なので、次のように扱います。
+
+- リモートが空のまま: `up_to_date`。最初の Push は今までどおり通る
+- リモートに中身がある（他の端末が先に Push した）: `stale`（`localCommitSha: null`）。定期判定・Pull・Push のどれでも見落とさない。手元がきれいなら自動 Pull、変更があれば赤バッジ
+- 手動 Push で stale になったとき: 手元が完全（`complete`）なら、**空を基準にした3方向比較**で自動マージする（双方が足したものは両方残り、同じ名前のノートだけが競合）。完全でない、または自動マージできないときは、ダイアログに「Push で上書き」を出さず、Pull かキャンセルだけ（本文は `modal.neverSynced`）
+- 突然 Push できなくなる端末は無い（空のリモートへの最初の Push は変わらない。完全でない端末は元から確認を経てからしか送れない）
 
 ### Push時の確認フロー
 

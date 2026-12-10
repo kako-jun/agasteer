@@ -433,6 +433,7 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 | `complete`               | 聞かずに送る                       | 確認（従来どおり。自動マージあり）    | 中止（エラー表示。#360 T37） |
 | `incomplete` / `unknown` | 確認（`pushLocalMaybeIncomplete`） | 確認 1 回（従来の文言、二重にしない） | 中止（エラー表示。#360 T37） |
 
+- `stale` のうち `localCommitSha` が null（一度も同期していない。#360 T38）は、確認の選択肢から「Push で上書き」を外す（Pull / キャンセル、本文は `modal.neverSynced`）。`complete` なら先に空を基準にした自動マージを試す
 - 確認の選択: Pull でリモートを取得 → Pull の完了後に Push をやり直す（成功すれば `complete` になり聞かれない）。Pull が失敗・キャンセルなら
   やり直した Push がまた確認を出す。Push で上書き → そのまま送る。キャンセル（モーダル外クリックも）→ 何も変わらない
 - 自動マージは `incomplete` / `unknown` を許さない（`localIncomplete` / `completenessUnknown`）ので、この経路でマージ反映にはならない
@@ -476,6 +477,9 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 - **リモートが進んでいない（`up_to_date`）とき**（起動時の未 Push 確認など）も比較を通す。base とリモートはどちらも
   `lastKnownCommitSha` のコミットになり、ローカルの変更だけが取り込まれる（反映でベースラインがそのコミットに揃う）。
   `lastKnownCommitSha` が無い（一度も同期していない）なら `baseUnavailable`
+- **一度も同期していない（stale・`localCommitSha: null`）とき**（#360 T38）: 手元が `complete`（null のまま complete になるのは空のリポの Pull 成功だけ）なら、
+  基準を「空」（ノート・リーフなし、既定の metadata、アーカイブも空）として比べる。基準のコミットは読まず、リモートだけ読む（`plan.baseSha` は null）。
+  `complete` でなければ `baseUnavailable`。自動マージできないときのダイアログは、どの経路でも Pull / キャンセルの 2 択（`resolveConflict` が Push を外す）
 
 ### base の取り方
 

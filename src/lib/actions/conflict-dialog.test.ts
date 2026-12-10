@@ -177,6 +177,38 @@ describe('showConflictDialog', () => {
     expect(body).toContain('remoteSha=?')
   })
 
+  it('#360 T38: 一度も同期していない stale は専用の本文で、Push を出さない（disablePush）', async () => {
+    await showConflictDialog({
+      kind: 'stale-push',
+      staleResult: { status: 'stale', localCommitSha: null, remoteCommitSha: 'ccccccccdd' },
+      localPushCount: 0,
+      settings,
+      disablePush: true,
+    })
+    const [body, options] = mocks.choiceAsync.mock.calls[0]
+    expect(body).toContain('modal.neverSynced')
+    expect(body).not.toContain('modal.staleEdit\n')
+    // 未同期のとき「ローカル: null」の診断行は出さない（リモートの push 数の取得もしない）
+    expect(body).not.toContain('localSha=')
+    expect(body).not.toContain('modal.staleEditDiagnostic')
+    expect(mocks.fetchRemotePushCount).not.toHaveBeenCalled()
+    expect(options.map((o: { value: string }) => o.value)).toEqual(['pull', 'cancel'])
+  })
+
+  it('#360 T38: push-hang でも、一度も同期していなければ neverSynced の本文で Push を出さない', async () => {
+    await showConflictDialog({
+      kind: 'push-hang',
+      staleResult: { status: 'stale', localCommitSha: null, remoteCommitSha: 'ccccccccdd' },
+      localPushCount: 0,
+      settings,
+      disablePush: true,
+    })
+    const [body, options] = mocks.choiceAsync.mock.calls[0]
+    expect(body).toContain('modal.neverSynced')
+    expect(body).not.toContain('modal.pushHangRecovery')
+    expect(options.map((o: { value: string }) => o.value)).toEqual(['pull', 'cancel'])
+  })
+
   it('localCommitSha が null のときは "null" 文字列で表示する', async () => {
     lastKnownCommitSha.value = null
 
