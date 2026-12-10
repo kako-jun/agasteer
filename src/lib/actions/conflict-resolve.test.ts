@@ -258,12 +258,69 @@ describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => 
     )
 
     it.each(DIRTY)(
-      '%s: 比較し直しで比較できなければ、従来どおり pull（全部上書き）',
+      '%s: 競合を見せたのに比べ直しで比較できなくなったら、全部上書きに落とさず mergeFailed（手元を残す）',
       async (kind) => {
-        arrange({ status: 'unavailable', reason: 'baseUnavailable' })
+        for (const reason of ['rateLimited', 'timeout', 'remoteUnavailable', 'failed']) {
+          vi.clearAllMocks()
+          arrange({ status: 'unavailable', reason })
+          expect(await run(kind)).toBe('mergeFailed')
+          expect(mocks.applyConflictMerge).not.toHaveBeenCalled()
+          expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(
+            'modal.pullOverwriteUnavailable',
+            'error'
+          )
+        }
+      }
+    )
+
+    it.each(DIRTY)(
+      '%s: 反映前に変わって比べ直したら比較できなくなった場合も、mergeFailed',
+      async (kind) => {
+        arrange()
+        mocks.analyzeConflictMerge.mockImplementation(async (_s, _set, opts) =>
+          opts?.preferRemote
+            ? mocks.analyzeConflictMerge.mock.calls.filter((c) => c[2]?.preferRemote).length === 1
+              ? { status: 'mergeable', plan: partialPlan }
+              : { status: 'unavailable', reason: 'rateLimited' }
+            : conflicts
+        )
+        mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'remote' })
+        expect(await run(kind)).toBe('mergeFailed')
+        expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(
+          'modal.pullOverwriteUnavailable',
+          'error'
+        )
+      }
+    )
+
+    it.each(DIRTY)(
+      '%s: ダイアログ自体が判定不能（全部上書きと伝えた）なら、比べ直しが判定不能でも pull（全部上書き）',
+      async (kind) => {
+        mocks.analyzeConflictMerge.mockResolvedValue({
+          status: 'unavailable',
+          reason: 'baseUnavailable',
+        })
+        mocks.choiceAsync.mockResolvedValueOnce('pull')
         expect(await run(kind)).toBe('pull')
         expect(mocks.applyConflictMerge).not.toHaveBeenCalled()
         expect(mocks.toast).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each(DIRTY)(
+      '%s: 試行上限（keepsChanging）で出したダイアログからの選択も、比較不能なら全部上書きに落とさない',
+      async (kind) => {
+        changesForever()
+        mocks.executeStaleCheck.mockResolvedValue(stale)
+        let preferCalls = 0
+        mocks.analyzeConflictMerge.mockImplementation(async (_s, _set, opts) =>
+          opts?.preferRemote
+            ? ++preferCalls && { status: 'unavailable', reason: 'timeout' }
+            : mergeable
+        )
+        mocks.choiceAsync.mockResolvedValueOnce('pull')
+        expect(await run(kind)).toBe('mergeFailed')
+        expect(mocks.toast).toHaveBeenCalledWith('modal.pullOverwriteUnavailable', 'error')
       }
     )
 

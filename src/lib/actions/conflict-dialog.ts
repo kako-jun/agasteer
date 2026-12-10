@@ -130,6 +130,8 @@ function overwriteScopeNote(
 ): string {
   if (kind !== 'pull-dirty' && kind !== 'startup-dirty') return ''
   if (merge?.status === 'conflicts') return '\n' + $_('modal.pullKeepsRest')
+  // 試行上限（keepsChanging）は、範囲を言い切れないので添えない
+  if (merge?.status === 'unavailable' && merge.reason === 'keepsChanging') return ''
   if (merge?.status === 'unavailable') return '\n' + $_('modal.pullOverwritesAll')
   return ''
 }

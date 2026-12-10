@@ -553,6 +553,15 @@ describe('#360 T27: 「Pull で上書き」の範囲の説明', () => {
     }
   )
 
+  it.each(['pull-dirty', 'startup-dirty'] as const)(
+    '%s: 試行上限（keepsChanging）のときは、全部上書きとも重なった箇所だけとも言わない',
+    async (kind) => {
+      const body = await show(kind, { status: 'unavailable', reason: 'keepsChanging' })
+      expect(body).not.toContain('modal.pullOverwritesAll')
+      expect(body).not.toContain('modal.pullKeepsRest')
+    }
+  )
+
   it('stale-push には添えない（1回目のダイアログは変えない）', async () => {
     const body = await show('stale-push', { status: 'conflicts', conflicts: [] })
     expect(body).not.toContain('modal.pullKeepsRest')
