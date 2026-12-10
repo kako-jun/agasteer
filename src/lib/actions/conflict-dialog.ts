@@ -108,15 +108,19 @@ async function buildDiagnostic(
   return $_('modal.staleEditDiagnostic', { values })
 }
 
+function isNeverSynced(staleResult: StaleCheckResult | undefined): boolean {
+  return staleResult?.status === 'stale' && staleResult.localCommitSha === null
+}
+
 function bodyKey(kind: ConflictDialogKind, staleResult: StaleCheckResult | undefined): string {
+  // #360 T38: 一度も同期していなければ、経路によらず「まず Pull」の案内にする（Push は出さない）
+  if ((kind === 'stale-push' || kind === 'push-hang') && isNeverSynced(staleResult)) {
+    return 'modal.neverSynced'
+  }
   switch (kind) {
     case 'stale-push':
       // #332 B: リモートが進んでいない（stale でない）のに出るのは、端末の内容が完全か分からないとき
-      if (staleResult?.status === 'stale') {
-        // #360 T38: 一度も同期していない端末は、上書きではなく「まず Pull」の案内にする
-        return staleResult.localCommitSha === null ? 'modal.neverSynced' : 'modal.staleEdit'
-      }
-      return 'modal.pushLocalMaybeIncomplete'
+      return staleResult?.status === 'stale' ? 'modal.staleEdit' : 'modal.pushLocalMaybeIncomplete'
     case 'pull-dirty':
       return 'modal.unsavedChangesChoice'
     case 'startup-dirty':
@@ -307,7 +311,11 @@ export async function showConflictDialog(
   const disablePush = params.disablePush === true
   const $_ = get(_)
 
-  const diagnostic = await buildDiagnostic(staleResult, settings, localPushCount, $_)
+  // #360 T38: 一度も同期していない（ローカルの SHA が null）ときは診断欄を出さない
+  // （「ローカル: null」は意味が無く、本文の neverSynced が状況を説明する）
+  const diagnostic = isNeverSynced(staleResult)
+    ? ''
+    : await buildDiagnostic(staleResult, settings, localPushCount, $_)
   // #321: 3方向比較の結果（マージ可能 / 競合の一覧 / 判定できない理由）
   const mergeInfo = params.merge ? describeMergeAnalysis(params.merge, $_) : undefined
   // 自動マージできない理由を先頭に置く。経路ごとの説明（Pull で失われる等）より先に、

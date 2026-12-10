@@ -602,6 +602,19 @@ describe('全経路対応・保存の整合（追加分）', () => {
       expect(analysis.plan.home.merged.notes.map((n) => n.id)).toEqual(['n2'])
     })
 
+    it('前提が破れて基準が実は空でなくても、手元の項目は消えない（リモートの削除が反映されないだけ）', async () => {
+      // 手元に X がある。リモートに X は無い（本来なら削除かもしれないが、空基準では手元の追加に見える）
+      setLocal(world([note('n1', 'X')], [leaf('a', 'n1', 'Todo', 'mine')]))
+      const remote = world([note('n2', 'Y')], [leaf('b', 'n2', 'Memo', 'theirs')], 1)
+      mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+        snapshot(sha, remote)
+      )
+      const analysis = await analyzeConflictMerge(neverSynced, settings)
+      expect(analysis.status).toBe('mergeable')
+      if (analysis.status !== 'mergeable') return
+      expect(analysis.plan.home.merged.notes.map((n) => n.name).sort()).toEqual(['X', 'Y'])
+    })
+
     it('リモートの読み出し失敗は判定不能（remoteUnavailable）', async () => {
       setLocal(baseWorld())
       mocks.fetchCommitSnapshot.mockResolvedValue({ status: 'error', reason: 'notFound' })

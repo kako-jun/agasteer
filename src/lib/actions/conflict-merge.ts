@@ -259,11 +259,18 @@ async function analyze(
     staleResult.status === 'stale' ? staleResult.localCommitSha : lastKnownCommitSha.value
   // #360 T38: 一度も同期していない（SHA が null）stale でも、手元が完全（null のまま完全になるのは
   // 空のリポの Pull 成功だけ）なら、基準は「空」と分かっている。空を基準に比べる
-  // （これが無いと、手元のノートをリモートへ足す道が無くなる）。完全でなければ基準が無い扱い
+  // （これが無いと、手元のノートをリモートへ足す道が無くなる）。完全でなければ基準が無い扱い。
+  // 前提: 「SHA が null のまま complete」になるのは、空のリポの Pull 成功だけ（Push の成功と、
+  // 中身のあるリポの Pull は SHA を入れる）。この前提が破れても（例: 実は基準が空でなかった）、
+  // 起きるのは「リモートの削除が手元に反映されず、手元の項目が残る」だけで、手元・リモートの
+  // データは失われない（手元にあるものは常に残し、基準が空なので手元の削除も起きない）
   const emptyBase =
     !baseSha && staleResult.status === 'stale' && getLocalCompleteness() === 'complete'
   if (!baseSha && !emptyBase) return { status: 'unavailable', reason: 'baseUnavailable' }
-  const remoteSha = staleResult.status === 'stale' ? staleResult.remoteCommitSha : baseSha!
+  let remoteSha: string
+  if (staleResult.status === 'stale') remoteSha = staleResult.remoteCommitSha
+  else if (baseSha) remoteSha = baseSha
+  else return { status: 'unavailable', reason: 'baseUnavailable' }
 
   try {
     // 欠けは削除として確認できるが、途中の Pull の内容には基準より新しい本文が混ざる。
@@ -295,15 +302,17 @@ async function analyze(
       })
     )
     const includeArchive = local.archive !== undefined
-    const base: CommitSnapshotResult = emptyBase
+    // baseSha が無いのは emptyBase のときだけ（上で、それ以外は判定不能にしている）
+    const base: CommitSnapshotResult = !baseSha
       ? {
           status: 'success',
+          // 空の基準にはコミットが無い。この値は使われない（plan.baseSha には null を入れる）
           commitSha: '',
           home: emptyWorldData(),
           archive: includeArchive ? emptyWorldData() : undefined,
           hasUntrackedEntries: false,
         }
-      : await fetchCommitSnapshot(settings, baseSha!, {
+      : await fetchCommitSnapshot(settings, baseSha, {
           includeArchive,
           contentCache,
           signal,
