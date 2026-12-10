@@ -65,6 +65,7 @@
 | [future-plans.md](./future-plans.md)                         | 拡張計画、既知の課題                                      |
 | [gitlab-parity.md](./gitlab-parity.md)                       | GitHub / GitLab 機能対応表（#360、GitLab 対応の前提資料） |
 | [gitlab-wording-inventory.md](./gitlab-wording-inventory.md) | GitHub 限定に読める表記の洗い出し（#360）                 |
+| [test-matrix.md](./test-matrix.md)                           | 回帰テストの棚卸し（機能×テスト、競合の決定表）           |
 
 ### 履歴 ([history/](./history/))
 
