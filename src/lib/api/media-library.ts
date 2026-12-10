@@ -15,7 +15,6 @@ import type { Settings } from '../types'
 import {
   isMediaConfigured,
   fetchWithTimeout,
-  authHeaders,
   readJsonWithTimeout,
   collapseMediaHistory,
   extractMutationCommit,
@@ -23,6 +22,7 @@ import {
   boundIdb,
   type MediaErrorKind,
 } from './media'
+import { createHostingProvider } from './hosting'
 import { getMediaRepoFullName, buildRawMediaUrl } from './media/naming'
 import { mapTreeToMediaAssets, type MediaAsset } from './media/library'
 import { deleteCachedMedia, deletePendingMedia } from '../data/media-storage'
@@ -70,26 +70,15 @@ export async function listMediaAssets(settings: Settings): Promise<MediaListResu
   }
   const mediaRepo = getMediaRepoFullName(settings.repoName)
   try {
-    const res = await fetchWithTimeout(
-      `https://api.github.com/repos/${mediaRepo}/git/trees/HEAD`,
-      {
-        headers: authHeaders(settings),
-        cache: 'no-store',
-      },
-      MEDIA_API_TIMEOUT_MS
-    )
+    const provider = createHostingProvider(settings)
+    const treeReq = provider.getTree(mediaRepo, 'HEAD', {}, { cache: 'no-store' })
+    const res = await fetchWithTimeout(treeReq.url, treeReq.init, MEDIA_API_TIMEOUT_MS)
     if (res.status === 409) {
       return { ok: true, assets: [], truncated: false }
     }
     if (res.status === 404) {
-      const repoRes = await fetchWithTimeout(
-        `https://api.github.com/repos/${mediaRepo}`,
-        {
-          headers: authHeaders(settings),
-          cache: 'no-store',
-        },
-        MEDIA_API_TIMEOUT_MS
-      )
+      const repoReq = provider.getRepo(mediaRepo, { cache: 'no-store' })
+      const repoRes = await fetchWithTimeout(repoReq.url, repoReq.init, MEDIA_API_TIMEOUT_MS)
       if (repoRes.status === 404) {
         // リポ未作成 = まだ何も添付していない
         return { ok: true, assets: [], truncated: false }
@@ -135,22 +124,20 @@ export async function deleteMediaAsset(
   try {
     // #262: ユーザー起点の操作なのでチェーンは塞がないが、ストール時に
     // 削除ボタンが無期限にぶら下がらないよう同じ 30 秒で有限化する
-    const res = await fetchWithTimeout(
-      `https://api.github.com/repos/${mediaRepo}/contents/${encodeURIComponent(path)}`,
-      {
-        method: 'DELETE',
-        headers: { ...authHeaders(settings), 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: `Agasteer media delete: ${path}`,
-          sha,
-          committer: {
-            name: 'agasteer',
-            email: 'agasteer@users.noreply.github.com',
-          },
-        }),
-      },
-      MEDIA_API_TIMEOUT_MS
+    const deleteReq = createHostingProvider(settings).deleteContents(
+      mediaRepo,
+      path,
+      JSON.stringify({
+        message: `Agasteer media delete: ${path}`,
+        sha,
+        committer: {
+          name: 'agasteer',
+          email: 'agasteer@users.noreply.github.com',
+        },
+      }),
+      { encodePath: true }
     )
+    const res = await fetchWithTimeout(deleteReq.url, deleteReq.init, MEDIA_API_TIMEOUT_MS)
     if (!res.ok) {
       return { ok: false, errorKind: 'fetch_failed', httpStatus: res.status }
     }

@@ -23,7 +23,8 @@ import {
 import { validateMedia } from './media/validation'
 import { shouldCacheMediaSize, selectCacheEvictions } from './media/lru'
 import { MEDIA_API_TIMEOUT_MS, calcMediaPutTimeoutMs, boundIdb } from './media/timeouts'
-import { authHeaders, fetchWithTimeout, readJsonWithTimeout } from './media/http'
+import { createHostingProvider } from './hosting'
+import { fetchWithTimeout, readJsonWithTimeout } from './media/http'
 import {
   collapseMediaHistory,
   extractMutationCommit,
@@ -130,14 +131,9 @@ export async function ensureMediaRepo(
     return { ok: true }
   }
   try {
-    const repoRes = await fetchWithTimeout(
-      `https://api.github.com/repos/${mediaRepo}`,
-      {
-        headers: authHeaders(settings),
-        cache: 'no-store',
-      },
-      MEDIA_API_TIMEOUT_MS
-    )
+    const provider = createHostingProvider(settings)
+    const repoReq = provider.getRepo(mediaRepo, { cache: 'no-store' })
+    const repoRes = await fetchWithTimeout(repoReq.url, repoReq.init, MEDIA_API_TIMEOUT_MS)
     if (repoRes.ok) {
       ensuredMediaRepos.add(mediaRepo)
       // 本文読みは上限つき（チェーン経路で素の json() を待つと #252 の HOL 保証を破る）
@@ -150,21 +146,16 @@ export async function ensureMediaRepo(
     if (repoRes.status !== 404) {
       return { ok: false, errorKind: 'repo_unavailable', httpStatus: repoRes.status }
     }
-    const createRes = await fetchWithTimeout(
-      'https://api.github.com/user/repos',
-      {
-        method: 'POST',
-        headers: { ...authHeaders(settings), 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          // POST /user/repos の name は owner なしの短縮名
-          name: mediaRepo.slice(mediaRepo.indexOf('/') + 1),
-          private: true,
-          auto_init: true,
-          description: 'Agasteer media attachments',
-        }),
-      },
-      MEDIA_API_TIMEOUT_MS
+    const createReq = provider.createUserRepo(
+      JSON.stringify({
+        // POST /user/repos の name は owner なしの短縮名
+        name: mediaRepo.slice(mediaRepo.indexOf('/') + 1),
+        private: true,
+        auto_init: true,
+        description: 'Agasteer media attachments',
+      })
     )
+    const createRes = await fetchWithTimeout(createReq.url, createReq.init, MEDIA_API_TIMEOUT_MS)
     // 422 = name already exists（並行タブとの作成 race）→ 存在するので成功扱い
     if (createRes.ok || createRes.status === 422) {
       ensuredMediaRepos.add(mediaRepo)
@@ -281,7 +272,12 @@ async function uploadPendingItem(item: MediaPendingItem, settings: Settings): Pr
   if (!ensured.ok) {
     return false
   }
-  const contentsUrl = `https://api.github.com/repos/${parsed.repoFullName}/contents/${encodeURIComponent(parsed.path)}`
+  const provider = createHostingProvider(settings)
+  const existsOptions = {
+    encodePath: true,
+    cacheBust: true,
+    accept: 'application/vnd.github.object+json',
+  }
   try {
     // 内容アドレス dedup: ファイル名に内容ハッシュを含むため、同名が既にあれば同内容。
     // アップロード自体をスキップしてキューだけ掃除する。
@@ -289,13 +285,8 @@ async function uploadPendingItem(item: MediaPendingItem, settings: Settings): Pr
     // 既存ファイルに 403（too_large）を返すため、1MB 超のアイテムが永遠に
     // dedup できず pending に残り続ける（object は 1〜100MB でも 200 + content 空で返る）。
     // タイムアウトで中断した PUT がサーバ側では完了していた場合の回収経路でもある（#252）
-    const existsRes = await fetchWithTimeout(
-      `${contentsUrl}?t=${Date.now()}`,
-      {
-        headers: { ...authHeaders(settings), Accept: 'application/vnd.github.object+json' },
-      },
-      MEDIA_API_TIMEOUT_MS
-    )
+    const existsReq = provider.getContents(parsed.repoFullName, parsed.path, existsOptions)
+    const existsRes = await fetchWithTimeout(existsReq.url, existsReq.init, MEDIA_API_TIMEOUT_MS)
     if (!existsRes.ok && existsRes.status !== 404) {
       return false
     }
@@ -316,13 +307,12 @@ async function uploadPendingItem(item: MediaPendingItem, settings: Settings): Pr
       // false（pending 残置）→ リトライで回収され、アイテム自身も次回の
       // 存在チェック 200 で dedup される。#247 の直列化不変条件は
       // 「恒久ブロックしない」ためにこの限定的な劣化を受容する（#252）
+      const putReq = provider.putContents(parsed.repoFullName, parsed.path, body, {
+        encodePath: true,
+      })
       const putRes = await fetchWithTimeout(
-        contentsUrl,
-        {
-          method: 'PUT',
-          headers: { ...authHeaders(settings), 'Content-Type': 'application/json' },
-          body,
-        },
+        putReq.url,
+        putReq.init,
         calcMediaPutTimeoutMs(body.length)
       )
       // 422 = 同名パスが並行作成された race。同名=同内容なので成功扱い
@@ -356,14 +346,14 @@ async function uploadPendingItem(item: MediaPendingItem, settings: Settings): Pr
               // 見えなければ dequeue せず pending に残す（リトライが dedup 経由で
               // 再アップロードして自己修復する）。ここで黙って dequeue すると、
               // アップロード成功済みのファイルが誰にも再送されず消失し得る
+              const verifyReq = provider.getContents(
+                parsed.repoFullName,
+                parsed.path,
+                existsOptions
+              )
               const verifyRes = await fetchWithTimeout(
-                `${contentsUrl}?t=${Date.now()}`,
-                {
-                  headers: {
-                    ...authHeaders(settings),
-                    Accept: 'application/vnd.github.object+json',
-                  },
-                },
+                verifyReq.url,
+                verifyReq.init,
                 MEDIA_API_TIMEOUT_MS
               )
               if (verifyRes.status === 404) {
@@ -489,16 +479,11 @@ export async function fetchMedia(url: string, settings: Settings): Promise<Media
     // タイマーはヘッダ到着で解除されるため、100MB 級の本文ダウンロードは切られない
     // #264: parsed.branch は下記 URL に使わない（ref 未指定 = default branch 追従の
     // 構造的契約。詳細は上の関数 JSDoc）
-    const res = await fetchWithTimeout(
-      `https://api.github.com/repos/${parsed.repoFullName}/contents/${encodeURIComponent(parsed.path)}`,
-      {
-        headers: {
-          ...authHeaders(settings),
-          Accept: 'application/vnd.github.raw',
-        },
-      },
-      MEDIA_API_TIMEOUT_MS
-    )
+    const req = createHostingProvider(settings).getContents(parsed.repoFullName, parsed.path, {
+      encodePath: true,
+      raw: true,
+    })
+    const res = await fetchWithTimeout(req.url, req.init, MEDIA_API_TIMEOUT_MS)
     if (!res.ok) {
       return { ok: false, errorKind: 'fetch_failed', httpStatus: res.status }
     }

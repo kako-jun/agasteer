@@ -13,7 +13,8 @@
  */
 
 import type { Settings } from '../../types'
-import { authHeaders, fetchWithTimeout, readJsonWithTimeout } from './http'
+import { createHostingProvider } from '../hosting'
+import { fetchWithTimeout, readJsonWithTimeout } from './http'
 import { MEDIA_API_TIMEOUT_MS } from './timeouts'
 
 /**
@@ -74,19 +75,16 @@ export async function collapseMediaHistory(
 ): Promise<CollapseResult> {
   const branch = mediaDefaultBranches.get(repoFullName) ?? 'main'
   try {
-    const commitRes = await fetchWithTimeout(
-      `https://api.github.com/repos/${repoFullName}/git/commits`,
-      {
-        method: 'POST',
-        headers: { ...authHeaders(settings), 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: 'Agasteer media snapshot',
-          tree: treeSha,
-          parents: [],
-        }),
-      },
-      MEDIA_API_TIMEOUT_MS
+    const provider = createHostingProvider(settings)
+    const commitReq = provider.createCommit(
+      repoFullName,
+      JSON.stringify({
+        message: 'Agasteer media snapshot',
+        tree: treeSha,
+        parents: [],
+      })
     )
+    const commitRes = await fetchWithTimeout(commitReq.url, commitReq.init, MEDIA_API_TIMEOUT_MS)
     if (!commitRes.ok) {
       return 'failed'
     }
@@ -95,11 +93,8 @@ export async function collapseMediaHistory(
       return 'failed'
     }
     // HEAD が期待コミットのままか確認（並行変更の握り潰し防止）
-    const refRes = await fetchWithTimeout(
-      `https://api.github.com/repos/${repoFullName}/git/ref/heads/${branch}`,
-      { headers: authHeaders(settings), cache: 'no-store' },
-      MEDIA_API_TIMEOUT_MS
-    )
+    const refReq = provider.getRef(repoFullName, branch, { cache: 'no-store' })
+    const refRes = await fetchWithTimeout(refReq.url, refReq.init, MEDIA_API_TIMEOUT_MS)
     if (!refRes.ok) {
       return 'failed'
     }
@@ -109,15 +104,12 @@ export async function collapseMediaHistory(
     if (currentSha !== expectedHeadSha) {
       return 'skipped_head_moved'
     }
-    const patchRes = await fetchWithTimeout(
-      `https://api.github.com/repos/${repoFullName}/git/refs/heads/${branch}`,
-      {
-        method: 'PATCH',
-        headers: { ...authHeaders(settings), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sha: newSha, force: true }),
-      },
-      MEDIA_API_TIMEOUT_MS
+    const patchReq = provider.updateRef(
+      repoFullName,
+      branch,
+      JSON.stringify({ sha: newSha, force: true })
     )
+    const patchRes = await fetchWithTimeout(patchReq.url, patchReq.init, MEDIA_API_TIMEOUT_MS)
     return patchRes.ok ? 'collapsed' : 'failed'
   } catch (error) {
     console.warn('Media history collapse failed (history kept, will retry on next change):', error)

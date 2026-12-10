@@ -6,11 +6,12 @@
  */
 
 import type { Settings } from '../../types'
+import { createHostingProvider } from '../hosting'
 import { MEDIA_API_TIMEOUT_MS } from './timeouts'
 
-/** GitHub API の認証ヘッダ */
+/** ホスティング API の認証ヘッダ（#360: provider に委譲） */
 export function authHeaders(settings: Settings): Record<string, string> {
-  return { Authorization: `Bearer ${settings.token}` }
+  return createHostingProvider(settings).authHeaders()
 }
 
 /**
