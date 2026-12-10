@@ -168,6 +168,32 @@ describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => 
     }
   )
 
+  // T38 と T27 の整合: 基準が取れない（baseUnavailable）なら、衝突箇所が分からないので従来どおり全上書きの Pull
+  it.each(['pull-dirty', 'startup-dirty'] as const)(
+    '一度も同期していない stale × %s: 基準が無ければ「Pull で上書き」は従来どおり pull（全部上書き）',
+    async (kind) => {
+      const never: StaleCheckResult = {
+        status: 'stale',
+        localCommitSha: null,
+        remoteCommitSha: 'remote-sha',
+      }
+      mocks.executeStaleCheck.mockResolvedValue(never)
+      mocks.analyzeConflictMerge.mockResolvedValue({
+        status: 'unavailable',
+        reason: 'baseUnavailable',
+      })
+      mocks.choiceAsync.mockResolvedValue('pull')
+      const result = await resolveConflict({
+        kind,
+        staleResult: never,
+        localPushCount: 1,
+        settings,
+      })
+      expect(result).toBe('pull')
+      expect(values()).toEqual(['pull', 'cancel'])
+    }
+  )
+
   it('一度も同期していない stale でも、自動マージできれば反映する', async () => {
     expect(
       await resolveConflict({
