@@ -67,6 +67,50 @@ describe('GitHubProvider（#360: 従来と同じ URL・ヘッダのリクエス�
     })
   })
 
+  describe('extras の伝播', () => {
+    const signal = new AbortController().signal
+
+    it('getUser: contentType 付きで Content-Type も付く', () => {
+      expect(p.getUser({ contentType: true, cache: 'no-store' })).toEqual({
+        url: `${API}/user`,
+        init: { headers: AUTH_JSON, cache: 'no-store' },
+      })
+    })
+
+    it('getBlob / getCommit: cache・contentType が init に入る', () => {
+      const extras = { cache: 'no-store' as const, contentType: true }
+      expect(p.getBlob('o/r', 'def', extras).init).toEqual({
+        headers: AUTH_JSON,
+        cache: 'no-store',
+      })
+      expect(p.getCommit('o/r', 'abc', extras).init).toEqual({
+        headers: AUTH_JSON,
+        cache: 'no-store',
+      })
+    })
+
+    it('getTree: extras（cache・signal・contentType）が init に入る', () => {
+      expect(
+        p.getTree(
+          'o/r',
+          'abc',
+          { recursive: true },
+          { cache: 'no-store', signal, contentType: true }
+        )
+      ).toEqual({
+        url: `${API}/repos/o/r/git/trees/abc?recursive=1`,
+        init: { headers: AUTH_JSON, cache: 'no-store', signal },
+      })
+    })
+
+    it('putContents: cache と signal が init に入る', () => {
+      expect(p.putContents('o/r', 'p', '{}', { cache: 'no-store', signal })).toEqual({
+        url: `${API}/repos/o/r/contents/p`,
+        init: { method: 'PUT', headers: AUTH_JSON, body: '{}', cache: 'no-store', signal },
+      })
+    })
+  })
+
   describe('getContents', () => {
     it('既定はパスをそのまま連結し、クエリ・Accept なし', () => {
       expect(p.getContents('o/r', 'notes/a.md')).toEqual({
