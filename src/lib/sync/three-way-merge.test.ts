@@ -561,6 +561,34 @@ describe('mergeWorld: 並び順のレビュー指摘（#360 T13）', () => {
   })
 })
 
+describe('mergeWorld: 並び順の重複（#360 T13）', () => {
+  const n = (id: string, order: number) => note(id, id.toUpperCase(), { order })
+
+  it('手元とリモートが同じ order の新規項目を追加しても、重複を残さず手元を先にする', () => {
+    const base: WorldSnapshot = { notes: [n('a', 0), n('b', 1)], leaves: [] }
+    const local: WorldSnapshot = { notes: [n('a', 0), n('b', 1), n('e', 2)], leaves: [] }
+    const remote: WorldSnapshot = { notes: [n('a', 0), n('b', 1), n('d', 2)], leaves: [] }
+    const merged = mergeWorld(base, local, remote).merged!
+    expect(merged.notes.map((x) => x.id)).toEqual(['a', 'b', 'e', 'd'])
+    expect(merged.notes.map((x) => x.order)).toEqual([0, 1, 2, 3])
+  })
+
+  it('元から order が重複している項目は、別の並べ替えのあとも配列の順を保つ', () => {
+    // 基準: a0 b1 c1 d1（b・c・d が重複。配列の順は d, c, b）
+    const base: WorldSnapshot = {
+      notes: [n('a', 0), n('d', 1), n('c', 1), n('b', 1)],
+      leaves: [],
+    }
+    // 手元: a を最後へ（b/c/d の重複はそのまま）
+    const local: WorldSnapshot = {
+      notes: [n('d', 0), n('c', 0), n('b', 0), n('a', 1)],
+      leaves: [],
+    }
+    const merged = mergeWorld(base, local, base).merged!
+    expect(merged.notes.map((x) => x.id)).toEqual(['d', 'c', 'b', 'a'])
+  })
+})
+
 describe('worldOrderDiffers', () => {
   const n = (id: string, order: number) => note(id, id, { order })
   it('同じ並びなら false、入れ替わっていれば true、片側にしかない項目は無視', () => {

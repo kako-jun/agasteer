@@ -586,12 +586,17 @@ function reconcileOrder<T extends { id: string; order: number }>(
     else groups.set(key, [x])
   }
   // order 昇順（同値は配列の順）に並べた ID 列
-  const sequence = (xs: readonly T[], ids: ReadonlySet<string>) =>
+  // 並べ替えたかの判定では同順位を ID で決める（配列の並びは保存の都合で変わりうる）。
+  // 結果を作るとき（byIndex）は、元から重複していた項目の表示順（配列順）を保つため配列の順にする
+  const sequence = (xs: readonly T[], ids: ReadonlySet<string>, byIndex = false) =>
     xs
       .map((x, i) => ({ x, i }))
       .filter(({ x }) => ids.has(x.id))
-      // 同順位は ID で決める（配列の並びは保存の都合で変わりうる。順序の意味を持たない）
-      .sort((a, b) => a.x.order - b.x.order || (a.x.id < b.x.id ? -1 : a.x.id > b.x.id ? 1 : 0))
+      .sort(
+        (a, b) =>
+          a.x.order - b.x.order ||
+          (byIndex ? a.i - b.i : a.x.id < b.x.id ? -1 : a.x.id > b.x.id ? 1 : 0)
+      )
       .map(({ x }) => x.id)
   for (const [key, group] of groups) {
     const common = new Set(
@@ -606,13 +611,14 @@ function reconcileOrder<T extends { id: string; order: number }>(
     const baseSeq = sequence(base, common)
     const localSeq = sequence(local, common)
     if (baseSeq.length === localSeq.length && baseSeq.every((id, i) => id === localSeq[i])) {
-      // 手元は並べ替えていない。ただし手元で別の親から移してきた項目があると、リモートの項目と
-      // order が重なりうる（移動は末尾＝最大値＋1 で、リモートの追加と同じ値になる）。
+      // 手元は並べ替えていない。ただし手元で追加した・別の親から移してきた項目があると、リモートの項目と
+      // order が重なりうる（追加・移動は末尾の値で、リモートの追加と同じ値になる）。
       // 重なったときだけ、いまの並び（同値は手元の項目が先）のまま 0 から振り直す
       const movedIn = group.some((x) => {
         const b = baseMap.get(x.id)
         const l = localMap.get(x.id)
-        return b && l && parentOf(l) === key && parentOf(b) !== key
+        // 手元で追加した項目、または別の親から移してきた項目
+        return l && parentOf(l) === key && (!b || parentOf(b) !== key)
       })
       if (movedIn && new Set(group.map((x) => x.order)).size !== group.length) {
         group
@@ -640,7 +646,7 @@ function reconcileOrder<T extends { id: string; order: number }>(
       .filter(({ x }) => rest.has(x.id))
       .sort((a, b) => (a.r?.order ?? a.x.order) - (b.r?.order ?? b.x.order) || a.i - b.i)
       .map(({ x }) => x.id)
-    const finalIds = [...sequence(local, inLocal), ...restSeq]
+    const finalIds = [...sequence(local, inLocal, true), ...restSeq]
     finalIds.forEach((id, i) => {
       byId.get(id)!.order = i
     })
