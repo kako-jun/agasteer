@@ -112,7 +112,11 @@ function bodyKey(kind: ConflictDialogKind, staleResult: StaleCheckResult | undef
   switch (kind) {
     case 'stale-push':
       // #332 B: リモートが進んでいない（stale でない）のに出るのは、端末の内容が完全か分からないとき
-      return staleResult?.status === 'stale' ? 'modal.staleEdit' : 'modal.pushLocalMaybeIncomplete'
+      if (staleResult?.status === 'stale') {
+        // #360 T38: 一度も同期していない端末は、上書きではなく「まず Pull」の案内にする
+        return staleResult.localCommitSha === null ? 'modal.neverSynced' : 'modal.staleEdit'
+      }
+      return 'modal.pushLocalMaybeIncomplete'
     case 'pull-dirty':
       return 'modal.unsavedChangesChoice'
     case 'startup-dirty':

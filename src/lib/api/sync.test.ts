@@ -55,11 +55,18 @@ describe('checkStaleStatus: 一度も同期していない（SHA が null）', (
     expect(await checkStaleStatus(settings, null)).toEqual({ status: 'up_to_date' })
   })
 
-  // T38 の現状: 中身のあるリモートでも up_to_date になる（#360 T38 で stale に直す）
-  it('中身のあるリモートも up_to_date（今の挙動）', async () => {
-    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'b' })
-    expect(await checkStaleStatus(settings, null)).toEqual({ status: 'up_to_date' })
-  })
+  // 中身のあるリモートは stale（一度も同期していないので、Push の前にまず Pull が要る）
+  it.each([null, ''])(
+    '中身のあるリモート（SHA=%j）は stale、localCommitSha は null',
+    async (sha) => {
+      mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'b' })
+      expect(await checkStaleStatus(settings, sha)).toEqual({
+        status: 'stale',
+        remoteCommitSha: 'b',
+        localCommitSha: null,
+      })
+    }
+  )
 
   it('取得失敗は check_failed', async () => {
     mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'auth_error' })

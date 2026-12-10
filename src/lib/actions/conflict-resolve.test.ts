@@ -148,20 +148,41 @@ describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => 
     expect(values()).toEqual(['pull', 'cancel'])
   })
 
-  // #360 T38 の特性化: 一度も同期していない（stale・localCommitSha=null）でも、今は Push が出る
-  it('一度も同期していない stale でも、ダイアログに Push が出る（今の挙動）', async () => {
-    mocks.analyzeConflictMerge.mockResolvedValue({
-      status: 'unavailable',
-      reason: 'baseUnavailable',
-    })
+  // #360 T38: 一度も同期していない（stale・localCommitSha=null）なら、どの経路でも Push を出さない
+  it.each(KINDS)(
+    '一度も同期していない stale × %s: 自動で反映できないとき Push が出ない',
+    async (kind) => {
+      mocks.analyzeConflictMerge.mockResolvedValue({
+        status: 'unavailable',
+        reason: 'baseUnavailable',
+      })
+      mocks.choiceAsync.mockResolvedValue('push')
+      const result = await resolveConflict({
+        kind,
+        staleResult: { status: 'stale', localCommitSha: null, remoteCommitSha: 'remote-sha' },
+        localPushCount: 1,
+        settings,
+      })
+      expect(result).toBe('cancel')
+      expect(values()).toEqual(['pull', 'cancel'])
+    }
+  )
+
+  it('一度も同期していない stale でも、自動マージできれば反映する', async () => {
+    expect(
+      await resolveConflict({
+        kind: 'stale-push',
+        staleResult: { status: 'stale', localCommitSha: null, remoteCommitSha: 'remote-sha' },
+        localPushCount: 1,
+        settings,
+      })
+    ).toBe('merged')
+  })
+
+  it('同期済み（SHA あり）の stale は、今までどおり Push が出る', async () => {
+    mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
     mocks.choiceAsync.mockResolvedValue('push')
-    const result = await resolveConflict({
-      kind: 'stale-push',
-      staleResult: { status: 'stale', localCommitSha: null, remoteCommitSha: 'remote-sha' },
-      localPushCount: 1,
-      settings,
-    })
-    expect(result).toBe('push')
+    expect(await run('stale-push')).toBe('push')
     expect(values()).toEqual(['pull', 'push', 'cancel'])
   })
 

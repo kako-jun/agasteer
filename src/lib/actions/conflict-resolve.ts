@@ -107,9 +107,13 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
   lastNotifiedFailure = null
   // #360 T37: やり直した判定が check_failed（リモートの状態が取れない）なら、stale-push に
   // 「Push で上書き」を出さない（Push の入口の判定は通過済みなので、ここで塞がないと上書きできてしまう）
+  // #360 T38: 一度も同期していない（stale で localCommitSha が null）のに自動で反映できないときも
+  // 「Push で上書き」を出さない。リモートの中身を一度も見ていないので、まず Pull が先
+  const neverSynced = staleResult?.status === 'stale' && staleResult.localCommitSha === null
   const disablePush =
     params.disablePush === true ||
-    (params.kind === 'stale-push' && staleResult?.status === 'check_failed')
+    (params.kind === 'stale-push' && staleResult?.status === 'check_failed') ||
+    neverSynced
   const choice = await showConflictDialog({
     kind: params.kind,
     staleResult,

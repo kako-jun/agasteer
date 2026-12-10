@@ -177,6 +177,20 @@ describe('showConflictDialog', () => {
     expect(body).toContain('remoteSha=?')
   })
 
+  it('#360 T38: 一度も同期していない stale は専用の本文で、Push を出さない（disablePush）', async () => {
+    await showConflictDialog({
+      kind: 'stale-push',
+      staleResult: { status: 'stale', localCommitSha: null, remoteCommitSha: 'ccccccccdd' },
+      localPushCount: 0,
+      settings,
+      disablePush: true,
+    })
+    const [body, options] = mocks.choiceAsync.mock.calls[0]
+    expect(body).toContain('modal.neverSynced')
+    expect(body).not.toContain('modal.staleEdit\n')
+    expect(options.map((o: { value: string }) => o.value)).toEqual(['pull', 'cancel'])
+  })
+
   it('localCommitSha が null のときは "null" 文字列で表示する', async () => {
     lastKnownCommitSha.value = null
 

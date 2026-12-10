@@ -3048,6 +3048,38 @@ describe('手動 Push の欠けチェック (#332 B)', () => {
     expect(stores.isPushing.value).toBe(false)
   })
 
+  // #360 T38: 一度も同期していない（stale・localCommitSha=null）手動 Push は、Push を選べない
+  it.each([
+    ['完全', COMPLETE],
+    ['欠けうる', BROKEN],
+    ['完全性の記録なし', UNKNOWN],
+  ])(
+    '一度も同期していない stale × %s: 自動マージできなければ Pull かキャンセルだけ',
+    async (_n, state) => {
+      resetLocalCompleteness(state)
+      mocks.executeStaleCheck.mockResolvedValue({ ...STALE, localCommitSha: null })
+      mocks.choiceAsync.mockResolvedValue('push')
+
+      await pushToGitHub()
+
+      expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+      const [body, options] = mocks.choiceAsync.mock.calls[0]
+      expect(options.map((o: { value: string }) => o.value)).toEqual(['pull', 'cancel'])
+      expect(body).toContain('modal.neverSynced')
+      expect(mocks.executePush).not.toHaveBeenCalled()
+    }
+  )
+
+  it('空のリモート（up_to_date）への最初の Push は、完全な端末なら聞かずに送る', async () => {
+    stores.lastKnownCommitSha.value = null
+    mocks.executeStaleCheck.mockResolvedValue(UP)
+
+    await pushToGitHub()
+
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(mocks.executePush).toHaveBeenCalledTimes(1)
+  })
+
   // 完全な端末: 今までどおり（stale のときだけ確認、それ以外は聞かずに送る）
   it.each(checks)('完全な端末 × %s', async (_n, check) => {
     mocks.executeStaleCheck.mockResolvedValue(check)
