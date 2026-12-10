@@ -22,6 +22,7 @@
 - アプリ起動時のIndexedDB読み込みを廃止する（`loadNotes()`/`loadLeaves()`を起動シーケンスから削除）
 - 起動時は必ず最初にPullを実行し、GitHubから最新データを取得する
 - Pull成功時は毎回、IndexedDBを全削除してからGitHub由来のデータで全再構築する（前回終了時のIndexedDBデータは決して使われない）
+  - 例外（#360 T27）: 手元に未 Push の変更があるときの「Pull で上書き」は、3方向比較ができれば全削除せず、**衝突した項目だけ**をリモートの状態にして衝突していない手元の変更を残す（`resolveConflict` が反映し、Pull は完了扱い。本文は [push-pull.md](../sync/push-pull.md#pull-で上書きは衝突した範囲だけをリモートに360-t27)）。比較できないとき・手元に変更が無いときは、従来どおり全削除→全再構築。唯一の正は GitHub のままで、残るのは「リモートに対する未 Push の変更」（dirty）として扱われ、Push で初めて GitHub に入る
 - 初回Pullが完了するまで、画面にノート・リーフを表示しない（`isOperationsLocked = true`で操作をロック）
 - LocalStorage（設定情報）はGitHubに含まれない別ドメインとして明確に分離する
 
