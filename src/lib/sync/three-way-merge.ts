@@ -631,30 +631,41 @@ function mergeWorldCore(
  * - 本文が衝突したリーフは、行単位でなくリーフ単位でリモートの版にする（ダイアログが衝突を
  *   リーフごとに見せているので、選んだときに見えていた範囲と一致する）
  * - 項目をリモートの状態にすると、別の同名衝突などが新しく出ることがある。出なくなるまで、
- *   関わった項目を足して繰り返す。進まなくなったら全項目をリモートの状態にする
- *   （＝リモートそのもの。リモート自身には衝突が無いので、必ず終わる）
- * - `conflicts` は最初に見つかった衝突（ダイアログが見せた範囲）。件数の表示に使う
+ *   関わった項目（同名衝突の相手・親ノートなど）を足して繰り返す。関わった項目も置き換わるので、
+ *   衝突した項目に連動する項目（例: 削除されたノートに手元で足したリーフ）は残らない
+ * - 進まなくなったら、base と local にある全項目の ID をリモートの状態にする（フォールバック。
+ *   リモートにだけある項目は元から取り込まれているので、結果はリモートそのものになる）
+ * - リモート自身が構造不整合（3階層以上・存在しないノートを指すリーフなど）のときは、全項目を
+ *   リモートの状態にしても衝突が残り、解けない。その場合は `merged: null` を返す（呼び出し側は
+ *   手元を残して中止する）。反復は項目数で上限を設けるので、必ず終わる
+ * - `conflicts` は最初に見つかった衝突（ダイアログが見せた範囲）。件数の表示に使う。連動して
+ *   置き換わった項目は数えない
  */
 export function mergeWorldPreferRemote(
   base: WorldSnapshot,
   local: WorldSnapshot,
   remote: WorldSnapshot
-): { merged: WorldSnapshot; conflicts: MergeConflict[] } {
+): { merged: WorldSnapshot | null; conflicts: MergeConflict[] } {
   const remoteIds = new Set<string>()
+  const allIds = new Set(
+    [...base.notes, ...base.leaves, ...local.notes, ...local.leaves].map((x) => x.id)
+  )
   let first: MergeConflict[] | undefined
-  for (;;) {
+  let fellBack = false
+  // 1回ごとに remoteIds が増えるか、フォールバックに入る。項目数 + 余裕で必ず抜ける
+  for (let i = 0; i <= allIds.size + 2; i++) {
     const result = mergeWorldCore(base, local, remote, remoteIds)
     first ??= result.conflicts.map(({ ids: _ids, ...c }) => c)
     if (result.merged) return { merged: result.merged, conflicts: first }
+    if (fellBack) break
     const before = remoteIds.size
     for (const c of result.conflicts) for (const id of c.ids) remoteIds.add(id)
     if (remoteIds.size === before) {
-      // 進まない（想定外）: 全項目をリモートの状態にする
-      for (const x of [...base.notes, ...base.leaves, ...local.notes, ...local.leaves]) {
-        remoteIds.add(x.id)
-      }
+      for (const id of allIds) remoteIds.add(id)
+      fellBack = true
     }
   }
+  return { merged: null, conflicts: first ?? [] }
 }
 
 /**

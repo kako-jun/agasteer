@@ -1215,3 +1215,56 @@ describe('analyzeConflictMerge: preferRemote（Pull で上書き, #360 T27）', 
     expect(stores.lastKnownCommitSha.value).toBe('remote-sha')
   })
 })
+
+describe('analyzeConflictMerge: preferRemote とアーカイブ・不整合なリモート (#360 T27 レビュー)', () => {
+  const o1 = () => note('o1', 'Old')
+  const archBase = () => world([o1()], [leaf('x', 'o1', 'X', 'a\nb'), leaf('y', 'o1', 'Y', 'y0')])
+
+  function setupArchive(remoteArchive: ReturnType<typeof world>) {
+    const local = [leaf('x', 'o1', 'X', 'L1\nL2'), leaf('y', 'o1', 'Y', 'y local')]
+    mocks.loadArchiveNotes.mockResolvedValue([o1()])
+    mocks.loadArchiveLeaves.mockResolvedValue(local)
+    mocks.getArchiveBaseline.mockReturnValue({ notes: [o1()], leaves: local, exact: false })
+    setLocal(baseWorld())
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      snapshot(sha, baseWorld(), { archive: sha === 'base-sha' ? archBase() : remoteArchive })
+    )
+  }
+
+  it('アーカイブの衝突もリーフ単位でリモートに、衝突していないアーカイブの編集は残る', async () => {
+    setupArchive(world([o1()], [leaf('x', 'o1', 'X', 'R1\nR2'), leaf('y', 'o1', 'Y', 'y0')]))
+    const analysis = await analyzeConflictMerge(stale, settings, { preferRemote: true })
+    expect(analysis.status).toBe('mergeable')
+    if (analysis.status !== 'mergeable') return
+    const byId = new Map(analysis.plan.archive?.merged.leaves.map((l) => [l.id, l]))
+    expect(byId.get('x')?.content).toBe('R1\nR2')
+    expect(byId.get('y')?.content).toBe('y local')
+    expect(analysis.plan.overwritten).toBe(1)
+  })
+
+  it('リモートのアーカイブが構造不整合なら、手元を残して判定不能（failed）', async () => {
+    setupArchive(
+      world(
+        [o1()],
+        [leaf('x', 'o1', 'X', 'R1\nR2'), leaf('y', 'o1', 'Y', 'y0'), leaf('z', 'ghost', 'Z', 'z')]
+      )
+    )
+    expect(await analyzeConflictMerge(stale, settings, { preferRemote: true })).toEqual({
+      status: 'unavailable',
+      reason: 'failed',
+    })
+  })
+
+  it('リモートの home が構造不整合（深さ3）でも終わり、判定不能（failed）', async () => {
+    setLocal(baseWorld())
+    const remote = baseWorld()
+    remote.notes.push({ ...note('p', 'P'), parentId: 'n1' }, { ...note('q', 'Q'), parentId: 'p' })
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      sha === 'base-sha' ? snapshot('base-sha', baseWorld()) : snapshot('remote-sha', remote)
+    )
+    expect(await analyzeConflictMerge(stale, settings, { preferRemote: true })).toEqual({
+      status: 'unavailable',
+      reason: 'failed',
+    })
+  })
+})

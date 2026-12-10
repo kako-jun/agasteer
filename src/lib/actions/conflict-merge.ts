@@ -367,7 +367,10 @@ async function analyze(
     if (!preferRemote && (conflicts.length > 0 || !homeResult.merged)) {
       return { status: 'conflicts', conflicts }
     }
-    if (!homeResult.merged) return { status: 'unavailable', reason: 'failed' }
+    // preferRemote でも解けない（リモート自身が構造不整合）。手元を残して中止する
+    if (!homeResult.merged || (archiveResult && !archiveResult.merged)) {
+      return { status: 'unavailable', reason: 'failed' }
+    }
 
     const archiveMerged = archiveResult?.merged
     const changesLocal =

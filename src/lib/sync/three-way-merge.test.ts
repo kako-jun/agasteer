@@ -821,3 +821,35 @@ describe('mergeWorldPreferRemote', () => {
     expect(JSON.stringify([base, local, remote])).toBe(snap)
   })
 })
+
+// #360 T27 レビュー M1: リモート自身が構造不整合でも必ず終わる
+describe('mergeWorldPreferRemote: リモートが構造不整合でも終わる', () => {
+  it('深さ3（a→b→c）のリモート: 終わって merged は null', () => {
+    const base: WorldSnapshot = { notes: [note('a', 'A')], leaves: [] }
+    const remote: WorldSnapshot = {
+      notes: [note('a', 'A'), note('b', 'B', { parentId: 'a' }), note('c', 'C', { parentId: 'b' })],
+      leaves: [],
+    }
+    const r = mergeWorldPreferRemote(base, base, remote)
+    expect(r.merged).toBeNull()
+  })
+
+  it('存在しないノートを指す孤立リーフのリモート: 終わって merged は null', () => {
+    const base: WorldSnapshot = { notes: [note('n1', 'W')], leaves: [] }
+    const remote: WorldSnapshot = {
+      notes: [note('n1', 'W')],
+      leaves: [leaf('orphan', 'ghost', 'O', 'o')],
+    }
+    expect(mergeWorldPreferRemote(base, base, remote).merged).toBeNull()
+  })
+
+  it('不整合なリモートに加えて手元の衝突があっても終わる', () => {
+    const base: WorldSnapshot = { notes: [note('n1', 'W')], leaves: [leaf('x', 'n1', 'X', 'a')] }
+    const local: WorldSnapshot = JSON.parse(JSON.stringify(base))
+    local.leaves[0].content = 'L'
+    const remote: WorldSnapshot = JSON.parse(JSON.stringify(base))
+    remote.leaves[0].content = 'R'
+    remote.leaves.push(leaf('orphan', 'ghost', 'O', 'o'))
+    expect(mergeWorldPreferRemote(base, local, remote).merged).toBeNull()
+  })
+})
