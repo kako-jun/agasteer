@@ -1025,4 +1025,94 @@ describe('並べ替えだけの違いと isStructureDirty（#360 T13）', () => 
     await run(baseWorld(), remote)
     expect(stores.isStructureDirty.value).toBe(false)
   })
+
+  it('plan.home.remote の order は反映の前後で変わらない', async () => {
+    const remote = baseWorld()
+    remote.leaves[1].content = 'memo2'
+    setLocal(reordered())
+    remote.metadata = meta(4)
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      sha === 'base-sha' ? snapshot('base-sha', baseWorld()) : snapshot('remote-sha', remote)
+    )
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error('expected mergeable')
+    const before = JSON.stringify(analysis.plan.home.remote)
+    await applyConflictMerge(analysis.plan, settings)
+    expect(JSON.stringify(analysis.plan.home.remote)).toBe(before)
+    expect(analysis.plan.home.remote.leaves.map((l) => l.order)).toEqual([0, 0])
+  })
+
+  it('Push 後の再 Pull（リモートが手元と同じ並び）では dirty を立てない', async () => {
+    const remote = reordered()
+    remote.leaves[1].content = 'memo2'
+    await run(reordered(), remote)
+    expect(stores.isStructureDirty.value).toBe(false)
+  })
+
+  it('ノート階層・リモートの追加と削除を含んでも、手元の並びが残り dirty が立つ', async () => {
+    const mk = (extra: (w: ReturnType<typeof baseWorld>) => void) => {
+      const w = world(
+        [note('n1', 'Work'), { ...note('n2', 'Sub'), parentId: 'n1', order: 1 }],
+        [
+          leaf('a', 'n1', 'A', '1'),
+          { ...leaf('b', 'n1', 'B', '2'), order: 1 },
+          { ...leaf('c', 'n1', 'C', '3'), order: 2 },
+        ]
+      )
+      extra(w)
+      return w
+    }
+    const local = mk((w) => {
+      w.leaves = [w.leaves[2], w.leaves[0], w.leaves[1]].map((l, i) => ({ ...l, order: i }))
+    })
+    const remote = mk((w) => {
+      w.leaves = w.leaves.filter((l) => l.id !== 'b') // リモートで b を削除
+      w.leaves.push({ ...leaf('d', 'n1', 'D', '4'), order: 2 })
+    })
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      sha === 'base-sha'
+        ? snapshot(
+            'base-sha',
+            mk(() => {})
+          )
+        : snapshot('remote-sha', remote)
+    )
+    setLocal(local)
+    remote.metadata = meta(4)
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error('expected mergeable')
+    await applyConflictMerge(analysis.plan, settings)
+    expect(stores.leaves.value.map((l) => l.id)).toEqual(['c', 'a', 'd'])
+    expect(stores.leaves.value.map((l) => l.order)).toEqual([0, 1, 2])
+    expect(stores.isStructureDirty.value).toBe(true)
+  })
+
+  it('アーカイブ側だけを手元で並べ替えていても dirty が立つ', async () => {
+    setLocal(baseWorld())
+    stores.isArchiveLoaded.value = true
+    const x = { ...leaf('x', 'o1', 'X', 'x'), order: 0 }
+    const y = { ...leaf('y', 'o1', 'Y', 'y'), order: 1 }
+    const arch = [note('o1', 'Old')]
+    stores.archiveNotes.value = arch
+    stores.archiveLeaves.value = [
+      { ...x, order: 1 },
+      { ...y, order: 0 },
+    ]
+    mocks.getArchiveBaseline.mockReturnValue({ notes: arch, leaves: [x, y], exact: true })
+    const remote = baseWorld()
+    remote.leaves[1].content = 'memo2'
+    remote.metadata = meta(4)
+    const archiveAt = world(arch, [x, y])
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      snapshot(sha, sha === 'base-sha' ? baseWorld() : remote, { archive: archiveAt })
+    )
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error('expected mergeable')
+    await applyConflictMerge(analysis.plan, settings)
+    expect(stores.archiveLeaves.value.map((l) => l.id)).toEqual(['y', 'x'])
+    expect(stores.isStructureDirty.value).toBe(true)
+  })
 })

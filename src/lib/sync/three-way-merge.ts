@@ -539,6 +539,10 @@ export function mergeWorld(
   }
 
   if (conflicts.length === 0) {
+    // mergedNotes / mergedLeaves には local / remote の要素が参照のまま入っている。
+    // order を書き換える前に複製し、呼び出し元の base / local / remote（plan.home.remote 等）を壊さない
+    for (let i = 0; i < mergedNotes.length; i++) mergedNotes[i] = { ...mergedNotes[i] }
+    for (let i = 0; i < mergedLeaves.length; i++) mergedLeaves[i] = { ...mergedLeaves[i] }
     reconcileOrder(mergedNotes, base.notes, local.notes, remote.notes, (n) => n.parentId ?? '')
     reconcileOrder(mergedLeaves, base.leaves, local.leaves, remote.leaves, (l) => l.noteId)
   }
@@ -586,7 +590,8 @@ function reconcileOrder<T extends { id: string; order: number }>(
     xs
       .map((x, i) => ({ x, i }))
       .filter(({ x }) => ids.has(x.id))
-      .sort((a, b) => a.x.order - b.x.order || a.i - b.i)
+      // 同順位は ID で決める（配列の並びは保存の都合で変わりうる。順序の意味を持たない）
+      .sort((a, b) => a.x.order - b.x.order || (a.x.id < b.x.id ? -1 : a.x.id > b.x.id ? 1 : 0))
       .map(({ x }) => x.id)
   for (const [key, group] of groups) {
     const common = new Set(
@@ -600,7 +605,25 @@ function reconcileOrder<T extends { id: string; order: number }>(
     )
     const baseSeq = sequence(base, common)
     const localSeq = sequence(local, common)
-    if (baseSeq.length === localSeq.length && baseSeq.every((id, i) => id === localSeq[i])) continue
+    if (baseSeq.length === localSeq.length && baseSeq.every((id, i) => id === localSeq[i])) {
+      // 手元は並べ替えていない。ただし手元で別の親から移してきた項目があると、リモートの項目と
+      // order が重なりうる（移動は末尾＝最大値＋1 で、リモートの追加と同じ値になる）。
+      // 重なったときだけ、いまの並び（同値は手元の項目が先）のまま 0 から振り直す
+      const movedIn = group.some((x) => {
+        const b = baseMap.get(x.id)
+        const l = localMap.get(x.id)
+        return b && l && parentOf(l) === key && parentOf(b) !== key
+      })
+      if (movedIn && new Set(group.map((x) => x.order)).size !== group.length) {
+        group
+          .map((x, i) => ({ x, i }))
+          .sort((a, b) => a.x.order - b.x.order || a.i - b.i)
+          .forEach(({ x }, i) => {
+            x.order = i
+          })
+      }
+      continue
+    }
 
     const byId = new Map(group.map((x) => [x.id, x]))
     const inLocal = new Set(
@@ -627,6 +650,8 @@ function reconcileOrder<T extends { id: string; order: number }>(
 /**
  * マージ結果の並びがリモートと違うか（#360 T13）。親ごとに、双方にある項目の並びを比べる。
  * 手元の並べ替えをマージで残したとき、Push が必要（dirty）かの判定に使う。
+ * 同順位は ID で決める。項目の親が違う（手元の移動がマージ結果に残っている）場合も、
+ * 親ごとの並びが変わるので true になる（移動自体も Push が要るため問題ない）。
  */
 export function worldOrderDiffers(merged: WorldSnapshot, remote: WorldSnapshot): boolean {
   const differs = <T extends { id: string; order: number }>(
@@ -640,7 +665,7 @@ export function worldOrderDiffers(merged: WorldSnapshot, remote: WorldSnapshot):
       const groups = new Map<string, string[]>()
       xs.map((x, i) => ({ x, i }))
         .filter(({ x }) => other.has(x.id))
-        .sort((a, b) => a.x.order - b.x.order || a.i - b.i)
+        .sort((a, b) => a.x.order - b.x.order || (a.x.id < b.x.id ? -1 : a.x.id > b.x.id ? 1 : 0))
         .forEach(({ x }) => {
           const k = parentOf(x)
           const g = groups.get(k)

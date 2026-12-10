@@ -499,6 +499,68 @@ describe('mergeWorld: 並び順は手元が優先（#360 T13）', () => {
   })
 })
 
+describe('mergeWorld: 並び順のレビュー指摘（#360 T13）', () => {
+  const n = (id: string, order: number, extra: Partial<Note> = {}) =>
+    note(id, id.toUpperCase(), { order, ...extra })
+  const lf = (id: string, noteId: string, order: number) =>
+    leaf(id, noteId, id.toUpperCase(), '', { order })
+  const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x))
+
+  it('入力（local / remote）の order を書き換えない', () => {
+    const base: WorldSnapshot = { notes: [n('a', 0), n('b', 1), n('c', 2)], leaves: [] }
+    const local: WorldSnapshot = { notes: [n('a', 1), n('b', 0), n('c', 2)], leaves: [] }
+    const remote: WorldSnapshot = {
+      notes: [n('d', 0), n('a', 1), n('b', 2), n('c', 3)],
+      leaves: [],
+    }
+    const [lb, ll, lr] = [clone(base), clone(local), clone(remote)]
+    mergeWorld(base, local, remote)
+    expect([base, local, remote]).toEqual([lb, ll, lr])
+  })
+
+  it('基準に同順位があり、手元は配列の順だけ違う（値は同じ）なら、並べ替えとは見なさない', () => {
+    const base: WorldSnapshot = { notes: [n('a', 0), n('b', 0)], leaves: [] }
+    const local: WorldSnapshot = { notes: [n('b', 0), n('a', 0)], leaves: [] }
+    const remote: WorldSnapshot = { notes: [n('a', 1), n('b', 0)], leaves: [] }
+    const result = mergeWorld(base, local, remote)
+    // 手元は未変更扱い → リモートの順（b, a）
+    expect(result.merged!.notes.map((x) => x.id)).toEqual(['b', 'a'])
+    expect(worldOrderDiffers(result.merged!, remote)).toBe(false)
+  })
+
+  it('リモート増分の位置だけが差のときも並びは違う（dirty の対象）', () => {
+    const base: WorldSnapshot = { notes: [n('a', 0), n('b', 1), n('c', 2)], leaves: [] }
+    const local: WorldSnapshot = { notes: [n('a', 0), n('c', 1), n('b', 2)], leaves: [] }
+    const remote: WorldSnapshot = {
+      notes: [n('d', 0), n('a', 1), n('c', 2), n('b', 3)],
+      leaves: [],
+    }
+    const merged = mergeWorld(base, local, remote).merged!
+    expect(merged.notes.map((x) => x.id)).toEqual(['a', 'c', 'b', 'd'])
+    expect(worldOrderDiffers(merged, remote)).toBe(true)
+  })
+
+  it('手元で別の親から移してきたリーフの order がリモートの追加と重なっても、重複を残さない', () => {
+    const notes = [n('p', 0), n('q', 1)]
+    const base: WorldSnapshot = {
+      notes,
+      leaves: [lf('x', 'p', 0), lf('y', 'p', 1), lf('w', 'q', 0)],
+    }
+    const local: WorldSnapshot = {
+      notes,
+      leaves: [lf('x', 'p', 0), lf('y', 'p', 1), lf('w', 'p', 2)],
+    }
+    const remote: WorldSnapshot = {
+      notes,
+      leaves: [lf('x', 'p', 0), lf('y', 'p', 1), lf('w', 'q', 0), lf('v', 'p', 2)],
+    }
+    const result = mergeWorld(base, local, remote)
+    const inP = result.merged!.leaves.filter((l) => l.noteId === 'p')
+    expect(inP.map((l) => l.id)).toEqual(['x', 'y', 'w', 'v'])
+    expect(inP.map((l) => l.order)).toEqual([0, 1, 2, 3])
+  })
+})
+
 describe('worldOrderDiffers', () => {
   const n = (id: string, order: number) => note(id, id, { order })
   it('同じ並びなら false、入れ替わっていれば true、片側にしかない項目は無視', () => {
