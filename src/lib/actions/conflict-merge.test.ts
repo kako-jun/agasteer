@@ -550,6 +550,21 @@ describe('analyzeConflictMerge（レビュー指摘の追加分）', () => {
 })
 
 describe('全経路対応・保存の整合（追加分）', () => {
+  // #360 T38 の特性化: 基準が無い（一度も同期していない）stale は、端末の完全性によらず判定不能
+  it.each([
+    ['完全', { pulledOnce: true, cacheBroken: false }],
+    ['欠けうる', { pulledOnce: true, cacheBroken: true }],
+    ['記録なし', { pulledOnce: false, cacheBroken: false }],
+  ])('基準 SHA が null の stale × %s: baseUnavailable（今の挙動）', async (_n, state) => {
+    resetLocalCompleteness(state)
+    setLocal(baseWorld())
+    expect(await analyzeConflictMerge({ ...stale, localCommitSha: null }, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'baseUnavailable',
+    })
+    expect(mocks.fetchCommitSnapshot).not.toHaveBeenCalled()
+  })
+
   it('up_to_date（起動時の未 Push 確認など）は最後に同期したコミットを base とリモートの両方に使う', async () => {
     const local = baseWorld()
     local.leaves[1].content = 'local only'

@@ -148,6 +148,23 @@ describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => 
     expect(values()).toEqual(['pull', 'cancel'])
   })
 
+  // #360 T38 の特性化: 一度も同期していない（stale・localCommitSha=null）でも、今は Push が出る
+  it('一度も同期していない stale でも、ダイアログに Push が出る（今の挙動）', async () => {
+    mocks.analyzeConflictMerge.mockResolvedValue({
+      status: 'unavailable',
+      reason: 'baseUnavailable',
+    })
+    mocks.choiceAsync.mockResolvedValue('push')
+    const result = await resolveConflict({
+      kind: 'stale-push',
+      staleResult: { status: 'stale', localCommitSha: null, remoteCommitSha: 'remote-sha' },
+      localPushCount: 1,
+      settings,
+    })
+    expect(result).toBe('push')
+    expect(values()).toEqual(['pull', 'push', 'cancel'])
+  })
+
   it('やり直した比較が競合になれば、その結果でダイアログを出す', async () => {
     mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'local' })
     mocks.analyzeConflictMerge.mockResolvedValueOnce(mergeable).mockResolvedValueOnce(conflicts)
