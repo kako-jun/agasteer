@@ -198,11 +198,13 @@ export async function executePull(settings: Settings, options?: PullOptions): Pr
  *
  * ## 戻り値の状態
  * - stale: リモートに新しい変更あり（Push前にPullが必要）
- * - up_to_date: 最新状態（Pushして良い）
+ * - up_to_date: 最新状態（Pushして良い）。リモートが空のときもここ（最初のPushが通る）
+ *   一度も同期していない（lastKnownCommitShaがnull）のにリモートに中身があるときは
+ *   stale（localCommitSha: null）。Pushの前にまずPullする（#360 T38）
  * - check_failed: チェック失敗（設定不正、認証エラー、ネットワークエラー等）
  *
  * @param settings - GitHub設定
- * @param lastKnownCommitSha - 最後に同期した時点のcommit SHA
+ * @param lastKnownCommitSha - 最後に同期した時点のcommit SHA（一度も同期していなければnull）
  * @returns StaleCheckResult - 明確な状態を持つ結果オブジェクト
  */
 export async function checkStaleStatus(
@@ -220,7 +222,13 @@ export async function checkStaleStatus(
           localCommitSha: lastKnownCommitSha,
         }
       }
-      // lastKnownCommitShaがnull = まだ一度もPull/Pushしていない → staleとは言えない
+      if (!lastKnownCommitSha) {
+        // #360 T38: まだ一度も同期していない（SHA が null・空文字）のにリモートに中身がある。
+        // up_to_date にすると、中身を見ないまま Push して他の端末の変更を消しかねない。
+        // stale にして、まず Pull（または空を基準にした自動マージ）を通す。
+        // リモートが空（empty_repository）の最初の Push は下の分岐で今までどおり通る
+        return { status: 'stale', remoteCommitSha: result.commitSha, localCommitSha: null }
+      }
       return { status: 'up_to_date' }
 
     case 'empty_repository':

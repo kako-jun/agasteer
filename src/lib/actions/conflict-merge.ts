@@ -19,6 +19,7 @@ import {
   archiveNotes,
   archiveLeaves,
   archiveMetadata,
+  isStructureDirty,
   isArchiveLoaded,
   lastKnownCommitSha,
   lastPulledPushCount,
@@ -43,11 +44,18 @@ import {
 } from '../data'
 import { getLocalCompleteness } from '../stores/local-completeness'
 import { loadArchiveCacheIntoMemory } from '../archive-cache'
-import { fetchRemoteHeadSha, fetchCommitSnapshot, type WorldData } from '../api'
+import {
+  fetchRemoteHeadSha,
+  fetchCommitSnapshot,
+  type CommitSnapshotResult,
+  type WorldData,
+} from '../api'
 import { calculateGitBlobSha } from '../api/github/sha'
 import { isLeafSaveable, isNoteSaveable, PRIORITY_LEAF_ID, PRIORITY_LEAF_NAME } from '../utils'
 import {
   mergeWorld,
+  mergeWorldPreferRemote,
+  worldOrderDiffers,
   sameWorldContent,
   type MergeConflict,
   type WorldSnapshot,
@@ -105,10 +113,21 @@ interface WorldPlan {
   remote: WorldData
 }
 
+export interface AnalyzeOptions {
+  /**
+   * 「Pull で上書き」（#360 T27）。衝突した項目だけをリモートの状態にして、衝突として返さず
+   * マージ可能な計画にする。比較できない（unavailable）ときは従来どおり判定不能のまま
+   */
+  preferRemote?: boolean
+}
+
 export interface MergePlan {
+  /** preferRemote で、リモートの状態にした衝突の数（それ以外は 0） */
+  overwritten: number
   /** 反映で手元の内容が変わる（リモートから取り込むものがある） */
   changesLocal: boolean
-  baseSha: string
+  /** 比較の基準のコミット。一度も同期していない端末（空のリモートを Pull 済み）は null＝空を基準にした（#360 T38） */
+  baseSha: string | null
   remoteSha: string
   /** 比較に使ったローカルの内容（適用直前の変化検出用） */
   localFingerprint: string
@@ -175,6 +194,11 @@ function snapshotReason(reason: string, side: 'base' | 'remote'): MergeUnavailab
   }
 }
 
+/** 空のリモートを表す基準（ノート・リーフなし、既定の metadata）。一度も同期していない端末の比較に使う（#360 T38） */
+function emptyWorldData(): WorldData {
+  return { notes: [], leaves: [], metadata: { version: 1, notes: {}, leaves: {}, pushCount: 0 } }
+}
+
 function priorityBadgeKey(meta: Metadata | undefined): string {
   const p = meta?.leaves?.[PRIORITY_LEAF_ID]
   return `${p?.badgeIcon ?? ''}|${p?.badgeColor ?? ''}`
@@ -212,7 +236,8 @@ function mergeMetadata(
  */
 export async function analyzeConflictMerge(
   staleResult: StaleCheckResult | undefined,
-  settings: Settings
+  settings: Settings,
+  options: AnalyzeOptions = {}
 ): Promise<MergeAnalysis> {
   // 通信が返らないまま Push preflight のロックが解けない経路を作らない: 上限で打ち切り、
   // fetch 側が abort に応じない場合も race で必ず抜ける
@@ -225,7 +250,7 @@ export async function analyzeConflictMerge(
     }, MERGE_COMPARE_TIMEOUT_MS)
   })
   try {
-    return await Promise.race([analyze(staleResult, settings, controller.signal), timeout])
+    return await Promise.race([analyze(staleResult, settings, controller.signal, options), timeout])
   } finally {
     clearTimeout(timer)
   }
@@ -234,8 +259,10 @@ export async function analyzeConflictMerge(
 async function analyze(
   staleResult: StaleCheckResult | undefined,
   settings: Settings,
-  signal: AbortSignal
+  signal: AbortSignal,
+  options: AnalyzeOptions
 ): Promise<MergeAnalysis> {
+  const preferRemote = options.preferRemote === true
   // 比べる2つのコミット。stale ならリモート HEAD と最後に同期したコミット、
   // up_to_date（起動時の未 Push 確認など、リモートは進んでいないがローカルに変更がある）なら
   // 両方とも最後に同期したコミット（＝ローカルの変更だけが取り込まれる）
@@ -244,8 +271,20 @@ async function analyze(
   }
   const baseSha =
     staleResult.status === 'stale' ? staleResult.localCommitSha : lastKnownCommitSha.value
-  if (!baseSha) return { status: 'unavailable', reason: 'baseUnavailable' }
-  const remoteSha = staleResult.status === 'stale' ? staleResult.remoteCommitSha : baseSha
+  // #360 T38: 一度も同期していない（SHA が null）stale でも、手元が完全（null のまま完全になるのは
+  // 空のリポの Pull 成功だけ）なら、基準は「空」と分かっている。空を基準に比べる
+  // （これが無いと、手元のノートをリモートへ足す道が無くなる）。完全でなければ基準が無い扱い。
+  // 前提: 「SHA が null のまま complete」になるのは、空のリポの Pull 成功だけ（Push の成功と、
+  // 中身のあるリポの Pull は SHA を入れる）。この前提が破れても（例: 実は基準が空でなかった）、
+  // 起きるのは「リモートの削除が手元に反映されず、手元の項目が残る」だけで、手元・リモートの
+  // データは失われない（手元にあるものは常に残し、基準が空なので手元の削除も起きない）
+  const emptyBase =
+    !baseSha && staleResult.status === 'stale' && getLocalCompleteness() === 'complete'
+  if (!baseSha && !emptyBase) return { status: 'unavailable', reason: 'baseUnavailable' }
+  let remoteSha: string
+  if (staleResult.status === 'stale') remoteSha = staleResult.remoteCommitSha
+  else if (baseSha) remoteSha = baseSha
+  else return { status: 'unavailable', reason: 'baseUnavailable' }
 
   try {
     // 欠けは削除として確認できるが、途中の Pull の内容には基準より新しい本文が混ざる。
@@ -277,11 +316,21 @@ async function analyze(
       })
     )
     const includeArchive = local.archive !== undefined
-    const base = await fetchCommitSnapshot(settings, baseSha, {
-      includeArchive,
-      contentCache,
-      signal,
-    })
+    // baseSha が無いのは emptyBase のときだけ（上で、それ以外は判定不能にしている）
+    const base: CommitSnapshotResult = !baseSha
+      ? {
+          status: 'success',
+          // 空の基準にはコミットが無い。この値は使われない（plan.baseSha には null を入れる）
+          commitSha: '',
+          home: emptyWorldData(),
+          archive: includeArchive ? emptyWorldData() : undefined,
+          hasUntrackedEntries: false,
+        }
+      : await fetchCommitSnapshot(settings, baseSha, {
+          includeArchive,
+          contentCache,
+          signal,
+        })
     if (base.status === 'error') {
       return { status: 'unavailable', reason: snapshotReason(base.reason, 'base') }
     }
@@ -319,10 +368,13 @@ async function analyze(
       return { status: 'unavailable', reason: snapshotReason(remote.reason, 'remote') }
     }
 
-    const homeResult = mergeWorld(base.home, local.home, remote.home)
+    // preferRemote: 衝突した項目だけリモートの状態にした結果にする（衝突は返さない）
+    const mergeOne = (b: WorldSnapshot, l: WorldSnapshot, r: WorldSnapshot) =>
+      preferRemote ? mergeWorldPreferRemote(b, l, r) : mergeWorld(b, l, r)
+    const homeResult = mergeOne(base.home, local.home, remote.home)
     const archiveResult =
       local.archive && base.archive && remote.archive
-        ? mergeWorld(base.archive, local.archive, remote.archive)
+        ? mergeOne(base.archive, local.archive, remote.archive)
         : undefined
 
     const mergedMetadata = mergeMetadata(base.home.metadata, metadata.value, remote.home.metadata)
@@ -330,7 +382,8 @@ async function analyze(
       ...homeResult.conflicts.map((c) => ({ ...c, world: 'home' as const })),
       ...(archiveResult?.conflicts ?? []).map((c) => ({ ...c, world: 'archive' as const })),
     ]
-    if (mergedMetadata.priorityBadgeConflict) {
+    // preferRemote のとき mergedMetadata はリモートの値（衝突なら手元のバッジを採らない）
+    if (mergedMetadata.priorityBadgeConflict && !preferRemote) {
       conflicts.push({
         world: 'home',
         kind: 'attribute',
@@ -339,8 +392,17 @@ async function analyze(
         field: 'badge',
       })
     }
-    if (conflicts.length > 0 || !homeResult.merged) {
+    const overwritten = preferRemote
+      ? homeResult.conflicts.length +
+        (archiveResult?.conflicts.length ?? 0) +
+        (mergedMetadata.priorityBadgeConflict ? 1 : 0)
+      : 0
+    if (!preferRemote && (conflicts.length > 0 || !homeResult.merged)) {
       return { status: 'conflicts', conflicts }
+    }
+    // preferRemote でも解けない（リモート自身が構造不整合）。手元を残して中止する
+    if (!homeResult.merged || (archiveResult && !archiveResult.merged)) {
+      return { status: 'unavailable', reason: 'failed' }
     }
 
     const archiveMerged = archiveResult?.merged
@@ -352,6 +414,7 @@ async function analyze(
     return {
       status: 'mergeable',
       plan: {
+        overwritten,
         changesLocal,
         baseSha,
         remoteSha,
@@ -521,6 +584,14 @@ export async function applyConflictMerge(
   lastPulledPushCount.value = plan.home.remote.metadata.pushCount
   isStale.value = false
   refreshDirtyState()
+  // 並べ替えだけの違いは dirty の差分に出ず、refreshDirtyState が isStructureDirty を下ろす。
+  // 手元の並びをマージで残したのにリモートと違うなら、Push されるよう印を付け直す（#360 T13）
+  if (
+    worldOrderDiffers(plan.home.merged, plan.home.remote) ||
+    (plan.archive && worldOrderDiffers(plan.archive.merged, plan.archive.remote))
+  ) {
+    isStructureDirty.value = true
+  }
   // マージ結果の保存を待つ間に、背景化・離脱時の保存（#325）や自動保存が反映前のメモリを書いて
   // いることがある。そのままだと SHA だけ進んで中身が古くなり、次の比較でリモートの変更を
   // 手元の巻き戻しと扱うので、書き換えた後のメモリを最後に書く（ここから先の保存は新しい内容になる）

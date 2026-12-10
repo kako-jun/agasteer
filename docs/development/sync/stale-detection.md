@@ -22,22 +22,31 @@ Pull成功後およびPush成功後に更新される。
 
 **判定ロジック:**
 
-- `lastKnownCommitSha === null` → まだ一度もPull/Pushしていない → up_to_date
+- `lastKnownCommitSha === null`（`''` も同じ扱い）で、リモートに中身がある → まだ一度も同期していない → **stale**（`localCommitSha: null`）。Push の前にまず Pull（#360 T38）。リモートが空なら下の「空リポジトリの扱い」で up_to_date
 - `remoteCommitSha !== lastKnownCommitSha` → stale（リモートに新しい変更がある）
 - `remoteCommitSha === lastKnownCommitSha` → 最新（Pushして問題なし）
 
 **チェック不可の場合:**
 
-設定が無効、認証エラー、ネットワークエラーなどでリモートの状態を確認できない場合、`check_failed`を返します。これにより、Pull/Push処理が続行され、適切なエラーメッセージ（例: 「トークンが無効です」「リポジトリが見つかりません」）が表示されます。
+設定が無効、認証エラー、ネットワークエラーなどでリモートの状態を確認できない場合、`check_failed`を返します。Pull は従来どおり処理を続行し、下流が適切なエラーメッセージを出します。**Push は中止します**（#360 T37）。手元の全体でリモートを置き換えるため、リモートの状態が分からないまま送ると他の端末の変更を消しかねないからです。手動 Push は、判定結果に添えた HTTP ステータスと失敗した段階（リポ取得／ブランチ取得）から、これまで送信側が同じ原因で出していた文言・エラーコード・HTTP ステータスをそのまま表示します（レート制限は E-1001／E-1003、リポ取得の失敗は E-1002、ブランチ取得の失敗は E-1005、設定不正は E-1018、通信例外は E-1017。一覧は github-api.md）。判定結果が想定外の形で原因を特定できないときだけ、新しい文言「リモートの状態を確認できないため、Pushを中止しました」を E-5003 つきで表示します。人がもう一度押します。空のリポジトリは `check_failed` ではなく `up_to_date` なので、初回 Push には影響しません。
 
 **空リポジトリの扱い:**
 
 Refs APIが404/409を返す場合は`empty_repository`として`up_to_date`を返します。空リポジトリの場合は初回Pullで正常に処理されます。
 
+**一度も同期していない（SHA が null）端末の扱い（#360 T38）:**
+
+SHA が null のまま Push まで届くのは、空のリポジトリを Pull しただけで、まだ一度も Push していない端末だけです（初回接続・リポ切替・旧版からの移行は、Pull が先に走って SHA が入ります）。この端末は「空と同期済み」なので、次のように扱います。
+
+- リモートが空のまま: `up_to_date`。最初の Push は今までどおり通る
+- リモートに中身がある（他の端末が先に Push した）: `stale`（`localCommitSha: null`）。定期判定・Pull・Push のどれでも見落とさない。手元がきれいなら自動 Pull、変更があれば赤バッジ
+- 手動 Push で stale になったとき: 手元が完全（`complete`）なら、**空を基準にした3方向比較**で自動マージする（双方が足したものは両方残り、同じ名前のノートだけが競合）。完全でない、または自動マージできないときは、ダイアログに「Push で上書き」を出さず、Pull かキャンセルだけ（本文は `modal.neverSynced`）
+- 突然 Push できなくなる端末は無い（空のリモートへの最初の Push は変わらない。完全でない端末は元から確認を経てからしか送れない）
+
 ### Push時の確認フロー
 
 1. 交通整理（Push不可なら何もしない）
-2. stale編集かどうかチェック（`check_failed` のとき、auto-push 経由なら `unattended` 指定により中止。#235。[`push-pull.md`](./push-pull.md) 参照）
+2. stale編集かどうかチェック（`check_failed` のときは手動・自動とも中止。自動は黙って（#235）、手動はエラーを出す（#360 T37）。[`push-pull.md`](./push-pull.md) 参照）
 3. staleの場合はまず push-in-flight 救済（`tryRescueStalePush()`、後述）を試す。成立すれば stale は誤検出なので、ダイアログを出さずにPushを続行（#235）
 4. 救済不成立なら`isStale`を`true`にしてPullボタンに赤丸を表示
 5. 共通の基準・ローカル・リモートを3方向比較し（#321、[push-pull.md](./push-pull.md#競合時の3方向マージ321)）、重ならなければ聞かずにマージして通知し、Push をやり直す。競合・判定不能なら3択ダイアログを表示（Pull first / Push上書き / Cancel）
@@ -51,7 +60,7 @@ Refs APIが404/409を返す場合は`empty_repository`として`up_to_date`を�
 の `showConflictDialog({ kind, ... })` に集約した。`kind` は以下の4種類（`push-hang` は後述）:
 
 - `stale-push`: 手動 Push / auto-push 共通の stale 警告
-- `pull-dirty`: 通常時の Pull 直前 dirty 警告（3択）
+- `pull-dirty`: 通常時の Pull 直前 dirty 警告（3択）。「Pull でローカルを上書き」は衝突した項目（と連動する項目）だけをリモートにする（#360 T27、[push-pull.md](./push-pull.md#pull-で上書きは衝突した範囲だけをリモートに360-t27)）
 - `startup-dirty`: 起動時の Pull 直前 dirty 警告（`disablePush: true` で push first を無効化した2択）
 
 #321 以降、4種類すべてが共通の入口 `resolveConflict()`（`conflict-resolve.ts`）を通り、重ならなければ聞かずにマージし、3択ダイアログを出すときは競合の一覧か判定できない理由を同じ形で出す（[push-pull.md](./push-pull.md#競合時の3方向マージ321)）。

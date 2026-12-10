@@ -50,7 +50,7 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
    5b. **アーカイブを使っている端末（キャッシュが空でない）は、アーカイブのキャッシュをメモリに読み込む**（通信しない。`loadArchiveCacheIntoMemory()`。#332 D）。
    読まずに送ると、リモートのアーカイブを残したまま home だけが変わり、未 Push のアーカイブ移動が消える。別リポのキャッシュを読みかねない状態
    （リポ切替の保留中。[アーカイブの読み方](#アーカイブの読み方332-d)）なら、何も送らずに中止する
-6. Staleチェック（共通関数で時刻も更新）。`check_failed` のとき、`unattended` 指定時（auto-push）は中止（#235）
+6. Staleチェック（共通関数で時刻も更新）。`check_failed`（リモートの状態が取れない）のときは、手動・自動とも中止（自動は #235、手動は #360 T37。手動はエラーを出す）
 7. Stale編集の場合はまず push-in-flight 救済（`tryRescueStalePush()`）を試し、成立すればダイアログなしで続行。不成立なら確認（ロックを保持したまま await）（#235）
 8. Push飛行中フラグを設定（`pushInFlightAt`。設定した stamp を控えておく）
 9. **Push実行を `Promise.race` で 30 秒タイムアウト付きで待つ**（`PUSH_TIMEOUT_MS`、#204）
@@ -68,7 +68,7 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
 
 `pushToGitHub(options?: PushToGitHubOptions)` の `unattended` は「誰も操作していない Push」（auto-push と、その中で自動マージ後にやり直す Push）を表す。`true` のとき次の3つを行う。手動 Push（既定 `false`）はどれも行わない。
 
-1. ステップ 6 の stale check が `check_failed`（ネットワーク断・認証エラー等で判定不能）なら Push を中止する。手動 Push は「ユーザーが押した」意思を尊重して続行するが、無人発火は中止し、オフライン中に 42 秒ごとのエラートースト連発になるのを防ぐ（#235）
+1. ステップ 6 の stale check が `check_failed`（ネットワーク断・認証エラー等で判定不能）なら Push を中止する。これは手動 Push も同じ（#360 T37。送信は手元の全体でリモートを置き換えるので、判定できないまま送らない）。違いは通知だけで、手動はエラーのトーストを出して人に再操作させ、無人発火は黙って中止し、オフライン中に 42 秒ごとのエラートースト連発になるのを防ぐ（#235）
 2. 聞かずに送ってはいけない状態なら、ロックを取る前に中止する（[自動 Push を止める状態](#欠けうる内容と自動-push-の停止)。#321）
 3. 同じ反映失敗の通知を繰り返さない（#321）
 
@@ -118,8 +118,8 @@ flowchart TD
     MediaWait --> FlushIME[全エディタのIME composition flush<br/>+ tick]
     FlushIME --> Flush[保留中の保存をフラッシュ]
     Flush --> Stale[Staleチェック]
-    Stale --> CheckFail{check_failedかつ<br/>unattended?}
-    CheckFail -->|Yes: auto-push経由 #235| Unlock
+    Stale --> CheckFail{check_failed?}
+    CheckFail -->|Yes: 手動はエラー表示・自動は黙って中止 #235 #360| Unlock
     CheckFail -->|No| Check2{Stale?}
     Check2 -->|Yes| Rescue{push-in-flight<br/>救済成立? #235}
     Check2 -->|No| Push
@@ -343,6 +343,8 @@ Push ハング復旧 `push-hang`）で、共通の入口 `resolveConflict()`（`
 | `pull-dirty`    | `isPulling`（Pull のロック）                                                | Pull 上書き / Push first / キャンセル             | Pull 完了（ローカル変更は dirty のまま）                                 |
 | `startup-dirty` | `isPulling`（起動時 Pull のロック）                                         | Pull 上書き / キャンセル（Push first は出さない） | Pull 完了（Push はしない。ローカル変更は dirty のまま。Pull 経路と同じ） |
 
+`pull-dirty` と `startup-dirty` の「Pull 上書き」は、衝突した範囲だけをリモートにする（[「Pull で上書き」](#pull-で上書きは衝突した範囲だけをリモートに360-t27)）。
+
 どの経路も、続きの Push / Pull を呼ぶ前に自分のロックを解放する（それぞれが自分でロックを取るため、二重ロック・相互待ちにならない）。
 解決中（比較・ダイアログ・マージ反映の間）は `isResolvingConflict()`（`conflict-resolve.ts`）が true になり、push-hang はロックを取ってから
 解放するまでを app-state 側のフラグでも覆う。visibility 復帰時のハング検出と push-hang の入口は、解決中なら何もしない
@@ -424,14 +426,14 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 `complete` でない（`incomplete` と `unknown`）端末の手動 Push は、stale 判定の結果にかかわらず、stale のときと同じ `resolveConflict()`
 （`kind: 'stale-push'`）を通し、自動マージできないので既存の選択のダイアログ（Pull でリモートを取得 / Push でリモートを上書き / キャンセル）を出す。
 新しいダイアログは無い。`complete` ならこれまでどおり聞かずに送る。本文は、stale のときは `modal.staleEdit`、stale でないときは
-`modal.pushLocalMaybeIncomplete`（端末の内容がそろっているか確認できない）。先頭の理由は `localIncomplete` / `completenessUnknown`（check_failed の
-ときは `remoteStateUnknown`）。
+`modal.pushLocalMaybeIncomplete`（端末の内容がそろっているか確認できない）。先頭の理由は `localIncomplete` / `completenessUnknown`。`check_failed` は確認を出さずに中止する（#360 T37）。
 
-| 完全性 / stale 判定      | `up_to_date`                       | `stale`                               | `check_failed`                     |
-| ------------------------ | ---------------------------------- | ------------------------------------- | ---------------------------------- |
-| `complete`               | 聞かずに送る                       | 確認（従来どおり。自動マージあり）    | 聞かずに送る（従来どおり）         |
-| `incomplete` / `unknown` | 確認（`pushLocalMaybeIncomplete`） | 確認 1 回（従来の文言、二重にしない） | 確認（`pushLocalMaybeIncomplete`） |
+| 完全性 / stale 判定      | `up_to_date`                       | `stale`                               | `check_failed`               |
+| ------------------------ | ---------------------------------- | ------------------------------------- | ---------------------------- |
+| `complete`               | 聞かずに送る                       | 確認（従来どおり。自動マージあり）    | 中止（エラー表示。#360 T37） |
+| `incomplete` / `unknown` | 確認（`pushLocalMaybeIncomplete`） | 確認 1 回（従来の文言、二重にしない） | 中止（エラー表示。#360 T37） |
 
+- `stale` のうち `localCommitSha` が null（一度も同期していない。#360 T38）は、確認の選択肢から「Push で上書き」を外す（Pull / キャンセル、本文は `modal.neverSynced`）。`complete` なら先に空を基準にした自動マージを試す
 - 確認の選択: Pull でリモートを取得 → Pull の完了後に Push をやり直す（成功すれば `complete` になり聞かれない）。Pull が失敗・キャンセルなら
   やり直した Push がまた確認を出す。Push で上書き → そのまま送る。キャンセル（モーダル外クリックも）→ 何も変わらない
 - 自動マージは `incomplete` / `unknown` を許さない（`localIncomplete` / `completenessUnknown`）ので、この経路でマージ反映にはならない
@@ -442,14 +444,14 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
   安全面の根拠は、成功した Push の後、リモートは端末の固定 snapshot そのものになること。実装では `markLocalPulled()` を、Pull 専用でなく「完全な状態への遷移」として使う。
   立てないのは、失敗した Push・変更なしで終わった Push（`github.noChanges`）・Push 中に端末の内容が変わった Push（固定 snapshot との差が残り dirty）
 - 編集（未 Push の変更）がある端末で「Pull でリモートを取得」を選ぶと、`pullFromGitHub` が `pull-dirty` の確認（Pull でローカルを上書き / Push / キャンセル）を
-  続けて出す（編集を黙って失わないため飛ばさない。編集を残したままリモートを取り込む道は今は無い）。そのキャンセルでも Pull 後の Push のやり直しは走るので、
+  続けて出す（編集を黙って失わないため飛ばさない）。この確認の「Pull でローカルを上書き」は、比較できたときは衝突した範囲だけを上書きし、衝突していない編集は残る（#360 T27）。そのキャンセルでも Pull 後の Push のやり直しは走るので、
   `complete` でなければ手動 Push の確認がもう一度出る（最大 3 回）。編集を残したいときは「Pushでリモートを上書き」を選ぶ。1 回目の確認の本文
-  （`modal.pushLocalMaybeIncomplete`）がこの流れを伝える。`check_failed` のときは本文に `modal.pushNeedsNetwork`（Pull も Push 上書きもネットワークが要る）を添える
+  （`modal.pushLocalMaybeIncomplete`）がこの流れを伝える。`check_failed` は Push の入口で中止する（#360 T37）ので、ここには来ない。自動マージの反映前に判定をやり直して `check_failed` になったときだけ、stale-push のダイアログから Push を外し（Pull かキャンセルのみ）、本文に `modal.pushNeedsNetwork`（Pull もネットワークが要る）を添える
 
-| 編集 | 「Pull でリモートを取得」を選ぶと                                                                                                                                                     |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 無い | Pull（取り直し）→ 成功で `complete` → Push をやり直す（聞かない）                                                                                                                     |
-| ある | `pull-dirty` の確認 → 「Pull でローカルを上書き」で Pull（編集は失われる）して Push をやり直す / 「Push」で上書き / キャンセルなら Pull せず、Push のやり直しで手動 Push の確認に戻る |
+| 編集 | 「Pull でリモートを取得」を選ぶと                                                                                                                                                                                              |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 無い | Pull（取り直し）→ 成功で `complete` → Push をやり直す（聞かない）                                                                                                                                                              |
+| ある | `pull-dirty` の確認 → 「Pull でローカルを上書き」で、衝突した範囲だけリモートにして（比較できなければ全部上書きの Pull）Push をやり直す / 「Push」で上書き / キャンセルなら Pull せず、Push のやり直しで手動 Push の確認に戻る |
 
 ### 比較後の変化と、自動の試行の上限
 
@@ -475,6 +477,9 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 - **リモートが進んでいない（`up_to_date`）とき**（起動時の未 Push 確認など）も比較を通す。base とリモートはどちらも
   `lastKnownCommitSha` のコミットになり、ローカルの変更だけが取り込まれる（反映でベースラインがそのコミットに揃う）。
   `lastKnownCommitSha` が無い（一度も同期していない）なら `baseUnavailable`
+- **一度も同期していない（stale・`localCommitSha: null`）とき**（#360 T38）: 手元が `complete`（null のまま complete になるのは空のリポの Pull 成功だけ）なら、
+  基準を「空」（ノート・リーフなし、既定の metadata、アーカイブも空）として比べる。基準のコミットは読まず、リモートだけ読む（`plan.baseSha` は null）。
+  `complete` でなければ `baseUnavailable`。自動マージできないときのダイアログは、どの経路でも Pull / キャンセルの 2 択（`resolveConflict` が Push を外す）
 
 ### base の取り方
 
@@ -509,8 +514,14 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 | 名前・場所（親ノート）・バッジ（Priority のバッジを含む）を双方が別の値に変更 | 競合 `attribute`             |
 | マージ後に同じ場所へ同じ名前ができる（Push でパスが重なる）                   | 競合 `pathCollision`         |
 | 削除されたノートへの追加・移動、3階層以上になる移動                           | 競合 `structure`             |
-| 並び順（order）だけの食い違い                                                 | 内容は失われないのでリモート |
+| 並び順（order）の食い違い                                                     | 手元が並べ替えた親は手元の順 |
 
+- 並び順（order）は親（ノートなら親ノート、リーフなら所属ノート）ごとに決める（#360）。基準と手元の両方にあり同じ親に残る項目の相対順を比べ、
+  手元が変えていれば手元の順を採り、リモートで増えた（移された）項目をリモートの順で末尾に足して 0 から振り直す（重複・欠番なし）。
+  同順位は ID で決める（配列の並びの違いだけでは並べ替えと見なさない）。手元で別の親から移した項目の order がリモートの追加と重なったときは、手元の項目を先に 0 から振り直して重複を残さない。
+  変えていなければ従来どおりリモートの順。削除の詰め直しで値だけが変わっても並べ替えとは見なさない。競合にはしない。
+  手元の並べ替えをマージで残してリモートと並びが違うとき、反映後に `isStructureDirty` を立てる（`worldOrderDiffers`）。並べ替えだけの違いは
+  `refreshDirtyState` の差分に出ず、立てないと Push されないまま次の自動 Pull でリモートの順に戻ってしまう
 - 行単位の差分は自前の Myers 差分（依存追加なし）。共通の先頭・末尾を除いてから差分を取り、編集距離が 2000（`MAX_EDIT_DISTANCE`）を超える大きな書き換えは
   中間部分を「全体が変更された」と扱う。そのため、片側が大きく書き換えたリーフをもう片側も編集していると、離れた行でも競合になる（安全側）
 - 名前（リーフのタイトル・ノート名）の比較は、Push の正規化（`sanitizePathPart`）を通して行う。base / リモートは tree のファイル名から
@@ -521,6 +532,24 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 - 同名衝突は表示名でなく、Push が実際に書き込むパス（`getFolderPath` / `buildPath`。リーフ名の `\/:*?"<>|#` を `-` に、連続空白を1つにし、80文字で切る）で判定する。
   表示名が違っても実パスが重なれば片方が黙って失われるため（例: 「TODO: x」と「TODO- x」）
 - Priority（仮想リーフ）のバッジは metadata にだけある。片側だけの変更ならその側、双方が別の値に変えたら競合
+
+### 「Pull で上書き」は衝突した範囲だけをリモートに（#360 T27）
+
+`pull-dirty` / `startup-dirty` のダイアログで「Pull でローカルを上書き」を選んだとき、いまは**衝突した最小範囲だけ**をリモートの状態にし、衝突していない手元の変更（編集・追加・削除・並び順・アーカイブの変更）は残す。以前は全項目を捨ててリモートから取り直していた。
+
+- 入口は `resolveConflict()` の中（`conflict-resolve.ts` の `overwriteConflictingOnly`）。選んだ時点の stale 判定でリモートを取り直し、`analyzeConflictMerge(…, { preferRemote: true })` で比べ直す。ダイアログを出してから選ぶまでに時間がたつため。反映は通常の自動マージと同じ `applyConflictMerge`（リモート HEAD の再確認・IndexedDB への先行保存・ベースラインと SHA をリモートに揃える）を使い、結果は `merged`（呼び出し側は Pull 完了として扱う）
+- 衝突した項目の扱い（`three-way-merge.ts` の `mergeWorldPreferRemote`）: その項目を**リモートの状態**（あればリモートの版、無ければ無し）にする。
+  **本文が衝突したリーフは行単位でなくリーフ単位**でリモートの版にする（ダイアログが衝突をリーフごとに見せているので、選んだときに見えていた範囲と一致する。手元だけで編集した行もそのリーフではリモートの版になる）。
+  リモートで削除・手元で編集の項目は削除され、手元で削除・リモートで編集の項目はリモートの版が戻る。名前・場所・バッジの衝突はその項目をリモートの値に。同名衝突・構造の衝突は関わった項目をすべてリモートの状態にするので、手元だけで足した項目は消える
+- 項目をリモートの状態にすると別の同名衝突などが新しく出ることがある。関わった項目（同名衝突の相手・親ノートなど）を足して、出なくなるまで繰り返す。関わった項目も置き換わるので、**衝突した項目に連動する項目は残らない**（削除されたノートへ手元で足したリーフ、同名衝突で手元だけ足した項目、置き換わった親ノートの下の項目など）。進まなくなったら、base と local にある全項目の ID をリモートの状態にする（フォールバック。リモートにだけある項目は元から取り込まれるので、結果はリモートそのもの）。反復は項目数で上限を設けるので必ず終わる。Priority のバッジの衝突はリモートの値
+- **リモート自身が構造不整合**（3階層以上・存在しないノートを指すリーフなど）のときは、全項目をリモートの状態にしても衝突が残り、解けない。`mergeWorldPreferRemote` は `merged: null` を返し、`analyzeConflictMerge` は `unavailable('failed')` にする（home・アーカイブとも）。下の「ダイアログが衝突を見せていた場合」と同じく、全部上書きに落とさず `mergeFailed` で中止して手元を残す
+- **ダイアログが判定不能（`pullOverwritesAll` を見せた）のとき**（基準が無い・手元が欠けうる・手元が空・リモートが取れない・オフライン・tree が大きすぎる・レート制限・時間切れなど）は、衝突箇所が分からないので**従来どおり全部上書き**（`pull` を返し、`pullFromGitHub` が全削除→取り直し。バックアップと失敗時の復元も従来どおり）。手元が欠けうるときに部分的に残すと、欠けた分がリモートでの削除に見えるため（#321・#332）。比べ直しでも判定できなければそのまま全部上書き
+- **ダイアログが衝突を見せていた（範囲限定を約束した）とき**に、選んだ後の比べ直しが判定不能（時間切れ・レート制限・リモートが取れない・不整合など。反映前の変化の再試行後も同じ）になったら、黙って全部上書きにせず `mergeFailed`（`modal.pullOverwriteUnavailable` のトースト。何も進めず手元を残す）。試行上限（`keepsChanging`）で出たダイアログも、範囲を言い切れないので同じ扱い（本文に範囲の注記は添えない）
+- 反映に失敗した・比較のたびに変わり続けた（上限 `MERGE_MAX_AUTO_ATTEMPTS`）ときも `mergeFailed`（何も進めず手元を残す。全部上書きには落とさない）
+- 残った手元の変更は、リモートに対する未 Push の変更として dirty のまま残り、通常の Push / auto-push で送られる。通知は `modal.pullOverwriteDone`。件数は**最初の1巡で見つかった衝突の数**（ダイアログが見せた範囲）で、連動して置き換わった項目は数えない。1回目のダイアログの本文には、比較できたとき `modal.pullKeepsRest`（重なった項目と、それに連動する項目だけがリモートになる）、判定不能のとき `modal.pullOverwritesAll`（全部）を添えて範囲を伝える。試行上限のときは添えない
+- 対象は `pull-dirty` と `startup-dirty` だけ。`stale-push` / `push-hang` の「Pull first」は従来どおり `pull` を返して Pull に入り、編集があれば続けて出る 2 回目の `pull-dirty` のダイアログで同じ規則が効く（1回目のダイアログの流れは変えない）
+- 並び順は、衝突していない親は通常のマージ（手元優先）のまま。衝突した項目はリモートの順に従う
+- GitHub / GitLab とも、比較と反映はプロバイダに依存しない層（`three-way-merge.ts`・`conflict-merge.ts`・`conflict-resolve.ts`）だけで行う
 
 ### 判定できないとき（従来の選択肢のみ・理由を表示）
 
@@ -1500,7 +1529,7 @@ export function resetForRepoSwitch(): void {
 `isPushing.value = true` の状態で実行する。PaneView のガラス効果オーバーレイで編集不可。
 
 1. `flushAllEditors()` → `tick()` → `flushPendingSaves()`（IME / 自動保存の確定）
-2. `executeStaleCheck()` でリモート差分を確認（`check_failed` + `unattended` 指定時は中止。#235）
+2. `executeStaleCheck()` でリモート差分を確認（`check_failed` なら中止。自動は黙って、手動はエラーを出す。#235・#360 T37）
 3. stale ならまず push-in-flight 救済（`tryRescueStalePush`）を試し、不成立なら 3 択ダイアログ（push / pull / cancel）（#235）
 4. **送信用 snapshot を JSON deep clone（`JSON.parse(JSON.stringify(...))`）で固定** — `notes` / `leaves` / `metadata` / archive 系すべて（`structuredClone` を使わない理由は `git.ts` のコメント参照: Svelte 5 の `$state` proxy が DataCloneError を投げる経路がある）
 5. `setPushInFlightAt(Date.now())`（設定した stamp を控えておく。#235）
