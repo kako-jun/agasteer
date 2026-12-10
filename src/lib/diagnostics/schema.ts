@@ -34,6 +34,8 @@ export const DIAG_SCHEMA = {
     stamp: 'int',
     noChanges: 'bool',
   },
+  /** preflight の stale 判定が取れず（check_failed）Push を中止した（#360 T37）。auto=無人の自動 Push */
+  'push-aborted-check-failed': { auto: 'bool' },
   /** preflight の stale 検出（判定そのものの値） */
   'stale-detected': { remoteSha: 'sha', localSha: 'sha' },
   /** stale 直後の HEAD 再取得（記録のみ。判定には使わない） */

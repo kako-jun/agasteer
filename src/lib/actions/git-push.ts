@@ -69,6 +69,7 @@ import { _ } from '../i18n'
 // Promise.race による上限制御 + pushInFlightAt 経由の救済機構（applyStaleResult）に委ねる。
 import { PUSH_TIMEOUT_MS } from '../sync/constants'
 import { observeOrphanPush } from './git-orphan'
+import { describeStaleCheckFailure } from './stale-check-failure'
 // #317: バグレポート用診断ログ（記録専用。既存の制御フローには影響しない）
 import { recordDiag } from '../diagnostics/record'
 import { recordStaleExtras } from '../diagnostics/stale-extras'
@@ -124,8 +125,8 @@ export interface PushToGitHubOptions {
   /**
    * 誰も操作していない Push（auto-push と、その中の再実行）。次の3つを行う:
    * - stale check が check_failed（ネットワーク断・認証エラー等で判定不能）なら中止する。
-   *   手動 Push は「ユーザーが押した」意思を尊重してそのまま続行するが、auto-push は無人発火なので
-   *   中止し、オフライン中に 42 秒ごとのエラートースト連発になるのを防ぐ（#235）
+   *   これは手動 Push も同じ（#360 T37）。違いは通知だけで、手動はエラーを出して人に再操作させ、
+   *   auto-push は無人発火なので黙って中止し、オフライン中に 42 秒ごとのエラートースト連発になるのを防ぐ（#235）
    * - 聞かずに送ってはいけない状態（local-completeness.ts）なら中止し、一度だけ知らせる（#321）
    * - 同じ反映失敗の通知を繰り返さない（#321）
    */
@@ -253,9 +254,26 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
     // Stale編集かどうかチェック（共通関数で時刻も更新）
     const staleResult = await executeStaleCheck(settings.value, lastKnownCommitSha.value)
 
-    // #235: 無人発火（auto-push）経路では、判定不能のまま Push を強行しない
-    if (staleResult.status === 'check_failed' && options?.unattended) {
+    // #235 / #360 T37: リモートの状態が取れない（check_failed）ときは、手動でも自動でも Push しない。
+    // 送信は手元の全体でリモートを置き換えるので、判定できないまま送ると他の端末の変更を消しかねない。
+    // 自動 Push は黙って中止（42 秒ごとのエラーが続かないように）、手動 Push はエラーを出して人に再操作させる
+    if (staleResult.status === 'check_failed') {
       console.warn('Push aborted: stale check failed', staleResult.reason)
+      recordDiag('push-aborted-check-failed', { auto: options?.unattended === true })
+      if (!options?.unattended) {
+        const failure = describeStaleCheckFailure(staleResult.reason, settings.value)
+        showPushCompletionToast(
+          translateGitHubMessage(
+            failure.messageKey,
+            $_,
+            failure.rateLimitInfo,
+            undefined,
+            failure.errorCode,
+            failure.httpStatus
+          ),
+          'error'
+        )
+      }
       return
     }
 
@@ -329,7 +347,7 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       }
       // choice === 'push' → 続行（上書き）
     }
-    // 完全な端末の check_failed / up_to_date は、そのまま続行（手動 Push は「押した」意思を尊重する）
+    // 完全な端末の up_to_date は、そのまま続行（check_failed は上で中止済み）
 
     // ★ #206: preflight 通過 → 送信用 snapshot を deep copy で固定する。
     // これ以降に live state（notes / leaves など）を編集しても、送信内容と

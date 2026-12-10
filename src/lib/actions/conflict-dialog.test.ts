@@ -177,6 +177,38 @@ describe('showConflictDialog', () => {
     expect(body).toContain('remoteSha=?')
   })
 
+  it('#360 T38: 一度も同期していない stale は専用の本文で、Push を出さない（disablePush）', async () => {
+    await showConflictDialog({
+      kind: 'stale-push',
+      staleResult: { status: 'stale', localCommitSha: null, remoteCommitSha: 'ccccccccdd' },
+      localPushCount: 0,
+      settings,
+      disablePush: true,
+    })
+    const [body, options] = mocks.choiceAsync.mock.calls[0]
+    expect(body).toContain('modal.neverSynced')
+    expect(body).not.toContain('modal.staleEdit\n')
+    // 未同期のとき「ローカル: null」の診断行は出さない（リモートの push 数の取得もしない）
+    expect(body).not.toContain('localSha=')
+    expect(body).not.toContain('modal.staleEditDiagnostic')
+    expect(mocks.fetchRemotePushCount).not.toHaveBeenCalled()
+    expect(options.map((o: { value: string }) => o.value)).toEqual(['pull', 'cancel'])
+  })
+
+  it('#360 T38: push-hang でも、一度も同期していなければ neverSynced の本文で Push を出さない', async () => {
+    await showConflictDialog({
+      kind: 'push-hang',
+      staleResult: { status: 'stale', localCommitSha: null, remoteCommitSha: 'ccccccccdd' },
+      localPushCount: 0,
+      settings,
+      disablePush: true,
+    })
+    const [body, options] = mocks.choiceAsync.mock.calls[0]
+    expect(body).toContain('modal.neverSynced')
+    expect(body).not.toContain('modal.pushHangRecovery')
+    expect(options.map((o: { value: string }) => o.value)).toEqual(['pull', 'cancel'])
+  })
+
   it('localCommitSha が null のときは "null" 文字列で表示する', async () => {
     lastKnownCommitSha.value = null
 
@@ -506,5 +538,65 @@ describe('#321: 3方向比較の結果の表示', () => {
     expect(detail).toContain(
       'modal.mergeKind.location({"local":"modal.mergeRoot","remote":"Work"})'
     )
+  })
+})
+
+// #360 T27: 「Pull で上書き」の範囲を本文で伝える
+describe('#360 T27: 「Pull で上書き」の範囲の説明', () => {
+  const staleResult: StaleCheckResult = {
+    status: 'stale',
+    localCommitSha: 'aaaaaaaabb',
+    remoteCommitSha: 'ccccccccdd',
+  }
+  const show = async (kind: 'stale-push' | 'pull-dirty' | 'startup-dirty', merge: unknown) => {
+    mocks.choiceAsync.mockClear()
+    await showConflictDialog({
+      kind,
+      staleResult,
+      localPushCount: 1,
+      settings,
+      merge,
+      disablePush: kind === 'startup-dirty',
+    } as never)
+    return mocks.choiceAsync.mock.calls[0][0] as string
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 7 })
+    mocks.choiceAsync.mockResolvedValue('cancel')
+  })
+
+  it.each(['pull-dirty', 'startup-dirty'] as const)(
+    '%s: 競合を見せているときは「重なった箇所だけ」リモートになると添える',
+    async (kind) => {
+      const body = await show(kind, { status: 'conflicts', conflicts: [] })
+      expect(body).toContain('modal.pullKeepsRest')
+      expect(body).not.toContain('modal.pullOverwritesAll')
+    }
+  )
+
+  it.each(['pull-dirty', 'startup-dirty'] as const)(
+    '%s: 判定不能のときは「手元の変更はすべて」リモートになると添える',
+    async (kind) => {
+      const body = await show(kind, { status: 'unavailable', reason: 'timeout' })
+      expect(body).toContain('modal.pullOverwritesAll')
+      expect(body).not.toContain('modal.pullKeepsRest')
+    }
+  )
+
+  it.each(['pull-dirty', 'startup-dirty'] as const)(
+    '%s: 試行上限（keepsChanging）のときは、全部上書きとも重なった箇所だけとも言わない',
+    async (kind) => {
+      const body = await show(kind, { status: 'unavailable', reason: 'keepsChanging' })
+      expect(body).not.toContain('modal.pullOverwritesAll')
+      expect(body).not.toContain('modal.pullKeepsRest')
+    }
+  )
+
+  it('stale-push には添えない（1回目のダイアログは変えない）', async () => {
+    const body = await show('stale-push', { status: 'conflicts', conflicts: [] })
+    expect(body).not.toContain('modal.pullKeepsRest')
+    expect(body).not.toContain('modal.pullOverwritesAll')
   })
 })

@@ -13,6 +13,7 @@ const stores = vi.hoisted(() => {
     archiveNotes: s([] as Note[]),
     archiveLeaves: s([] as Leaf[]),
     archiveMetadata: s({ version: 1, notes: {}, leaves: {}, pushCount: 0 } as Metadata),
+    isStructureDirty: s(false),
     isArchiveLoaded: s(false),
     lastKnownCommitSha: s<string | null>('base-sha'),
     lastPulledPushCount: s(3),
@@ -140,6 +141,7 @@ beforeEach(() => {
   appState.isFirstPriorityFetched = true
   appState.loadingLeafIds = new Set()
   stores.isArchiveLoaded.value = false
+  stores.isStructureDirty.value = false
   stores.archiveNotes.value = []
   stores.archiveLeaves.value = []
   mocks.getArchiveBaseline.mockReturnValue({ notes: [], leaves: [], exact: true })
@@ -236,13 +238,6 @@ describe('analyzeConflictMerge', () => {
     setLocal(baseWorld())
     mocks.fetchCommitSnapshot.mockResolvedValue({ status: 'error', reason: 'notFound' })
     expect(await analyzeConflictMerge(stale, settings)).toEqual({
-      status: 'unavailable',
-      reason: 'baseUnavailable',
-    })
-  })
-
-  it('base の SHA が無いなら判定不能', async () => {
-    expect(await analyzeConflictMerge({ ...stale, localCommitSha: null }, settings)).toEqual({
       status: 'unavailable',
       reason: 'baseUnavailable',
     })
@@ -548,6 +543,105 @@ describe('analyzeConflictMerge（レビュー指摘の追加分）', () => {
 })
 
 describe('全経路対応・保存の整合（追加分）', () => {
+  // #360 T38: 基準が無い（一度も同期していない）stale は、手元が完全でないなら判定不能
+  it.each([
+    ['欠けうる', { pulledOnce: true, cacheBroken: true }],
+    ['記録なし', { pulledOnce: false, cacheBroken: false }],
+  ])('基準 SHA が null の stale × %s: baseUnavailable', async (_n, state) => {
+    resetLocalCompleteness(state)
+    setLocal(baseWorld())
+    expect(await analyzeConflictMerge({ ...stale, localCommitSha: null }, settings)).toEqual({
+      status: 'unavailable',
+      reason: 'baseUnavailable',
+    })
+    expect(mocks.fetchCommitSnapshot).not.toHaveBeenCalled()
+  })
+
+  describe('一度も同期していない（基準 SHA が null）が、手元が完全（空のリモートを Pull 済み）(#360 T38)', () => {
+    const neverSynced = { ...stale, localCommitSha: null }
+    const emptyWorld = () => world([], [], 0)
+
+    it('基準を「空」として比べる: 基準のコミットは取りに行かず、双方が足したものは両方残る', async () => {
+      const local = world([note('n1', 'Mine')], [leaf('a', 'n1', 'Todo', 'mine')])
+      setLocal(local)
+      const remote = world([note('n2', 'Theirs')], [leaf('b', 'n2', 'Memo', 'theirs')], 1)
+      mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+        snapshot(sha, remote)
+      )
+
+      const analysis = await analyzeConflictMerge(neverSynced, settings)
+
+      expect(mocks.fetchCommitSnapshot.mock.calls.map((c) => c[1])).toEqual(['remote-sha'])
+      expect(analysis.status).toBe('mergeable')
+      if (analysis.status !== 'mergeable') return
+      expect(analysis.plan.baseSha).toBeNull()
+      expect(analysis.plan.remoteSha).toBe('remote-sha')
+      expect(analysis.plan.home.merged.notes.map((n) => n.name).sort()).toEqual(['Mine', 'Theirs'])
+      expect(analysis.plan.home.merged.leaves.map((l) => l.id).sort()).toEqual(['a', 'b'])
+      expect(analysis.plan.changesLocal).toBe(true)
+    })
+
+    it('同じ名前のノートを双方が足したら競合', async () => {
+      setLocal(world([note('n1', 'Work')], [leaf('a', 'n1', 'Todo', 'mine')]))
+      const remote = world([note('n2', 'Work')], [leaf('b', 'n2', 'Memo', 'theirs')], 1)
+      mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+        snapshot(sha, remote)
+      )
+      expect((await analyzeConflictMerge(neverSynced, settings)).status).toBe('conflicts')
+    })
+
+    it('手元が空でも、リモートの中身を取り込める（localEmpty にならない）', async () => {
+      setLocal(emptyWorld())
+      const remote = world([note('n2', 'Theirs')], [leaf('b', 'n2', 'Memo', 'theirs')], 1)
+      mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+        snapshot(sha, remote)
+      )
+      const analysis = await analyzeConflictMerge(neverSynced, settings)
+      expect(analysis.status).toBe('mergeable')
+      if (analysis.status !== 'mergeable') return
+      expect(analysis.plan.home.merged.notes.map((n) => n.id)).toEqual(['n2'])
+    })
+
+    it('前提が破れて基準が実は空でなくても、手元の項目は消えない（リモートの削除が反映されないだけ）', async () => {
+      // 手元に X がある。リモートに X は無い（本来なら削除かもしれないが、空基準では手元の追加に見える）
+      setLocal(world([note('n1', 'X')], [leaf('a', 'n1', 'Todo', 'mine')]))
+      const remote = world([note('n2', 'Y')], [leaf('b', 'n2', 'Memo', 'theirs')], 1)
+      mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+        snapshot(sha, remote)
+      )
+      const analysis = await analyzeConflictMerge(neverSynced, settings)
+      expect(analysis.status).toBe('mergeable')
+      if (analysis.status !== 'mergeable') return
+      expect(analysis.plan.home.merged.notes.map((n) => n.name).sort()).toEqual(['X', 'Y'])
+    })
+
+    it('リモートの読み出し失敗は判定不能（remoteUnavailable）', async () => {
+      setLocal(baseWorld())
+      mocks.fetchCommitSnapshot.mockResolvedValue({ status: 'error', reason: 'notFound' })
+      expect(await analyzeConflictMerge(neverSynced, settings)).toEqual({
+        status: 'unavailable',
+        reason: 'remoteUnavailable',
+      })
+    })
+
+    it('Pull の途中（先読み前）なら localIncomplete（完全でも読み込み中は比べない）', async () => {
+      setLocal(baseWorld())
+      appState.isFirstPriorityFetched = false
+      expect(await analyzeConflictMerge(neverSynced, settings)).toEqual({
+        status: 'unavailable',
+        reason: 'localIncomplete',
+      })
+    })
+
+    it('up_to_date（リモートが空など）で SHA が null のままなら、今までどおり判定不能', async () => {
+      stores.lastKnownCommitSha.value = null
+      expect(await analyzeConflictMerge({ status: 'up_to_date' }, settings)).toEqual({
+        status: 'unavailable',
+        reason: 'baseUnavailable',
+      })
+    })
+  })
+
   it('up_to_date（起動時の未 Push 確認など）は最後に同期したコミットを base とリモートの両方に使う', async () => {
     const local = baseWorld()
     local.leaves[1].content = 'local only'
@@ -987,5 +1081,318 @@ describe('反映中のキャッシュの記録', () => {
     stores.leaves.value[0].content = 'changed'
     await applyConflictMerge(p, settings)
     expect(records()).toEqual([])
+  })
+})
+
+describe('並べ替えだけの違いと isStructureDirty（#360 T13）', () => {
+  async function run(local: ReturnType<typeof baseWorld>, remote: ReturnType<typeof baseWorld>) {
+    setLocal(local)
+    remote.metadata = meta(4)
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      sha === 'base-sha' ? snapshot('base-sha', baseWorld()) : snapshot('remote-sha', remote)
+    )
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error('expected mergeable')
+    expect(await applyConflictMerge(analysis.plan, settings)).toEqual({ status: 'applied' })
+  }
+  const reordered = () => {
+    const w = baseWorld()
+    w.leaves[0].order = 1
+    w.leaves[1].order = 0
+    return w
+  }
+
+  it('手元が並べ替えただけ、リモートが別リーフの本文だけ → 手元の順が残り isStructureDirty が立つ', async () => {
+    const remote = baseWorld()
+    remote.leaves[1].content = 'memo2'
+    await run(reordered(), remote)
+    expect(stores.leaves.value.map((l) => l.id)).toEqual(['b', 'a'])
+    expect(stores.isStructureDirty.value).toBe(true)
+  })
+
+  it('手元が並べ替えていなければ isStructureDirty は立たない', async () => {
+    const remote = baseWorld()
+    remote.leaves[1].content = 'memo2'
+    await run(baseWorld(), remote)
+    expect(stores.isStructureDirty.value).toBe(false)
+  })
+
+  it('plan.home.remote の order は反映の前後で変わらない', async () => {
+    const remote = baseWorld()
+    remote.leaves[1].content = 'memo2'
+    setLocal(reordered())
+    remote.metadata = meta(4)
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      sha === 'base-sha' ? snapshot('base-sha', baseWorld()) : snapshot('remote-sha', remote)
+    )
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error('expected mergeable')
+    const before = JSON.stringify(analysis.plan.home.remote)
+    await applyConflictMerge(analysis.plan, settings)
+    expect(JSON.stringify(analysis.plan.home.remote)).toBe(before)
+    expect(analysis.plan.home.remote.leaves.map((l) => l.order)).toEqual([0, 0])
+  })
+
+  it('Push 後の再 Pull（リモートが手元と同じ並び）では dirty を立てない', async () => {
+    const remote = reordered()
+    remote.leaves[1].content = 'memo2'
+    await run(reordered(), remote)
+    expect(stores.isStructureDirty.value).toBe(false)
+  })
+
+  it('ノート階層・リモートの追加と削除を含んでも、手元の並びが残り dirty が立つ', async () => {
+    const mk = (extra: (w: ReturnType<typeof baseWorld>) => void) => {
+      const w = world(
+        [note('n1', 'Work'), { ...note('n2', 'Sub'), parentId: 'n1', order: 1 }],
+        [
+          leaf('a', 'n1', 'A', '1'),
+          { ...leaf('b', 'n1', 'B', '2'), order: 1 },
+          { ...leaf('c', 'n1', 'C', '3'), order: 2 },
+        ]
+      )
+      extra(w)
+      return w
+    }
+    const local = mk((w) => {
+      w.leaves = [w.leaves[2], w.leaves[0], w.leaves[1]].map((l, i) => ({ ...l, order: i }))
+    })
+    const remote = mk((w) => {
+      w.leaves = w.leaves.filter((l) => l.id !== 'b') // リモートで b を削除
+      w.leaves.push({ ...leaf('d', 'n1', 'D', '4'), order: 2 })
+    })
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      sha === 'base-sha'
+        ? snapshot(
+            'base-sha',
+            mk(() => {})
+          )
+        : snapshot('remote-sha', remote)
+    )
+    setLocal(local)
+    remote.metadata = meta(4)
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error('expected mergeable')
+    await applyConflictMerge(analysis.plan, settings)
+    expect(stores.leaves.value.map((l) => l.id)).toEqual(['c', 'a', 'd'])
+    expect(stores.leaves.value.map((l) => l.order)).toEqual([0, 1, 2])
+    expect(stores.isStructureDirty.value).toBe(true)
+  })
+
+  it('アーカイブ側だけを手元で並べ替えていても dirty が立つ', async () => {
+    setLocal(baseWorld())
+    stores.isArchiveLoaded.value = true
+    const x = { ...leaf('x', 'o1', 'X', 'x'), order: 0 }
+    const y = { ...leaf('y', 'o1', 'Y', 'y'), order: 1 }
+    const arch = [note('o1', 'Old')]
+    stores.archiveNotes.value = arch
+    stores.archiveLeaves.value = [
+      { ...x, order: 1 },
+      { ...y, order: 0 },
+    ]
+    mocks.getArchiveBaseline.mockReturnValue({ notes: arch, leaves: [x, y], exact: true })
+    const remote = baseWorld()
+    remote.leaves[1].content = 'memo2'
+    remote.metadata = meta(4)
+    const archiveAt = world(arch, [x, y])
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      snapshot(sha, sha === 'base-sha' ? baseWorld() : remote, { archive: archiveAt })
+    )
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error('expected mergeable')
+    await applyConflictMerge(analysis.plan, settings)
+    expect(stores.archiveLeaves.value.map((l) => l.id)).toEqual(['y', 'x'])
+    expect(stores.isStructureDirty.value).toBe(true)
+  })
+})
+
+// #360 T27: 「Pull で上書き」。衝突した最小範囲だけをリモートにし、他の手元の変更は残す
+describe('analyzeConflictMerge: preferRemote（Pull で上書き, #360 T27）', () => {
+  /** Todo(a) は双方が全行を別の内容に編集（衝突）、Memo(b) は手元だけ編集、d は手元で追加 */
+  function setupConflicting() {
+    const local = baseWorld()
+    local.leaves[0].content = 'L1\nL2\nL3\nL4'
+    local.leaves[1].content = 'memo local'
+    local.leaves.push(leaf('d', 'n1', 'Mine', 'added locally'))
+    setLocal(local)
+    const remote = baseWorld()
+    remote.leaves[0].content = 'R1\nR2\nR3\nR4'
+    remote.metadata = meta(4)
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      sha === 'base-sha' ? snapshot('base-sha', baseWorld()) : snapshot('remote-sha', remote)
+    )
+    return { local, remote }
+  }
+
+  it('既定（指定なし）は従来どおり競合として返す', async () => {
+    setupConflicting()
+    expect((await analyzeConflictMerge(stale, settings)).status).toBe('conflicts')
+  })
+
+  it('衝突したリーフだけリモートの版になり、衝突していない手元の編集・追加は残る', async () => {
+    setupConflicting()
+    const analysis = await analyzeConflictMerge(stale, settings, { preferRemote: true })
+    expect(analysis.status).toBe('mergeable')
+    if (analysis.status !== 'mergeable') return
+    const byId = new Map(analysis.plan.home.merged.leaves.map((l) => [l.id, l]))
+    expect(byId.get('a')?.content).toBe('R1\nR2\nR3\nR4')
+    expect(byId.get('b')?.content).toBe('memo local')
+    expect(byId.get('d')?.content).toBe('added locally')
+    expect(analysis.plan.overwritten).toBe(1)
+    expect(analysis.plan.changesLocal).toBe(true)
+  })
+
+  it('ストアは書き換えない（比較は読むだけ）', async () => {
+    setupConflicting()
+    const before = JSON.stringify(stores.leaves.value)
+    await analyzeConflictMerge(stale, settings, { preferRemote: true })
+    expect(JSON.stringify(stores.leaves.value)).toBe(before)
+  })
+
+  it('衝突が無ければ overwritten は 0', async () => {
+    setupMergeable()
+    const analysis = await analyzeConflictMerge(stale, settings, { preferRemote: true })
+    expect(analysis.status === 'mergeable' && analysis.plan.overwritten).toBe(0)
+  })
+
+  it('Priority バッジの衝突はリモートの値になる', async () => {
+    setLocal(baseWorld())
+    const withPriority = (icon: string): Metadata => ({
+      ...meta(3),
+      leaves: { __priority__: { id: '__priority__', updatedAt: 0, order: 0, badgeIcon: icon } },
+    })
+    stores.metadata.value = withPriority('local-icon')
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) => {
+      const w = baseWorld()
+      w.metadata = sha === 'base-sha' ? meta(3) : withPriority('remote-icon')
+      return snapshot(sha, w)
+    })
+    const analysis = await analyzeConflictMerge(stale, settings, { preferRemote: true })
+    expect(analysis.status).toBe('mergeable')
+    if (analysis.status !== 'mergeable') return
+    expect(analysis.plan.metadata.leaves.__priority__?.badgeIcon).toBe('remote-icon')
+    expect(analysis.plan.overwritten).toBe(1)
+  })
+
+  it('一度も同期していない（基準 null・手元 complete）でも通る: 手元だけの追加は残り、リモートだけの追加は入り、同名の衝突は衝突分だけリモート側', async () => {
+    setLocal(
+      world(
+        [note('n1', 'Work'), note('n3', 'Mine')],
+        [leaf('a', 'n1', 'Todo', 'local todo'), leaf('c', 'n3', 'Own', 'only local')]
+      )
+    )
+    const remote = world(
+      [note('n2', 'Work'), note('n4', 'Theirs')],
+      [leaf('b', 'n2', 'Memo', 'remote memo'), leaf('d', 'n4', 'New', 'only remote')],
+      1
+    )
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      snapshot(sha, remote)
+    )
+
+    const analysis = await analyzeConflictMerge({ ...stale, localCommitSha: null }, settings, {
+      preferRemote: true,
+    })
+
+    expect(mocks.fetchCommitSnapshot.mock.calls.map((c) => c[1])).toEqual(['remote-sha'])
+    expect(analysis.status).toBe('mergeable')
+    if (analysis.status !== 'mergeable') return
+    const merged = analysis.plan.home.merged
+    expect(analysis.plan.baseSha).toBeNull()
+    // 手元だけ・リモートだけの追加は両方ある
+    expect(merged.notes.map((n) => n.name).sort()).toEqual(['Mine', 'Theirs', 'Work'])
+    expect(merged.leaves.find((l) => l.id === 'c')?.content).toBe('only local')
+    expect(merged.leaves.find((l) => l.id === 'd')?.content).toBe('only remote')
+    // 同名（Work）の衝突は、リモート側の note・leaf になる
+    expect(merged.notes.some((n) => n.id === 'n2')).toBe(true)
+    expect(merged.notes.some((n) => n.id === 'n1')).toBe(false)
+    expect(merged.leaves.find((l) => l.id === 'b')?.content).toBe('remote memo')
+    expect(analysis.plan.overwritten).toBeGreaterThan(0)
+  })
+
+  it('比較できないとき（基準が取れない）は preferRemote でも判定不能のまま', async () => {
+    setLocal(baseWorld())
+    mocks.fetchCommitSnapshot.mockResolvedValue({ status: 'error', reason: 'notFound' })
+    expect(await analyzeConflictMerge(stale, settings, { preferRemote: true })).toEqual({
+      status: 'unavailable',
+      reason: 'baseUnavailable',
+    })
+  })
+
+  it('手元が欠けうる・空のときも判定不能のまま（部分的に残さない）', async () => {
+    setupConflicting()
+    resetLocalCompleteness({ pulledOnce: true, cacheBroken: true })
+    expect((await analyzeConflictMerge(stale, settings, { preferRemote: true })).status).toBe(
+      'unavailable'
+    )
+  })
+
+  it('反映すると、衝突した分だけリモート・手元の編集は dirty のまま残る', async () => {
+    setupConflicting()
+    const analysis = await analyzeConflictMerge(stale, settings, { preferRemote: true })
+    if (analysis.status !== 'mergeable') throw new Error('expected mergeable')
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    expect(await applyConflictMerge(analysis.plan, settings)).toEqual({ status: 'applied' })
+    const byId = new Map(stores.leaves.value.map((l) => [l.id, l]))
+    expect(byId.get('a')?.content).toBe('R1\nR2\nR3\nR4')
+    expect(byId.get('b')?.content).toBe('memo local')
+    expect(byId.get('d')?.content).toBe('added locally')
+    expect(stores.lastKnownCommitSha.value).toBe('remote-sha')
+  })
+})
+
+describe('analyzeConflictMerge: preferRemote とアーカイブ・不整合なリモート (#360 T27 レビュー)', () => {
+  const o1 = () => note('o1', 'Old')
+  const archBase = () => world([o1()], [leaf('x', 'o1', 'X', 'a\nb'), leaf('y', 'o1', 'Y', 'y0')])
+
+  function setupArchive(remoteArchive: ReturnType<typeof world>) {
+    const local = [leaf('x', 'o1', 'X', 'L1\nL2'), leaf('y', 'o1', 'Y', 'y local')]
+    mocks.loadArchiveNotes.mockResolvedValue([o1()])
+    mocks.loadArchiveLeaves.mockResolvedValue(local)
+    mocks.getArchiveBaseline.mockReturnValue({ notes: [o1()], leaves: local, exact: false })
+    setLocal(baseWorld())
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      snapshot(sha, baseWorld(), { archive: sha === 'base-sha' ? archBase() : remoteArchive })
+    )
+  }
+
+  it('アーカイブの衝突もリーフ単位でリモートに、衝突していないアーカイブの編集は残る', async () => {
+    setupArchive(world([o1()], [leaf('x', 'o1', 'X', 'R1\nR2'), leaf('y', 'o1', 'Y', 'y0')]))
+    const analysis = await analyzeConflictMerge(stale, settings, { preferRemote: true })
+    expect(analysis.status).toBe('mergeable')
+    if (analysis.status !== 'mergeable') return
+    const byId = new Map(analysis.plan.archive?.merged.leaves.map((l) => [l.id, l]))
+    expect(byId.get('x')?.content).toBe('R1\nR2')
+    expect(byId.get('y')?.content).toBe('y local')
+    expect(analysis.plan.overwritten).toBe(1)
+  })
+
+  it('リモートのアーカイブが構造不整合なら、手元を残して判定不能（failed）', async () => {
+    setupArchive(
+      world(
+        [o1()],
+        [leaf('x', 'o1', 'X', 'R1\nR2'), leaf('y', 'o1', 'Y', 'y0'), leaf('z', 'ghost', 'Z', 'z')]
+      )
+    )
+    expect(await analyzeConflictMerge(stale, settings, { preferRemote: true })).toEqual({
+      status: 'unavailable',
+      reason: 'failed',
+    })
+  })
+
+  it('リモートの home が構造不整合（深さ3）でも終わり、判定不能（failed）', async () => {
+    setLocal(baseWorld())
+    const remote = baseWorld()
+    remote.notes.push({ ...note('p', 'P'), parentId: 'n1' }, { ...note('q', 'Q'), parentId: 'p' })
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      sha === 'base-sha' ? snapshot('base-sha', baseWorld()) : snapshot('remote-sha', remote)
+    )
+    expect(await analyzeConflictMerge(stale, settings, { preferRemote: true })).toEqual({
+      status: 'unavailable',
+      reason: 'failed',
+    })
   })
 })
