@@ -13,6 +13,7 @@ const stores = vi.hoisted(() => {
     archiveNotes: s([] as Note[]),
     archiveLeaves: s([] as Leaf[]),
     archiveMetadata: s({ version: 1, notes: {}, leaves: {}, pushCount: 0 } as Metadata),
+    isStructureDirty: s(false),
     isArchiveLoaded: s(false),
     lastKnownCommitSha: s<string | null>('base-sha'),
     lastPulledPushCount: s(3),
@@ -140,6 +141,7 @@ beforeEach(() => {
   appState.isFirstPriorityFetched = true
   appState.loadingLeafIds = new Set()
   stores.isArchiveLoaded.value = false
+  stores.isStructureDirty.value = false
   stores.archiveNotes.value = []
   stores.archiveLeaves.value = []
   mocks.getArchiveBaseline.mockReturnValue({ notes: [], leaves: [], exact: true })
@@ -987,5 +989,25 @@ describe('反映中のキャッシュの記録', () => {
     stores.leaves.value[0].content = 'changed'
     await applyConflictMerge(p, settings)
     expect(records()).toEqual([])
+  })
+})
+
+describe('並べ替えだけの違いと isStructureDirty（特性化・#360 T13 の前の挙動）', () => {
+  it('手元が並べ替えただけで、リモートが別リーフの本文だけを変えても、反映後に isStructureDirty は立たない（並べ替えが消える穴）', async () => {
+    const local = baseWorld()
+    local.leaves[0].order = 1
+    local.leaves[1].order = 0
+    setLocal(local)
+    const remote = baseWorld()
+    remote.leaves[1].content = 'memo2'
+    remote.metadata = meta(4)
+    mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
+      sha === 'base-sha' ? snapshot('base-sha', baseWorld()) : snapshot('remote-sha', remote)
+    )
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'remote-sha' })
+    const analysis = await analyzeConflictMerge(stale, settings)
+    if (analysis.status !== 'mergeable') throw new Error('expected mergeable')
+    expect(await applyConflictMerge(analysis.plan, settings)).toEqual({ status: 'applied' })
+    expect(stores.isStructureDirty.value).toBe(false)
   })
 })

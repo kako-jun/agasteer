@@ -368,6 +368,21 @@ describe('mergeWorld: Push の実パスでの同名衝突 (M1)', () => {
   })
 })
 
+describe('mergeWorld: 並び順の食い違い（特性化・#360 T13 の前の挙動）', () => {
+  const n = (id: string, order: number) => note(id, id.toUpperCase(), { order })
+  const base: WorldSnapshot = { notes: [n('a', 0), n('b', 1), n('c', 2)], leaves: [] }
+  const ordersOf = (w: WorldSnapshot | null) =>
+    Object.fromEntries(w!.notes.map((x) => [x.id, x.order]))
+
+  it('基準 A0 B1 C2、手元 B0 A1 C2、リモート A0 C1 B2 → 項目ごとの選び方で A1 C1 B2', () => {
+    const local: WorldSnapshot = { notes: [n('a', 1), n('b', 0), n('c', 2)], leaves: [] }
+    const remote: WorldSnapshot = { notes: [n('a', 0), n('b', 2), n('c', 1)], leaves: [] }
+    const result = mergeWorld(base, local, remote)
+    expect(result.conflicts).toEqual([])
+    expect(ordersOf(result.merged)).toEqual({ a: 1, c: 1, b: 2 })
+  })
+})
+
 describe('sameWorldContent', () => {
   it('sameWorldContent は並び・updatedAt・blobSha の違いを無視し、内容の違いを検出する', () => {
     const a: WorldSnapshot = {
