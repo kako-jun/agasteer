@@ -908,8 +908,11 @@ describe('pushToGitHub preflight rescue / unattended (#235)', () => {
       mocks.translateGitHubMessage.mockClear()
       mocks.executeStaleCheck.mockResolvedValue({ status: 'check_failed', reason })
       await pushToGitHub()
-      expect(mocks.translateGitHubMessage.mock.calls[0].slice(0, 1)).toEqual(['github.rateLimited'])
-      expect(mocks.translateGitHubMessage.mock.calls[0][2]).toBe(rateLimitInfo)
+      expect(mocks.translateGitHubMessage).toHaveBeenCalledWith(
+        'github.rateLimited',
+        expect.anything(),
+        rateLimitInfo
+      )
       expect(mocks.executePush).not.toHaveBeenCalled()
     }
   })

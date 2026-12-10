@@ -50,7 +50,7 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
    5b. **アーカイブを使っている端末（キャッシュが空でない）は、アーカイブのキャッシュをメモリに読み込む**（通信しない。`loadArchiveCacheIntoMemory()`。#332 D）。
    読まずに送ると、リモートのアーカイブを残したまま home だけが変わり、未 Push のアーカイブ移動が消える。別リポのキャッシュを読みかねない状態
    （リポ切替の保留中。[アーカイブの読み方](#アーカイブの読み方332-d)）なら、何も送らずに中止する
-6. Staleチェック（共通関数で時刻も更新）。`check_failed` のとき、`unattended` 指定時（auto-push）は中止（#235）
+6. Staleチェック（共通関数で時刻も更新）。`check_failed`（リモートの状態が取れない）のときは、手動・自動とも中止（自動は #235、手動は #360 T37。手動はエラーを出す）
 7. Stale編集の場合はまず push-in-flight 救済（`tryRescueStalePush()`）を試し、成立すればダイアログなしで続行。不成立なら確認（ロックを保持したまま await）（#235）
 8. Push飛行中フラグを設定（`pushInFlightAt`。設定した stamp を控えておく）
 9. **Push実行を `Promise.race` で 30 秒タイムアウト付きで待つ**（`PUSH_TIMEOUT_MS`、#204）
@@ -68,7 +68,7 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
 
 `pushToGitHub(options?: PushToGitHubOptions)` の `unattended` は「誰も操作していない Push」（auto-push と、その中で自動マージ後にやり直す Push）を表す。`true` のとき次の3つを行う。手動 Push（既定 `false`）はどれも行わない。
 
-1. ステップ 6 の stale check が `check_failed`（ネットワーク断・認証エラー等で判定不能）なら Push を中止する。手動 Push は「ユーザーが押した」意思を尊重して続行するが、無人発火は中止し、オフライン中に 42 秒ごとのエラートースト連発になるのを防ぐ（#235）
+1. ステップ 6 の stale check が `check_failed`（ネットワーク断・認証エラー等で判定不能）なら Push を中止する。これは手動 Push も同じ（#360 T37。送信は手元の全体でリモートを置き換えるので、判定できないまま送らない）。違いは通知だけで、手動はエラーのトーストを出して人に再操作させ、無人発火は黙って中止し、オフライン中に 42 秒ごとのエラートースト連発になるのを防ぐ（#235）
 2. 聞かずに送ってはいけない状態なら、ロックを取る前に中止する（[自動 Push を止める状態](#欠けうる内容と自動-push-の停止)。#321）
 3. 同じ反映失敗の通知を繰り返さない（#321）
 
@@ -118,8 +118,8 @@ flowchart TD
     MediaWait --> FlushIME[全エディタのIME composition flush<br/>+ tick]
     FlushIME --> Flush[保留中の保存をフラッシュ]
     Flush --> Stale[Staleチェック]
-    Stale --> CheckFail{check_failedかつ<br/>unattended?}
-    CheckFail -->|Yes: auto-push経由 #235| Unlock
+    Stale --> CheckFail{check_failed?}
+    CheckFail -->|Yes: 手動はエラー表示・自動は黙って中止 #235 #360| Unlock
     CheckFail -->|No| Check2{Stale?}
     Check2 -->|Yes| Rescue{push-in-flight<br/>救済成立? #235}
     Check2 -->|No| Push
@@ -424,13 +424,12 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 `complete` でない（`incomplete` と `unknown`）端末の手動 Push は、stale 判定の結果にかかわらず、stale のときと同じ `resolveConflict()`
 （`kind: 'stale-push'`）を通し、自動マージできないので既存の選択のダイアログ（Pull でリモートを取得 / Push でリモートを上書き / キャンセル）を出す。
 新しいダイアログは無い。`complete` ならこれまでどおり聞かずに送る。本文は、stale のときは `modal.staleEdit`、stale でないときは
-`modal.pushLocalMaybeIncomplete`（端末の内容がそろっているか確認できない）。先頭の理由は `localIncomplete` / `completenessUnknown`（check_failed の
-ときは `remoteStateUnknown`）。
+`modal.pushLocalMaybeIncomplete`（端末の内容がそろっているか確認できない）。先頭の理由は `localIncomplete` / `completenessUnknown`。`check_failed` は確認を出さずに中止する（#360 T37）。
 
-| 完全性 / stale 判定      | `up_to_date`                       | `stale`                               | `check_failed`                     |
-| ------------------------ | ---------------------------------- | ------------------------------------- | ---------------------------------- |
-| `complete`               | 聞かずに送る                       | 確認（従来どおり。自動マージあり）    | 聞かずに送る（従来どおり）         |
-| `incomplete` / `unknown` | 確認（`pushLocalMaybeIncomplete`） | 確認 1 回（従来の文言、二重にしない） | 確認（`pushLocalMaybeIncomplete`） |
+| 完全性 / stale 判定      | `up_to_date`                       | `stale`                               | `check_failed`               |
+| ------------------------ | ---------------------------------- | ------------------------------------- | ---------------------------- |
+| `complete`               | 聞かずに送る                       | 確認（従来どおり。自動マージあり）    | 中止（エラー表示。#360 T37） |
+| `incomplete` / `unknown` | 確認（`pushLocalMaybeIncomplete`） | 確認 1 回（従来の文言、二重にしない） | 中止（エラー表示。#360 T37） |
 
 - 確認の選択: Pull でリモートを取得 → Pull の完了後に Push をやり直す（成功すれば `complete` になり聞かれない）。Pull が失敗・キャンセルなら
   やり直した Push がまた確認を出す。Push で上書き → そのまま送る。キャンセル（モーダル外クリックも）→ 何も変わらない
@@ -444,7 +443,7 @@ rehydrate）の初期値にだけ使う。記録は全タブで共有するの�
 - 編集（未 Push の変更）がある端末で「Pull でリモートを取得」を選ぶと、`pullFromGitHub` が `pull-dirty` の確認（Pull でローカルを上書き / Push / キャンセル）を
   続けて出す（編集を黙って失わないため飛ばさない。編集を残したままリモートを取り込む道は今は無い）。そのキャンセルでも Pull 後の Push のやり直しは走るので、
   `complete` でなければ手動 Push の確認がもう一度出る（最大 3 回）。編集を残したいときは「Pushでリモートを上書き」を選ぶ。1 回目の確認の本文
-  （`modal.pushLocalMaybeIncomplete`）がこの流れを伝える。`check_failed` のときは本文に `modal.pushNeedsNetwork`（Pull も Push 上書きもネットワークが要る）を添える
+  （`modal.pushLocalMaybeIncomplete`）がこの流れを伝える。`check_failed` は Push の入口で中止する（#360 T37）ので、ここには来ない。自動マージの反映前に判定をやり直して `check_failed` になったときだけ、stale-push のダイアログから Push を外し（Pull かキャンセルのみ）、本文に `modal.pushNeedsNetwork` を添える
 
 | 編集 | 「Pull でリモートを取得」を選ぶと                                                                                                                                                     |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1500,7 +1499,7 @@ export function resetForRepoSwitch(): void {
 `isPushing.value = true` の状態で実行する。PaneView のガラス効果オーバーレイで編集不可。
 
 1. `flushAllEditors()` → `tick()` → `flushPendingSaves()`（IME / 自動保存の確定）
-2. `executeStaleCheck()` でリモート差分を確認（`check_failed` + `unattended` 指定時は中止。#235）
+2. `executeStaleCheck()` でリモート差分を確認（`check_failed` なら中止。自動は黙って、手動はエラーを出す。#235・#360 T37）
 3. stale ならまず push-in-flight 救済（`tryRescueStalePush`）を試し、不成立なら 3 択ダイアログ（push / pull / cancel）（#235）
 4. **送信用 snapshot を JSON deep clone（`JSON.parse(JSON.stringify(...))`）で固定** — `notes` / `leaves` / `metadata` / archive 系すべて（`structuredClone` を使わない理由は `git.ts` のコメント参照: Svelte 5 の `$state` proxy が DataCloneError を投げる経路がある）
 5. `setPushInFlightAt(Date.now())`（設定した stamp を控えておく。#235）
