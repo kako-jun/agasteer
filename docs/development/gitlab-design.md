@@ -3,36 +3,58 @@
 Issue #360「GitLab を同期先に選べるようにする」の第2段階の設計。**実装コードはまだ変えていない。**
 
 - 前提資料: [gitlab-parity.md](./gitlab-parity.md)（パリティ表・全 52 行）、[gitlab-wording-inventory.md](./gitlab-wording-inventory.md)（GitHub 限定の文言）、[test-matrix.md](./test-matrix.md)（回帰テストの棚卸し・偽リモートの設計案）、Issue #360 の全コメント。
-- 作成日: 2026-12-10。コードは第1段階（HostingProvider、#361）マージ後の main（`efc1887`）。
-- GitLab 側の根拠は公式ドキュメント（docs.gitlab.com）と、**認証なしで行った gitlab.com への実測**（下の「実測済みの事実」）。実トークンでの接続はしていない。確かめられなかったことは「未確認」と書いた。
+- 作成日: 2026-12-10。初版は第1段階（HostingProvider、#361）マージ後の main（`efc1887`）。
+- **改訂（同日）**: main の `5173cb6`（T13 #366・T37 #367・T27 #368・T38 #369 のマージ後）に合わせて見直した。反映したもの: 同期先を入力した URL から自動で決める（§3）、アイコン（§3.5）、`owner/repo` の期間限定の互換（§3.6）、4 件の修正後の挙動との整合（§1.3・§1.4・§1.6・§2・§4）、エラーコードの維持（§1.3）、実機プローブの手順書（付録 A）。
+- GitLab 側の根拠は公式ドキュメント（docs.gitlab.com・design.gitlab.com・handbook.gitlab.com）と、**認証なしで行った gitlab.com・api.github.com への実測**（下の「実測済みの事実」）。実トークンでの接続はしていない。確かめられなかったことは「未確認」と書いた。
 
 ## 0. 守る決定（kako-jun）
 
-| #   | 決定                                                                          | この設計での扱い                                                                                                   |
-| --- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| ①   | GitHub で動いている現在の挙動が仕様。変えない                                 | GitHub の通信（URL・メソッド・本文・順序）を録画した「ゴールデン」を先に作り、以後の全 PR で一致を確かめる（§4）   |
-| ②   | GitLab は GitHub との体感差が出ないことが最優先。差が出る点だけ設定画面で説明 | 各行に「体感差」の列を置き、差が出るものだけ画面で説明する（§3）                                                   |
-| ③   | テスト用リポを GitHub・GitLab の両方に置き、同じシナリオを両方で流す          | 偽リモート（GitHub 形式・GitLab 形式）と実機の契約テスト（両方の agasteer-test）を、同じシナリオで引数化する（§4） |
-| ④   | GitHub 限定に読める文言を残さない                                             | 文言に同期先名を差し込む。GitHub を選んでいる人には今と同じ文字列が出ることをテストで確かめる（§3.3）              |
-| ⑤   | 迷うもの以外は Claude の推奨で進める                                          | 本当に迷う点だけ §6 に置いた                                                                                       |
+| #   | 決定                                                                                              | この設計での扱い                                                                                                    |
+| --- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| ①   | GitHub で動いている現在の挙動が仕様。変えない                                                     | GitHub の通信（URL・メソッド・本文・順序）を録画した「ゴールデン」を先に作り、以後の全 PR で一致を確かめる（§4）    |
+| ②   | GitLab は GitHub との体感差が出ないことが最優先。差が出る点だけ設定画面で説明                     | 各行に「体感差」の列を置き、差が出るものだけ画面で説明する（§3）                                                    |
+| ③   | テスト用リポを GitHub・GitLab の両方に置き、同じシナリオを両方で流す                              | 偽リモート（GitHub 形式・GitLab 形式）と実機の契約テスト（両方の agasteer-test）を、同じシナリオで引数化する（§4）  |
+| ④   | GitHub 限定に読める文言を残さない                                                                 | 文言に同期先名を差し込む。GitHub を選んでいる人には今と同じ文字列が出ることをテストで確かめる（§3.4）               |
+| ⑤   | 迷うもの以外は Claude の推奨で進める                                                              | 本当に迷う点だけ §6 に置いた                                                                                        |
+| ⑥   | 同期先は入力した URL（ホスト名）から自動で決める。同期先の select は置かない                      | §3.1〜§3.4。v1 で認識するのは `github.com` と `gitlab.com` だけ                                                     |
+| ⑦   | アイコンは、認識後はその同期先の公式アイコン、認識前は両方を出してよい。中立アイコンは使わない    | §3.5。**GitLab の商標ガイドラインがロゴの使用を原則認めていない**ことが一次情報で分かったので、§6 の質問 1 に回した |
+| ⑧   | `owner/repo` 形式は期間限定の後方互換（GitHub とみなし、更新後の最初の起動で URL に変換して保存） | §3.6。画面に案内・ダイアログ・設定項目は足さない                                                                    |
+| ⑨   | T13・T37・T38・T27 は不具合として直した（main にマージ済み）。直した後の挙動が GitHub の仕様      | §1.3・§1.4・§1.6・§2.1・§4。GitLab でも同じ挙動・同じエラーコード・同じ文言にする                                   |
 
 ## 実測済みの事実（2026-12-10、gitlab.com、認証なし）
 
-公開プロジェクト（gitlab-org/gitlab-foss）に、`Origin` ヘッダを付けて curl で確かめた。
+公開プロジェクト（gitlab-org/gitlab-foss）に、`Origin` ヘッダを付けて curl で確かめた。**下の表はすべて確認済み**（「未確認」は §5.1 と付録 A のプローブに残したものだけ）。とくに CORS は、`/api/v4` が**任意のオリジン**（`Access-Control-Allow-Origin: *`）を許し、preflight で **`private-token` ヘッダ**と **POST・PUT・DELETE**（ほかに GET・HEAD・PATCH）を許すことを確認済み。`Retry-After` と `RateLimit-*` は `Access-Control-Expose-Headers` に無いので、**ブラウザからは読めない**ことを確認済み。
 
-| 項目                                                                   | 結果                                                                                                                                                                                                                                                                                                                                                                                           | 効く行         |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| CORS（`/api/v4`）                                                      | `Access-Control-Allow-Origin: *`。preflight は `private-token, content-type` と GET/HEAD/POST/PUT/PATCH/DELETE を許可（親タスクの実測と一致）                                                                                                                                                                                                                                                  | 3・4           |
-| **ブラウザから読める応答ヘッダ**（`Access-Control-Expose-Headers`）    | `Link, X-Total, X-Total-Pages, X-Per-Page, X-Page, X-Next-Page, X-Next-Page-Token, X-Prev-Page, X-Gitlab-Blob-Id, X-Gitlab-Commit-Id, X-Gitlab-Content-Sha256, X-Gitlab-Encoding, X-Gitlab-File-Name, X-Gitlab-File-Path, X-Gitlab-Last-Commit-Id, X-Gitlab-Ref, X-Gitlab-Size, X-Request-Id, ETag, X-Streaming-Format`。**`Retry-After`・`RateLimit-*` は含まれない＝ブラウザからは読めない** | 15・20・45     |
-| ツリー取得の `ref` にコミット SHA                                      | `GET …/repository/tree?ref=<40桁SHA>` → **200**（パリティ表 行 13 の未確認が解消）                                                                                                                                                                                                                                                                                                             | 13・24         |
-| 存在しない SHA・壊れた SHA・存在しないブランチ・存在しないプロジェクト | tree・commit・branch・project いずれも **404**                                                                                                                                                                                                                                                                                                                                                 | 8・22・24・50  |
-| 存在しない `path` のツリー                                             | 404（ドキュメントどおり）                                                                                                                                                                                                                                                                                                                                                                      | 14             |
-| keyset のページ分割                                                    | `pagination=keyset&per_page=100&recursive=true` で `Link: <…page_token=…>; rel="next"` が返る（ヘッダは読める）                                                                                                                                                                                                                                                                                | 15・52         |
-| raw blob                                                               | `GET …/blobs/:sha/raw` → 200、`Cache-Control: … no-store, no-cache`、ACAO `*`。`…/blobs/:sha`（`/raw` なしの誤記）は 308                                                                                                                                                                                                                                                                       | 18・19・23     |
-| ファイルの HEAD                                                        | `HEAD …/files/README.md?ref=master` → 200、`X-Gitlab-Blob-Id`・`X-Gitlab-Size`                                                                                                                                                                                                                                                                                                                 | 20             |
-| アーカイブ                                                             | `GET …/repository/archive.zip?sha=<SHA>&path=<dir>` → 200、`application/zip`、ACAO `*`                                                                                                                                                                                                                                                                                                         | 19・24（追加） |
-| GitLab.com のレート制限（ドキュメント）                                | 認証済み Free: **1 分 100 回**・1 時間 5,000 回。アーカイブ 1 分 5 回。repository files API は IP とパスごとに 1 分 500 回                                                                                                                                                                                                                                                                     | 46             |
-| Commits API の `force`（ドキュメント）                                 | 「`start_branch` か `start_sha` を基にした新しいコミットで `branch` を上書きする」。`start_sha` は 40 桁必須。保護ブランチとの関係は**記載なし**                                                                                                                                                                                                                                               | 25・29・44     |
+| 項目                                                                   | 結果                                                                                                                                                                                                                                                                                                                                                                                           | 効く行              |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| CORS（`/api/v4`）                                                      | `Access-Control-Allow-Origin: *`。preflight は `private-token, content-type` と GET/HEAD/POST/PUT/PATCH/DELETE を許可（親タスクの実測と一致）                                                                                                                                                                                                                                                  | 3・4                |
+| **ブラウザから読める応答ヘッダ**（`Access-Control-Expose-Headers`）    | `Link, X-Total, X-Total-Pages, X-Per-Page, X-Page, X-Next-Page, X-Next-Page-Token, X-Prev-Page, X-Gitlab-Blob-Id, X-Gitlab-Commit-Id, X-Gitlab-Content-Sha256, X-Gitlab-Encoding, X-Gitlab-File-Name, X-Gitlab-File-Path, X-Gitlab-Last-Commit-Id, X-Gitlab-Ref, X-Gitlab-Size, X-Request-Id, ETag, X-Streaming-Format`。**`Retry-After`・`RateLimit-*` は含まれない＝ブラウザからは読めない** | 15・20・45          |
+| ツリー取得の `ref` にコミット SHA                                      | `GET …/repository/tree?ref=<40桁SHA>` → **200**（パリティ表 行 13 の未確認が解消）                                                                                                                                                                                                                                                                                                             | 13・24              |
+| 存在しない SHA・壊れた SHA・存在しないブランチ・存在しないプロジェクト | tree・commit・branch・project いずれも **404**                                                                                                                                                                                                                                                                                                                                                 | 8・22・24・50       |
+| 存在しない `path` のツリー                                             | 404（ドキュメントどおり）                                                                                                                                                                                                                                                                                                                                                                      | 14                  |
+| keyset のページ分割                                                    | `pagination=keyset&per_page=100&recursive=true` で `Link: <…page_token=…>; rel="next"` が返る（ヘッダは読める）                                                                                                                                                                                                                                                                                | 15・52              |
+| raw blob                                                               | `GET …/blobs/:sha/raw` → 200、`Cache-Control: … no-store, no-cache`、ACAO `*`。`…/blobs/:sha`（`/raw` なしの誤記）は 308                                                                                                                                                                                                                                                                       | 18・19・23          |
+| ファイルの HEAD                                                        | `HEAD …/files/README.md?ref=master` → 200、`X-Gitlab-Blob-Id`・`X-Gitlab-Size`                                                                                                                                                                                                                                                                                                                 | 20                  |
+| アーカイブ                                                             | `GET …/repository/archive.zip?sha=<SHA>&path=<dir>` → 200、`application/zip`、ACAO `*`                                                                                                                                                                                                                                                                                                         | 19・24（追加）      |
+| GitLab.com のレート制限（ドキュメント）                                | 認証済み Free: **1 分 100 回**・1 時間 5,000 回。アーカイブ 1 分 5 回。repository files API は IP とパスごとに 1 分 500 回                                                                                                                                                                                                                                                                     | 46                  |
+| Commits API の `force`（ドキュメント）                                 | 「`start_branch` か `start_sha` を基にした新しいコミットで `branch` を上書きする」。`start_sha` は 40 桁必須。保護ブランチとの関係は**記載なし**                                                                                                                                                                                                                                               | 25・29・44          |
+| Personal access token の接頭辞（ドキュメント）                         | `glpat-`（docs.gitlab.com「GitLab token overview」の表）。旧 §5.1 の C13 は解消                                                                                                                                                                                                                                                                                                                | 1（プレースホルダ） |
+
+**GitHub 側（2026-12-10、api.github.com、認証なし、公開リポ）** — `owner/repo` の互換（§3.6）の境界を決めるために確かめた。
+
+| リクエスト                                      | 結果                                  | 意味                                                                                                          |
+| ----------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `GET /repos/{owner}/{repo}`                     | 200                                   | —                                                                                                             |
+| `GET /repos/{owner}/{repo}/`（末尾スラッシュ）  | **404**                               | 末尾に `/` の付いた旧値は、今のアプリでも同期できていない                                                     |
+| `GET /repos/{owner}/{repo}.git`                 | **404**                               | `.git` の付いた旧値も、今のアプリでは同期できていない                                                         |
+| `GET /repos/{Owner}/{Repo}`（大文字小文字違い） | 200（`full_name` は正規の小文字表記） | 大文字小文字の違う旧値は**今も同期できている**。手元の保存キーはその表記のまま作られている（§3.6 で変えない） |
+
+**ロゴの利用規定（一次情報、2026-12-10 に読んだ）** — §3.5 の根拠。
+
+| 対象                               | 出典                                                                                                         | 要点（原文の趣旨）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub（Invertocat・ワードマーク） | brand.github.com/foundations/logo（github.com/logos の転送先）                                               | 「Use a permitted GitHub logo to inform others that your project integrates with GitHub」は**してよいこと**。色は白・黒（まれに灰・緑）のみ。**色・寸法の変更、他の語や図形との組み合わせ、マスコット（Octocat・Mona）での代用は禁止**。提携・推奨を匂わせない。明示の最小サイズ・余白の数値は書かれていない（余白は図のみ）                                                                                                                                                                                                                                                              |
+| GitLab（tanuki・コアロゴ）         | handbook.gitlab.com の Trademark Guidelines（最終改訂 2024-07-03）、design.gitlab.com の core-logo・logomark | 「**Use of the Logos is not permitted under these Guidelines**」（CE をそのまま再配布する場合を除く）。「Requests to use the Logos in … user interfaces for products, integrations … will generally be refused」。名前「GitLab」は、連携していることを正確に示すためなら使ってよい（1.1.1）が、その際は最初の・最も目立つ言及の近くに「GITLAB is a trademark of GitLab Inc. in the United States and other countries and regions」と TM 記号を付ける（1.2.2・1.2.3）。デザイン規定では、ロゴの最小サイズ 20px、余白は小文字 a の高さ、単色は白か charcoal、色の変更・線の追加・変形は禁止 |
 
 ---
 
@@ -122,10 +144,29 @@ POST /projects/:id/repository/commits
 
 - 401 = トークン無効（GitLab は期限切れも 401。文言に期限の可能性を足す）、403 = 権限なし、404 = 見つからない（GitLab は権限の無いプロジェクトも 404 で隠す。実測で存在しないプロジェクトは 404）、429 = レート制限。**GitHub 固有の 409（空リポ）・422（tree）の意味は GitLab に持ち込まない。**
 
+#### 1.3.1 Push 中止のコード（T37、#367）を GitLab でも同じにする
+
+T37 で、手動 Push はリモートの状態（stale 判定）が取れないとき中止してエラーを出すようになった。そのときのコード・文言は、以前は送信側（`pushAllWithTreeAPI`）が同じ原因で出していたものに揃えてある（`actions/stale-check-failure.ts` の `describeStaleCheckFailure`。一致は `stale-check-failure.parity.test.ts` が旧送信側の出力との比較で固定）。**GitLab でも同じ原因には同じコード・同じ i18n キーを出す。**そのため GitLab の `fetchRemoteHeadSha` 相当（`SyncRemote.getHead` の結果を stale 判定の形に直すところ）は、GitHub と同じ形 `{ status, httpStatus, stage: 'repo' | 'ref', rateLimitInfo }` を返す。
+
+| 原因                                 | GitHub（現行）                                                 | GitLab の対応                                                                               | コード / キー                                  |
+| ------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| リポ情報の取得が失敗（応答あり）     | `GET /repos/{r}` が 401・403・404・5xx                         | `GET /projects/:id` が 401・403・404・5xx                                                   | E-1002 `github.repoFetchFailed`（HTTP を併記） |
+| ブランチ先頭の取得が失敗（応答あり） | `GET /git/ref/heads/{b}` が 401・403・5xx（404・409 は空リポ） | `GET /repository/branches/:b` が 401・403・**404**・5xx（`empty_repo: false` のとき。§1.4） | E-1005 `github.branchFetchFailed`              |
+| レート制限（リポ情報の段階）         | 403＋`X-RateLimit-Remaining: 0`、または 429                    | **429 のみ**（GitLab の 403 は権限。制限ヘッダはブラウザから読めない）                      | E-1001 `github.rateLimited`                    |
+| レート制限（ブランチの段階）         | 同上                                                           | 429 のみ                                                                                    | E-1003 `github.rateLimited`                    |
+| 通信例外（応答なし・タイムアウト）   | fetch が throw                                                 | 同じ                                                                                        | E-1017 `github.networkError`                   |
+| 設定不正（トークン未設定・URL 不正） | `validateGitHubSettings`                                       | 同期先ごとの検査（§3.2。未認識の URL もここ）                                               | E-1018（キーは検査の結果）                     |
+| 想定外の形                           | —                                                              | 同じ                                                                                        | E-5003 `toast.pushAbortedCheckFailed`          |
+
+- **429 の扱い**: 今の `parseRateLimitResponse` は 429 を常に制限とみなし、リセット時刻のヘッダが無ければ「約 60 秒」にする。GitLab ではリセットのヘッダ（`RateLimit-Reset`）が読めないので、いつもこの「約 60 秒」の経路になる。関数は変えずに共用できる（GitHub の 403＋残量 0 の判定は、GitLab では制限ヘッダが読めず常に偽になるので、GitLab の 403 は権限エラーとして E-1002/E-1005 に落ちる。意図どおり）。
+- **i18n キーと文言は変えない**（`github.*` のまま。§3.4 の差し込みで GitLab のときだけ同期先名が変わる）。`describeStaleCheckFailure` が呼ぶ `validateGitHubSettings` は、同期先ごとの検査（`validateSyncSettings`）に置き換える。GitHub のときの戻り値は今と同じ（parity テストが無変更で緑）。
+- **テスト**: `stale-check-failure.parity.test.ts` と同じ表を GitLab 形式の応答で流すテストを足す（PR 8）。コードとキーが表のとおりであることを固定する。
+
 ### 1.4 空リポジトリ・空 tree
 
 - **空リポの判定**: GitLab は `GET /projects/:id` の `empty_repo` で決める（Push も Pull も最初にこの応答を読むので、リクエストは増えない）。`empty_repo: false` なのにブランチが 404 なら、空とは見なさず失敗（E-1005）にする。GitHub は 404/409 を空とみなすが、GitLab でブランチ名の誤りや権限不足を空扱いにすると、Pull が「空の成功」を返して手元が消えうるので、確かな方だけを使う。GitHub 側は変えない。
 - **空リポへの最初の Push**: GitHub は `.gitkeep` だけの初期コミット → 本体のコミットの 2 つを作る。GitLab は `start_sha` も `force` も付けずに `branch`＝`default_branch ?? 'main'` へ 1 コミットで、**ルートの `.gitkeep` を含めた**全ファイルを `create` する。できあがるファイルの集合は GitHub と同じ（契約テストで両方の最終ファイル一覧を比べられる）。空リポにコミットを作れるかはドキュメントに無い（未確認、§5 の C2）。作れなかった場合は、空リポを検知した時点で「README 付きで作り直すか、何かファイルを 1 つ置いてください」と出す（初回だけの体感差）。
+- **T38（#369）との関係で、空の判定の誤りは前より重くなった**: 一度も同期していない端末（`lastKnownCommitSha` が null）は、リモートが空（`empty_repository` → `up_to_date`）なら**比較せずに最初の Push が通る**。中身があれば `stale` で Pull が先になる。したがって GitLab で「中身のあるリモートを空と誤判定する」と、初めての端末がリモートを手元の内容で置き換えてしまう。上の「`empty_repo: true` のときだけ空、ブランチ 404 だけでは空にしない」はこのための規則で、緩めない。逆向きの誤り（空なのに中身ありと判定）は、Pull して空を取り込むだけで害は無い。
 - **全ファイルを削除したあとの空 tree**: GitHub は空 tree SHA（`4b825dc…`）で判定している。GitLab は SHA を返さないので、**ルート（`path` なし）を `ref=<コミット SHA>` で読み、200 で 0 件のときだけ空**とする。404 は空と推論せず失敗にする（#326・#332 の「読めないのに空扱い」で手元が消える事故を GitLab で再現させない）。空 tree のコミットでルートが 200 `[]` になるかは未確認（§5 の C3）。もし 404 が返るなら、`GET /repository/commits/:sha` が 200 であることを確かめた場合に限り空とする。
 
 ### 1.5 ツリーのページ分割
@@ -143,6 +184,8 @@ GitLab.com の Free は**認証済みで 1 分 100 回**。今の Pull は「変
 2. **30 件以下**は今と同じく 1 件ずつ（`blobs/:sha/raw`、並列 10）。普段の Pull（数件の変更）はこちらで、GitHub と同じ見え方になる。
 3. **429 を受けたら 1 回だけ待つ**: 待ち時間のヘッダ（`Retry-After`）はブラウザから読めない（実測）。GitLab の 1 分の枠に合わせて 60 秒待ち、残りを 1 回だけ取り直す（進捗表示はそのまま）。2 回目の 429 は、GitHub と同じレート制限のエラー（リセットまで約 1 分）にする。GitHub 側には待ちを入れない。
 4. 30 件・60 秒は定数にし、契約テスト（T77 の観測と同じ枠組み）で実測して見直す。
+5. **T27（#368）で比較の回数が増えた**: pull-dirty・startup-dirty で「Pull で上書き」を選ぶと、ダイアログを出す前の比較に加えて、選んだ時点のリモートで比較をやり直す（`overwriteConflictingOnly`、最大 `MERGE_MAX_AUTO_ATTEMPTS` 回）。比較のたびに基準とリモートの 2 コミット分のスナップショットを読むので、GitLab では 1 分 100 回の枠を早く使う。ただし比較は、手元の本文の blob SHA を先に `contentCache` に入れてから読む（`analyze` の中）ので、実際に取りに行くのは**手元と違う本文だけ**で、2 回目の比較も同じ件数にとどまる。上の 1〜3 はスナップショットにもそのまま効く（30 件を超えればアーカイブ、429 は 1 回だけ 60 秒待つ）。GitHub の通信は変えない（比較の間でキャッシュを共有する最適化はしない。ゴールデンが変わるため）。
+6. **T38（#369）の空の基準**は通信しない（`emptyWorldData()`）。GitLab でも同じ。
 
 ### 1.7 等価にならない 3 点（推奨案の具体化）
 
@@ -162,7 +205,7 @@ GitLab.com の Free は**認証済みで 1 分 100 回**。今の Pull は「変
   - 理由: 独自スキーム（`agasteer-media:`）は、ノートの Markdown を GitLab の Web 画面や他のビューアで見たときに画像として扱われない。Web の raw URL の形なら、GitLab にログイン中のブラウザで開けば表示できる見込みがある（未確認。表示できなくても、private の GitHub と同じ条件）。
   - `/-/raw/` が「プロジェクトのパス」と「ブランチ以降」の区切りになるので、サブグループ（複数階層）でも一意に解析できる。
   - ブランチのセグメントは GitHub と同じく `main` 固定で、取得には使わない（#264 の契約をそのまま持ち込む。取得は既定ブランチ追従）。
-- **判別と共存**: URL のホストで決める。`raw.githubusercontent.com` → GitHub、`gitlab.com` → GitLab。それ以外は今と同じく「メディアではない」。解析した URL は、**そのプロバイダのトークンが設定されているときだけ**認証付きで取りに行く（トークンを別のホストへ送らない）。設定はプロバイダごとにトークンを持つ（§3.1）ので、GitHub から GitLab へ移ったあとも、ノート内に残った GitHub の URL は GitHub のトークンで表示できる。トークンが無ければ今の「未設定」と同じ表示。
+- **判別と共存**: URL のホストで決める。`raw.githubusercontent.com` → GitHub、`gitlab.com` → GitLab。それ以外は今と同じく「メディアではない」。解析した URL は、**そのプロバイダのトークンが設定されているときだけ**認証付きで取りに行く（トークンを別のホストへ送らない）。設定はプロバイダごとにトークンを持つ（§3.2）ので、GitHub から GitLab へ移ったあとも、ノート内に残った GitHub の URL は GitHub のトークンで表示できる。トークンが無ければ今の「未設定」と同じ表示。
 - **厳格な正規表現**（GitLab 版）: `^https://gitlab\.com/((?:SEG/)+SEG-media)/-/raw/main/(FILE)$`。`SEG` は GitLab のパスの文字 `[A-Za-z0-9_.-]+`（`.` だけのセグメントは拒否）、`FILE` は今と同じ。スキャン用（孤児検出・ZIP の書き出しと取り込み）は GitHub と GitLab の 2 つのパターンを両方かける。
 - **取得**: Web の raw URL は叩かない（Cookie 前提で CORS も通らない見込み）。`GET /projects/:id/repository/files/:file/raw?ref=<既定ブランチ>` に読み替える（GitHub が raw URL を Contents API に読み替えているのと同じ）。MIME は今と同じく拡張子から決める（応答の `Content-Type` は使わない。実測で raw は `text/plain` が返る）。
 - **メディアリポの名前**: `{notes のパス}-media`（同じ namespace）。作成は `POST /projects`（`name`・`path`・`namespace_id`＝ノートのプロジェクトの `namespace.id`・`visibility: private`・`initialize_with_readme: true`）。作成が失敗したら、ステータスによらず `GET /projects/:id` で存在を確かめ、あれば成功扱い（今の「422＝並行作成なので成功」の代わり）。
@@ -185,10 +228,11 @@ GitLab.com の Free は**認証済みで 1 分 100 回**。今の Pull は「変
 - **トークン**: Personal access token、スコープ `api`（`read_api` では書けない。`write_repository` は API に使えない）。ヘッダは `PRIVATE-TOKEN`（preflight の許可を実測済み）。URL には載せない。Project/Group access token も同じヘッダで動くが、GitLab.com では Premium 以上なので案内は Personal access token にする。
 - **期限**: 最長 1 年（既定）。接続テストのときに `GET /personal_access_tokens/self` で `expires_at` と `scopes` を読み、期限の日付と、`api` が無いことを表示する（この API の応答の形は未確認、§5 の C9。読めなければ表示しないだけ）。
 - **保存**: トークンは今の GitHub トークンと同じ所（`localStorage` の `settings`）に同じ扱いで置く。安全度を変えない。
-- **ホスト**: v1 は gitlab.com だけ（設定欄を出さない）。セルフホストは、インスタンスごとに CORS・版・レート制限が違い、体感を保証できないため。ただし保存キー・URL の判定・設定の形はホストを含めて作り、後から足すときに移行を要らなくする。
-- **プロジェクトの指定**: `namespace/…/project`（2 階層以上。サブグループ可）。各セグメントは `[A-Za-z0-9_.-]+`、空のセグメント・先頭末尾の `/` は不可。API では全体を `encodeURIComponent` して `:id` に入れる（`/`→`%2F`）。数値 ID は受け付けない（URL の判定と保存キーに使えないため）。
+- **ホスト**: v1 は gitlab.com だけ。同期先は入力した URL のホストで決める（§3.1）ので、それ以外のホストの URL は「対応していない同期先」として扱う。セルフホストは、インスタンスごとに CORS・版・レート制限が違い、体感を保証できないため。ただし保存キー・URL の判定・設定の形はホストを含めて作り、後から足すときに移行を要らなくする（§3.1 の「将来の自己ホスト型」）。
+- **プロジェクトの指定**: URL `https://gitlab.com/namespace/…/project`（2 階層以上。サブグループ可）で入れる。パスの各セグメントは `[A-Za-z0-9_.-]+`。API では `namespace/…/project` 全体を `encodeURIComponent` して `:id` に入れる（`/`→`%2F`）。数値 ID は受け付けない（URL の判定と保存キーに使えないため）。
 - **ブランチ名**: GitHub と同じく、プロジェクトの `default_branch`（無ければ `main`）。ブランチ名も URL に入れるときはエンコードする。
-- **ローカル保存のキー**（パリティ表 行 51）: GitHub は今の `owner__repo` のまま（変えない）。GitLab は `gitlab.com~group~sub~project`（ホスト＋`/` を `~` に置換）。`~` は GitHub にも GitLab のパスにも使えない文字なので、GitHub のキーとも、GitLab の別のプロジェクトとも衝突しない。
+- **ローカル保存のキー**（パリティ表 行 51）: **GitHub は今のキーを 1 文字も変えない**。今のキーは `settings.repoName`（`owner/repo`）そのもので、`byRepo` の添え字と IndexedDB 名（`agasteer/db/owner__repo`）に使われている。設定の値を URL に変えても（§3.6）、キーは URL から取り出した `owner/repo` を**入力された大文字小文字のまま**使う（GitHub は大文字小文字を区別せず同期できるので、旧値の表記のままデータが置かれている。実測済み）。GitLab は `gitlab.com~group~sub~project`（ホスト＋`/` を `~` に置換）。`~` は GitHub にも GitLab のパスにも使えない文字なので、GitHub のキーとも、GitLab の別のプロジェクトとも衝突しない。
+- **キーを読む所は 1 か所に**: 今は `currentRepoKey()`（`data/storage.ts`）が `settings.repoName` の生の値をキャッシュしてキーにしている。値が URL になるとキーが変わり、**手元のノート・未 Push の変更・`lastKnownCommitSha`（T38 で「一度も同期していない」扱いになる）が見えなくなる**。`currentRepoKey()`・`getPerRepoState`・IndexedDB 名・`archive-cache`・`conflict-merge` のキーは、すべて `getSyncTarget(settings).key` から取る。認識できない値（§3.6 の表で「変換しない」もの）のキーは、今と同じく生の値にする（今の手元のデータに届くように）。「変換の前後で `currentRepoKey()`・IndexedDB 名・`byRepo` の添え字が同じ」ことを単体テストで固定する。
 
 ### 1.10 パリティ表 全 52 行の採用方式
 
@@ -201,8 +245,8 @@ GitLab.com の Free は**認証済みで 1 分 100 回**。今の Pull は「変
 | 3   | CORS                   | ブラウザから直接（実測で許可）                                                                                   | サーバーなしの前提が保てる                                                  | なし                         |
 | 4   | 認証ヘッダー           | `PRIVATE-TOKEN`                                                                                                  | preflight の許可を実測済み。Bearer は未実測                                 | なし                         |
 | 5   | 期限                   | 接続テストで期限日を表示。401 の文言に期限切れの可能性                                                           | 最長 1 年で必ず切れる                                                       | 説明                         |
-| 6   | ホスト                 | v1 は gitlab.com 固定。データはホストを含めて設計                                                                | セルフホストの体感を保証できない                                            | 説明（対応範囲）             |
-| 7   | 指定形式               | `namespace/…/project`。全体をエンコード                                                                          | サブグループ対応                                                            | 説明（入力例）               |
+| 6   | ホスト                 | 入力した URL のホストで決める。v1 で認識するのは github.com と gitlab.com。データはホストを含めて設計            | セルフホストの体感を保証できない                                            | 説明（対応範囲）             |
+| 7   | 指定形式               | URL（`https://gitlab.com/namespace/…/project`）。API では `namespace/…/project` 全体をエンコード                 | サブグループ対応                                                            | 説明（入力例）               |
 | 8   | 接続テスト             | `GET /user` → `GET /projects/:id`。404 は「見つからないか、権限がありません」                                    | GitLab は権限なしを 404 で隠す                                              | 文言のみ                     |
 | 9   | 既定ブランチ           | `default_branch ?? 'main'`                                                                                       | GitHub と同じ規則                                                           | なし                         |
 | 10  | ブランチ名             | Push と Pull で同じ値                                                                                            | 今と同じ                                                                    | なし                         |
@@ -246,7 +290,7 @@ GitLab.com の Free は**認証済みで 1 分 100 回**。今の Pull は「変
 | 48  | stale 診断             | `parent_ids[0]`・`committed_date`                                                                                | 読み替えだけ                                                                | なし                         |
 | 49  | 競合検知               | SHA の比較（変更なし）                                                                                           | ホスト非依存                                                                | なし                         |
 | 50  | ステータスの分類       | プロバイダ内で正規化し、同じ段階に同じ E コード（1.3）                                                           | 409/422 の意味は GitHub 固有                                                | なし                         |
-| 51  | ローカル保存のキー     | GitHub は今のまま、GitLab は `gitlab.com~…`（1.9）                                                               | 衝突なし・既存利用者の移行なし                                              | なし                         |
+| 51  | ローカル保存のキー     | GitHub は今のまま（URL にしても `owner/repo`）、GitLab は `gitlab.com~…`（1.9）                                  | 衝突なし・既存利用者の移行なし                                              | なし                         |
 | 52  | ページ分割の既定       | 一覧系は必ず `per_page=100` と keyset／次ページ追従                                                              | 黙って切れるのを防ぐ                                                        | なし                         |
 
 ### 1.11 表に無かった項目（今回の確認で追加）
@@ -254,8 +298,8 @@ GitLab.com の Free は**認証済みで 1 分 100 回**。今の Pull は「変
 | #   | 項目                                                                  | 決定                                                                                                                                                                                                             |
 | --- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 53  | アーカイブ（zip）でのまとめ取り                                       | 1.6 のとおり。展開後に blob SHA を照合し、合わないものは raw blob で取り直す                                                                                                                                     |
-| 54  | 「設定済みか」の判定が `token && repoName` で 23 ファイルに散っている | `getSyncTarget(settings)`（下の §3.1）1 か所に集める。GitHub では今と同じ真偽を返す                                                                                                                              |
-| 55  | Push/Pull ボタンの Octocat                                            | GitHub 選択時は今のまま。GitLab 選択時は §6 の質問 1                                                                                                                                                             |
+| 54  | 「設定済みか」の判定が `token && repoName` で 23 ファイルに散っている | `getSyncTarget(settings)`（下の §3.2）1 か所に集める。GitHub では今と同じ真偽を返す                                                                                                                              |
+| 55  | Push/Pull ボタンの Octocat                                            | GitHub と認識したとき・認識前は今のまま。GitLab と認識したときは §3.5・§6 の質問 1                                                                                                                               |
 | 56  | 診断ログとバグレポート                                                | 各記録に `provider`（`github`/`gitlab`）を足す。トークン・プロジェクトの中身は今と同じく載せない。スキーマの docs（`docs-schema-sync.test.ts` が守る）も同じ PR で更新                                           |
 | 57  | `..` という名前のノート                                               | GitLab はパスに `..` を含むと失敗する（ドキュメント）。GitHub でも同じ名前で何が起きるかを C10 で確かめ、同じなら今のまま（同じ失敗）。GitHub が通るなら、GitLab だけ失敗する差として記録し対処を別 Issue にする |
 
@@ -276,7 +320,20 @@ GitLab.com の Free は**認証済みで 1 分 100 回**。今の Pull は「変
 | `data/storage.ts`・`archive-cache.ts`・`actions/conflict-merge.ts`（`repoName` をキーに使う所）          | キーを `getSyncTarget(settings).key` から取る                                   | GitHub の `key` は `sanitizeRepoKey(repoName)` と同じ文字列（単体テストで固定）          |
 | 「設定済みか」を見る 23 ファイル（`pane-navigation`・`core-state`・`move`・`git-pull`・`git-push` ほか） | `isSyncConfigured(settings)` に置き換え                                         | GitHub では `!!(token && repoName)` と同じ（単体テスト）                                 |
 
-**変えない箇所**: `sync.ts` の `checkStaleStatus`、`actions/conflict-merge.ts` の比較と反映、`sync/three-way-merge.ts`、`resolveConflict` の全経路（R1〜R8）、アーカイブの状態遷移（test-matrix §7）、Push 時のアーカイブ自動読み込み、メディアの pending キュー・直列化・LRU。これらは「コミット SHA」「ファイルの集合」「ステータスの意味」だけを扱っていて、正規化後の形を受け取れば GitHub 固有の情報に触れない。
+| `actions/stale-check-failure.ts`（T37 で追加） | `validateGitHubSettings` を `validateSyncSettings` に（§1.3.1） | GitHub のときの戻り値は同じ。`stale-check-failure.parity.test.ts` が無変更で緑 |
+| `api/github.ts` の `fetchRemoteHeadSha`（T37 で `httpStatus`・`stage`・`rateLimitInfo` を追加） | `SyncRemote.getHead` の結果から同じ形を作る | GitHub 版は今の関数そのもの（`github-status.characterization.test.ts` が無変更で緑） |
+
+**変えない箇所**: `sync.ts` の `checkStaleStatus`（T38 の「SHA が null でリモートに中身があれば stale」を含む）、`actions/conflict-merge.ts` の比較と反映（T38 の空の基準 `emptyWorldData`、T27 の `preferRemote`、T13 の並びの dirty 検出を含む）、`sync/three-way-merge.ts`（T13 の手元優先の並び、T27 の `mergeWorldPreferRemote`）、`actions/conflict-resolve.ts`（T27 の `overwriteConflictingOnly`、T37・T38 の `disablePush`）、`actions/conflict-dialog.ts`（T38 の `modal.neverSynced`）、`git-push.ts` の check_failed 中止（T37）、`resolveConflict` の全経路（R1〜R8）、アーカイブの状態遷移（test-matrix §7）、Push 時のアーカイブ自動読み込み、メディアの pending キュー・直列化・LRU。これらは「コミット SHA」「ファイルの集合」「ステータスの意味」だけを扱っていて、正規化後の形を受け取れば GitHub 固有の情報に触れない。
+
+**4 件の修正後の挙動と GitLab の方式が矛盾しないかの確認（main `5173cb6` のコードで確認）**
+
+| 修正                                       | 依存しているリモートの情報                                                      | GitLab の方式で同じになるか                                                                                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T37 手動 Push の check_failed 中止         | `fetchRemoteHeadSha` の失敗の種類・HTTP ステータス・段階・レート制限            | §1.3.1 の表で同じコード・キーにする。GitLab の Push は 1 リクエストで force するので、判定不能のまま送らない規律は GitHub 以上に大事（送れば後着が勝つ）                                |
+| T38 未同期は Push させず Pull が先         | 「リモートが空か」の判定（`empty_repository`）と HEAD の SHA                    | §1.4 の `empty_repo` 規則で同じ。空の誤判定は初回 Push での置き換えにつながるので、ブランチ 404 を空とみなさない                                                                        |
+| T27「Pull で上書き」は衝突範囲だけ         | 2 コミット分のスナップショット（`fetchCommitSnapshot`）を、選んだ時点でもう一度 | スナップショットは §1.6 の読み方で同じ形（`WorldData`）になる。比較回数が増える分のレート制限は §1.6 の 5。反映後の Push は通常の Push（§1.2）                                          |
+| T13 並びは手元優先・並べ替えだけでも dirty | metadata.json の `order`（スナップショットの中身）                              | プロバイダ非依存（純関数）。並べ替えだけの Push は「metadata.json だけが変わる」Push になり、GitLab では `update` 1 件の Commits API になる（差分の規則どおり。空コミットにはならない） |
+| 4 件共通                                   | 「H0 を親に、手元の目標の tree で置き換える」Push                               | 変えない（§1.2）。4 件はどれも「送るかどうか・何を送るか」を Push の前に決めるもので、送り方には触れていない                                                                            |
 
 ### 2.2 確かめ方
 
@@ -289,53 +346,75 @@ GitLab.com の Free は**認証済みで 1 分 100 回**。今の Pull は「変
 
 ## 3. 設定画面とオンボーディング
 
-### 3.1 設定の持ち方（キーは直交）
+### 3.1 同期先の決め方（入力した URL から自動で決める）
+
+kako-jun の決定⑥により、**同期先の select は置かない**。リポジトリ欄に入れた URL のホスト名で決める。
+
+| 入力（前後の空白は除く）                                                                   | 認識結果                                                                       | 取り出す値                                                                  |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `https://github.com/{owner}/{repo}`                                                        | GitHub                                                                         | `owner/repo`（入力の大文字小文字のまま）                                    |
+| `https://gitlab.com/{ns}/…/{project}`（2 階層以上）                                        | GitLab                                                                         | `ns/…/project`（入力の大文字小文字のまま）                                  |
+| 上に `.git`・末尾の `/` が付いたもの                                                       | 同じ                                                                           | 取り除いた値（ブラウザやクローン用 URL を貼った場合）                       |
+| `http://`、スキーム無しの `github.com/…`・`gitlab.com/…`、ホストの大文字・`www.github.com` | 同じ                                                                           | 同じ（保存するときは `https://` と小文字のホストに整える）                  |
+| GitLab の URL で `/-/` 以降があるもの（例 `…/project/-/tree/main`）                        | GitLab                                                                         | `/-/` より前（GitLab の URL では `/-/` がプロジェクトのパスの終わりを示す） |
+| GitHub の URL で 3 段目以降があるもの（例 `…/repo/tree/main`）                             | **未認識**                                                                     | —（`owner/repo` 以外のパスを推測で切らない）                                |
+| それ以外のホスト（自己ホスト型 GitLab、GitHub Enterprise を含む）                          | **未対応**                                                                     | —                                                                           |
+| URL でない値（`owner/repo` など）                                                          | §3.6 の互換で起動時に GitHub の URL へ変換。画面で新しく入れた場合は**未認識** | —                                                                           |
+
+- **判定は 1 つの純関数**（`parseSyncUrl(value) → { provider, host, path } | { error: 'unrecognized' | 'unsupportedHost' }`）に集め、設定画面・`getSyncTarget`・起動時の変換（§3.6）・メディア URL の判別（E-2 とは別の関数だが同じホスト表を使う）がこれだけを呼ぶ。境界は表どおりに単体テストで固定する。
+- **未認識・未対応のとき**: 今の「リポ名が不正」と同じ扱い（同期しない。`validateSyncSettings` が `github.invalidRepoName` 相当を返し、Push は E-1018 で止まる。§1.3.1）。欄の下には、今の説明文と同じ体裁の 1 行で「`https://github.com/owner/repo` か `https://gitlab.com/group/project` の形で入れてください」（未対応のホストなら「対応しているのは github.com と gitlab.com です」）を出す。
+- **将来の自己ホスト型 GitLab**: v1 では入れない。足すときは、ホスト名だけでは GitHub Enterprise と区別できないので、「同期先の種類を利用者が 1 回だけ選ぶ」か「`/api/v4/version` を叩いて確かめる」のどちらかを、そのとき決める（設定・キーはホストを含めて作ってあるので移行は要らない）。v1 の設計はこれを妨げない。
+
+### 3.2 設定の持ち方（キーは直交）
 
 ```ts
 interface Settings {
+  repoName: string          // 同期先の URL（GitHub・GitLab 共通）。キー名は今のまま（移行を増やさない）
+  repoHistory?: string[]    // URL の履歴（GitHub・GitLab が混ざる）。キー名は今のまま
   token: string             // GitHub のトークン（今のまま・意味を変えない）
-  repoName: string          // GitHub のリポ（今のまま）
-  repoHistory?: string[]    // GitHub の履歴（今のまま）
-  syncProvider?: 'github' | 'gitlab'  // 新設。未設定＝'github'
-  gitlabToken?: string      // 新設
-  gitlabProject?: string    // 新設（namespace/…/project）
-  gitlabProjectHistory?: string[]     // 新設
+  gitlabToken?: string      // 新設。GitLab（gitlab.com）のトークン
   …
 }
 ```
 
-- 既存の利用者は `syncProvider` が無い＝GitHub で、保存データの移行は要らない。
-- 同期先を切り替えても、もう一方のトークン・リポは消えない（戻すと元どおり）。ノート内の GitHub のメディア URL も GitHub のトークンで表示できる（E-2）。
-- 切り替えは「リポを切り替える」と同じ扱い（今のリポ切替の経路・ローカル保存のキーの分離をそのまま使う）。
-- 実際に使う値は `getSyncTarget(settings)` が返す `{ provider, host, token, repoName, key }` だけから読む。GitHub のとき `{ 'github', 'github.com', token, repoName, sanitizeRepoKey(repoName) }`。
+- 初版にあった `syncProvider`・`gitlabProject`・`gitlabProjectHistory` は**作らない**（同期先は URL から決まる。決定⑥）。
+- **トークンは同期先ごと**に持つ（URL とトークンの組を取り違えて、GitHub のトークンを gitlab.com に送ることが起きない。ノート内に残った GitHub のメディア URL も GitHub のトークンで表示できる。E-2）。リポ欄の URL を GitLab のものに変えても、GitHub のトークンは消えない。
+- 同期先の切り替えは「リポを切り替える」と同じ扱い（今のリポ切替の経路、`repoChangeWarning`、キーの分離をそのまま使う）。履歴の一覧から GitHub と GitLab を行き来できる。
+- 実際に使う値は `getSyncTarget(settings)` が返す `{ provider, host, token, repoName, key }` だけから読む（`repoName` は API に渡すパス）。GitHub のとき `{ 'github', 'github.com', settings.token, 'owner/repo', 'owner/repo' }` で、`repoName`・`key` は**今と同じ文字列**（§1.9）。
+- 設定の検査は `validateSyncSettings(settings)` 1 つ。GitHub と認識したときの結果（エラーキー）は今の `validateGitHubSettings` と同じ。
 
-### 3.2 画面（GitHub の見た目と手順を壊さない）
+### 3.3 画面（GitHub の見た目と手順を壊さない）
 
-今の「GitHub連携」の欄（`GitHubSettings.svelte`）の構成はそのまま。足すのは次だけ。
+今の「GitHub連携」の欄（`GitHubSettings.svelte`）の構成・部品・並びはそのまま。変えるのは次だけ。
 
-1. 欄の見出しは `{provider}連携`。**GitHub を選んでいる人には今と同じ「GitHub連携」が出る。**
-2. 見出しのすぐ下に「同期先」の 1 行を足す。部品は言語選択（`LanguageSelector`）と同じ select を使い、見た目を揃える。選択肢は「GitHub」「GitLab」。既存の利用者は GitHub が選ばれた状態で、ほかの行は今と同じ。装飾（枠・色・アイコン）は足さない。
-3. リポ名・トークン・ガイドへのリンク・リポ名の確かめ方は、選ばれた同期先に合わせて文言・例・プレースホルダ・リンク先を差し替える（項目の並び・部品は同じ）。
-4. GitLab のときだけ出す行（どれも文 1 行、隣の説明文と同じ体裁）:
+1. 欄の見出しは `{provider}連携`。**GitHub と認識している人には今と同じ「GitHub連携」が出る。**認識前（未入力・未認識）は中立の見出し（ja「同期先との連携」/ en「Sync」。キーは新設）。
+2. リポジトリ欄: ラベル・プレースホルダ・確かめ方の説明を URL の形に変える（下の §3.4。**既存の GitHub 利用者にも変わって見える数少ない箇所**で、決定⑥による）。
+3. トークン欄: **認識した同期先の欄だけ**を出す（GitHub なら今の `token`、GitLab なら `gitlabToken`）。ラベル・プレースホルダ・ガイドへのリンク・説明文はその同期先のもの。**認識前**は、トークン欄を無効（入力不可）で出し、その下に今の説明文と同じ体裁で「先にリポジトリの URL を入れてください」の 1 行を出す（欄を隠すと、何を準備すればよいか分からない。暗黙の操作を作らない）。
+4. GitLab と認識したときだけ出す行（どれも文 1 行、隣の説明文と同じ体裁）:
    - トークン欄の下: スコープと期限の説明。
    - 接続テストの結果: 期限の日付（読めたときだけ）。
    - メディア（画像最適化のトグルの下）: E-1 の説明と容量。
+5. リポを開くリンク（今の `https://github.com/{repoName}`）は、入力された URL をそのまま使う。
+6. 装飾（枠・色・新しいアイコン）は足さない。select も足さない。
 
-### 3.3 文言（日英）
+### 3.4 文言（日英）
 
 - アプリ内の文言は `{provider}` に同期先の表示名（`GitHub`/`GitLab`）を差し込む（gitlab-wording-inventory の差し込み方針どおり）。差し込みは、`$_` を包む 1 つの関数で**常に** `provider` を渡す形にし、呼び出し側ごとに渡し忘れる余地を作らない。
-- **GitHub の利用者に見える文字列は変えない**: `provider = 'GitHub'` で全キーを描画した結果が、今の main の ja.json・en.json の値と一致することをテストで確かめる。例外は次の、同期先がまだ決まっていない場面の 2 キーだけで、ここは中立の文にする。
-  - `guide.saveToGitHub` ja: 「GitHub か GitLab に保存してデータを残しましょう」 en: "Save to GitHub or GitLab to keep your data"
-  - `…message1` ja: 「ノートを保存するために、GitHub か GitLab の設定が必要です。」 en: "To save your notes, set up GitHub or GitLab."
+- **GitHub の利用者に見える文字列は変えない**: `provider = 'GitHub'` で全キーを描画した結果が、今の main の ja.json・en.json の値と一致することをテストで確かめる。例外は次だけ（テストに例外として列挙する）。
+  - 同期先がまだ決まっていない場面の 2 キー: `guide.saveToGitHub`（ja「GitHub か GitLab に保存してデータを残しましょう」/ en "Save to GitHub or GitLab to keep your data"）、`…message1`（ja「ノートを保存するために、GitHub か GitLab の設定が必要です。」/ en "To save your notes, set up GitHub or GitLab."）。
+  - URL 入力に変わるリポ欄の 3 キー:
+    - `settings.github.repoName` ja「リポジトリの URL」/ en "Repository URL"
+    - `settings.github.repoPlaceholder` `https://github.com/owner/repo`（GitLab と認識したら `https://gitlab.com/group/project`。認識前は GitHub の例）
+    - `settings.github.repoHelp.description` ja「GitHub か GitLab でリポジトリを開き、ブラウザのアドレス欄の URL をそのまま貼ってください。」/ en "Open your repository on GitHub or GitLab and paste the URL from the browser's address bar."
 - i18n のキー名（`github.*`）は変えない（画面に出ない。改名は差分が大きく、得るものが無い）。
-- README・ユーザーガイドは静的なので、見出しと導入は「GitHub / GitLab」併記、本文は中立の語（「同期先」「リポジトリ」）にする。手順が違うもの（セットアップ・トークンの権限・レート制限・メディアの履歴）は同期先ごとに分ける。`github-setup.md` はそのまま残し、`gitlab-setup.md` を新設、入口（`setup.md`）から両方へ案内する。既存の `github-setup.md` へのリンクは切らない。
+- README・ユーザーガイドは静的なので、見出しと導入は「GitHub / GitLab」併記、本文は中立の語（「同期先」「リポジトリ」）にする。手順が違うもの（セットアップ・トークンの権限・レート制限・メディアの履歴）は同期先ごとに分ける。`github-setup.md` はそのまま残し（リポ名の入れ方だけ URL に直す）、`gitlab-setup.md` を新設、入口（`setup.md`）から両方へ案内する。既存の `github-setup.md` へのリンクは切らない。
+- GitLab の商標ガイドライン（1.2.2・1.2.3）に合わせ、README・ユーザーガイド・設定の「このアプリについて」の、GitLab の名前を最初に出す所に「GITLAB is a trademark of GitLab Inc. in the United States and other countries and regions.」と TM 記号を添える（日本語の文書でも原文のまま 1 行）。アプリ内のボタン・欄には付けない（最初の・最も目立つ言及の近く、という条件を文書側で満たす。付け方に迷いが残るので §6 の質問 1 と一緒に確認する）。
 - 開発者向け docs（`sync/github-api.md`・`architecture.md`・`data-model.md`・ADR 0001）は、GitLab の実装を入れる PR で同期先に依存しない書き方に直す。
 
-### 3.4 GitLab のときだけの文言（案）
+#### GitLab のときだけの文言（案）
 
 | キー（仮）                               | ja                                                                                                                  | en                                                                                                               |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `settings.github.repoName`（例）         | リポジトリ名（例: group/project）                                                                                   | Repository (e.g. group/project)                                                                                  |
 | `settings.gitlab.tokenNote`              | `api` スコープのトークンが必要です。このトークンはあなたのすべてのプロジェクトに使えます。有効期限は最長 1 年です。 | Requires a token with the `api` scope. It can access all of your projects. Tokens expire after at most one year. |
 | `settings.gitlab.tokenExpires`           | トークンの有効期限: {date}                                                                                          | Token expires on {date}                                                                                          |
 | `settings.gitlab.scopeMissing`           | このトークンには `api` スコープがありません。ノートを保存できません。                                               | This token lacks the `api` scope, so notes cannot be saved.                                                      |
@@ -343,30 +422,80 @@ interface Settings {
 | `github.repoNotFoundOrNoAccess`          | リポジトリが見つからないか、アクセス権がありません。                                                                | The repository was not found, or you do not have access to it.                                                   |
 | `github.protectedBranch`（必要なら）     | ブランチが保護されていて書き込めません。GitLab のプロジェクトの「保護ブランチ」の設定を確認してください。           | The branch is protected and cannot be written. Check the project's protected branch settings on GitLab.          |
 | `settings.gitlab.mediaHistory`           | E-1 の文                                                                                                            | E-1 の文                                                                                                         |
+| `settings.sync.enterUrlFirst`（認識前）  | 先にリポジトリの URL を入れてください。                                                                             | Enter the repository URL first.                                                                                  |
+| `settings.sync.unrecognizedUrl`          | `https://github.com/owner/repo` か `https://gitlab.com/group/project` の形で入れてください。                        | Enter a URL like `https://github.com/owner/repo` or `https://gitlab.com/group/project`.                          |
+| `settings.sync.unsupportedHost`          | 対応している同期先は github.com と gitlab.com です。                                                                | Supported hosts are github.com and gitlab.com.                                                                   |
 
-トークンのプレースホルダ: GitHub は今の `ghp_...` のまま。GitLab は `glpat-...` を候補とし、公式ドキュメントで接頭辞を確かめてから入れる（未確認の間は空）。
+トークンのプレースホルダ: GitHub は今の `ghp_...` のまま。GitLab は `glpat-...`（公式ドキュメントで確認済み。上の「実測済みの事実」）。
+
+### 3.5 アイコン（Push/Pull ボタンほか）
+
+決定⑦は「認識後はその同期先の公式アイコン、認識前は両方を出してよい、中立アイコンは使わない」。一次情報（上の「ロゴの利用規定」）と突き合わせた結果:
+
+| 同期先         | 規定で許されること                                                                                                                                     | この設計での出し方                                                                                                                                                                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub         | 連携を示すために「許可された GitHub のロゴ」を使ってよい。色は白・黒（まれに灰・緑）、改変・他の図形との組み合わせ・マスコットでの代用は不可           | **今の Push/Pull のアイコン（Ionicons の `logo-octocat` と矢印を 1 つの SVG に組み合わせ、`currentColor` で着色）を変えない**（決定①）。ただしこれは規定の「マスコットでの代用」「他の図形との組み合わせ」「色の変更」に当たりうる（§5.2 のリスク 13。GitLab 対応とは別の既存の論点として報告だけする） |
+| GitLab         | **ロゴ（tanuki・コアロゴ）の使用は原則不可**。製品・連携の UI での使用の申請は「通常は拒否される」。名前「GitLab」は連携を正確に示すためなら使ってよい | **tanuki は出せない**（決定⑦の「公式アイコン」が規定上できない）。代わりに何を出すかは **§6 の質問 1**                                                                                                                                                                                                  |
+| 認識前（両方） | —                                                                                                                                                      | 今の Octocat のアイコンのまま（決定⑦の「両方を出してよい」は許可なので、GitHub だけでも反しない。tanuki を並べることは上の理由でできない）                                                                                                                                                              |
+
+- アイコンの出し分けは `getSyncTarget(settings).provider` だけで決める（ボタンのコンポーネントが URL を自分で解釈しない）。
+- `aria-label`（今は「Push to GitHub」）も同期先名で差し込む。
+
+### 3.6 `owner/repo` 形式の期間限定の互換（決定⑧）
+
+**目的は、既存の利用者が何もしないで引き継げることだけ。**それ以上の機能にしない。
+
+- **何をするか**: 更新後の最初の起動で、設定の読み込み（`loadSettings`）の中で、URL でない `repoName`（と `repoHistory` の各要素）を GitHub の URL（`https://github.com/{owner}/{repo}`）に変換して保存し直す。利用者の操作・通知は無い。同じ読み込みの中で変換するので、その起動のあいだも、変換後の URL（＝GitHub）として動く。2 回目の起動からは URL で保存されているので、この互換は関係なくなる。
+- **画面には何も足さない**（案内・ダイアログ・設定項目なし）。新しく入れる値は URL の形で案内する（§3.4）。画面で `owner/repo` を新しく入れた場合は変換しない（未認識の 1 行が出る。§3.1）。
+- **保存キーは変えない**: 変換しても、手元の保存キー（`byRepo` の添え字・IndexedDB 名）は今の `owner/repo` のまま（§1.9）。変換の前後でキーが同じことを単体テストで固定する。
+- **期間**: リリース日から 6 か月（推奨）。日付はこの互換を入れるリリースの PR で確定し、互換コードのコメント・CHANGELOG・この設計書に同じ日付で書く。
+- **目印**: 互換コードは 1 つの関数（`migrateLegacyRepoName`）にまとめ、`// 期間限定の互換（#360）: <終了日> 以降に削除する。削除の Issue: #<番号>` を付ける。テストも同じ目印を付け、関数と一緒に消せるようにする。
+- **消す作業の Issue**: 互換を入れる PR の中で「`owner/repo` の互換（`migrateLegacyRepoName`）を <終了日> 以降に消す」Issue を作り、番号を目印に書く。消す作業は、関数とその呼び出し・テストを消すだけ。
+- **CHANGELOG**: 入れるリリースに 1 文。ja「リポジトリは URL で指定するようになりました。これまでの『owner/repo』の設定は、更新後の最初の起動で自動的に URL に変わります（<終了日> まで）。」/ en の同文。ユーザーガイドのセットアップにも同じ 1 文を置く。
+- **終了後に旧形式が残っていた場合**（期間中に一度も起動しなかった人）: 変換コードは無いので、`owner/repo` は §3.1 の「未認識」になり、同期しない。欄の下に未認識の 1 行（URL を入れ直す案内）が出るだけ。手元のデータは、保存キーが同じ `owner/repo` のままなので、URL を入れ直せばそのまま見える（キーは URL から取り出した `owner/repo`。入れ直すときに大文字小文字を変えるとキーが変わる点だけはガイドの 1 文で触れる）。
+
+**変換の境界**
+
+| 旧値（前後の空白は除く）                            | 変換                                                                                         | 理由・根拠                                                                                                                                           |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 空文字・未設定                                      | しない（空のまま）                                                                           | 未設定。今と同じ                                                                                                                                     |
+| `owner`（`/` なし）                                 | しない                                                                                       | 今も `github.invalidRepoName` で同期していない。未認識のまま（同じ見え方）                                                                           |
+| `owner/repo`（各段が `[A-Za-z0-9_.-]+`）            | `https://github.com/owner/repo`                                                              | 本来の対象                                                                                                                                           |
+| `Owner/Repo`（大文字を含む）                        | `https://github.com/Owner/Repo`（**そのまま**）                                              | GitHub は大文字小文字を区別せず今も同期できている（実測）。手元の保存キーがこの表記なので、小文字にしない                                            |
+| `owner/repo/余分`（3 段以上）                       | しない                                                                                       | 今も API が 404 で同期できていない（`/repos/o/r/x`）。推測で切らない。未認識のまま                                                                   |
+| `owner/repo/`（末尾 `/`）・`owner/repo.git`         | しない                                                                                       | 今も API が 404 で同期できていない（実測）。変換すると保存キーが変わり、その値の手元データに届かなくなる。未認識のまま（URL を入れ直せば同期できる） |
+| 既に `https://github.com/…`・`https://gitlab.com/…` | しない（URL として §3.1 で解釈）                                                             | 既に URL                                                                                                                                             |
+| ホスト付きでスキーム無し（`github.com/o/r`）        | しない（§3.1 で GitHub の URL として解釈し、次に設定を保存したときに `https://` 付きになる） | URL の一種として §3.1 が受ける。互換の対象ではない                                                                                                   |
+| `http://github.com/o/r` など                        | しない（同上）                                                                               | 同上                                                                                                                                                 |
+| 上以外（空白を含む、禁止文字など）                  | しない                                                                                       | 今も同期できていない                                                                                                                                 |
+| **保存に失敗**（localStorage の容量・例外）         | メモリ上は変換後の URL で動く。保存は次の起動でもう一度試みる                                | 変換は読み込みの戻り値に対して行い、保存の成否に依存させない。失敗しても今の起動は GitHub として動き、次の起動で同じ変換が走る（冪等）               |
+
+- 同じ規則を `repoHistory` の各要素にもかける（変換しない要素はそのまま残す）。重複したら 1 つにする。
+- **複数タブ・旧版のタブ**: 更新前の版のタブが開いたままのとき、そのタブは URL の値を `owner/repo` として扱い、API の URL が壊れて（`/repos/https:…`）すべての取得・送信が失敗するので、リモートには何も書けない。手元の保存キーも別になる（URL の文字列がキーになる）ので、新しい版のタブの手元データにも触れない。データは失われない（旧版のタブを閉じれば解消）。
 
 ---
 
 ## 4. 段階分けと PR 分割
 
-各 PR は単独で `npm run lint` と `npm test` が緑で、**GitHub の挙動を変えない**（通信ゴールデンが一致）。GitLab の選択肢が画面に出るのは PR 12 から。それまで GitLab のコードは画面から到達できない。
+各 PR は単独で `npm run lint` と `npm test` が緑で、**GitHub の挙動を変えない**（通信ゴールデンが一致）。GitLab の URL が認識されるのは PR 12 から（それまで `parseSyncUrl` は gitlab.com を「未対応」として返す）。それまで GitLab のコードは画面から到達できない。
 
-| PR  | 内容                                                                                                                                                        | GitHub の挙動                           | 依存       |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ---------- |
-| 1   | **GitLab の実機プローブ**（開発用スクリプト。§5 の C1〜C13 を agasteer-test（GitLab）に対して順に試し、結果を表で出す）。結果をパリティ表の「未確認」に反映 | 無関係                                  | なし       |
-| 2   | **偽リモート**（`FakeRemote` モデル層＋`GitHubWire`。test-matrix §5）と、今の main の**通信ゴールデン**の録画                                               | 変更なし                                | なし       |
-| 3〜 | test-matrix の P0（競合）・P1 の特性化テストを偽リモートで（1 テスト 1 観点。別トラックで並行可）                                                           | 変更なし                                | 2          |
-| 4   | **実機の契約テストの土台**（GitHub 側のみ先に。T71・T76・T77）                                                                                              | 変更なし                                | 2          |
-| 5   | **応答の正規化**: `SyncRemote` を新設し、GitHub 版に今の手順を移す。上の層を `SyncRemote` 経由に。ESLint の import 制限                                     | 変更なし（ゴールデン一致）              | 2・3 の P0 |
-| 6   | **同期先の設定と `getSyncTarget`・`isSyncConfigured`・保存キー**（画面は変えない）                                                                          | 変更なし                                | 5          |
-| 7   | **文言**: `{provider}` の差し込みと、GitHub で同じ文字列になるテスト。README・ガイドの中立化（`gitlab-setup.md` はまだ骨組み）                              | オンボーディングの 2 キーだけ変わる     | 6          |
-| 8   | **GitLab の読み取り**（repo・HEAD・ツリー・raw blob・スナップショット・stale 判定・接続テスト・レート制限）＋`GitLabWire`。シナリオを両方の形式で流す       | 変更なし                                | 5・6・1    |
-| 9   | **GitLab の Push**（1.2 の差分・検算・空リポの初期化・保護ブランチの扱い）                                                                                  | 変更なし                                | 8          |
-| 10  | **まとめ取り（アーカイブ）と 429 の待ち**（GitLab のみ）                                                                                                    | 変更なし                                | 8          |
-| 11  | **GitLab のメディア**（作成・アップロード・削除・一覧・表示・URL・畳み込みの無効化・容量）                                                                  | 変更なし（naming の GitHub 部分は不変） | 8          |
-| 12  | **設定画面**（同期先の選択・GitLab の欄・説明・アイコン）と `gitlab-setup.md` の本文                                                                        | 見出しの下に「同期先」1 行が増えるだけ  | 7・9〜11   |
-| 13  | **契約テストの GitLab 側を全部有効化**し、パリティ表の全行を実機で確認。ここで初めて「GitLab 対応済み」と言う                                               | 変更なし                                | 12         |
+**通信ゴールデンの基準点**: main の `5173cb6`（T13・T37・T27・T38 のマージ後）。4 件で GitHub の挙動が変わったので、それより前のコミットでは録らない。以後、意図して GitHub の挙動を変える PR（今のところ無い）が入ったら、その PR の中でゴールデンを更新し、差分をレビューで見せる。
+
+| PR  | 内容                                                                                                                                                                                                                                                                                                     | GitHub の挙動                                                                              | 依存       |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ---------- |
+| 1   | **GitLab の実機プローブ**（開発用スクリプト。付録 A の手順で、§5.1 の C1〜C16 を agasteer-test（GitLab）に対して順に試し、結果を表で出す）。結果をパリティ表と §5.1 の「未確認」に反映                                                                                                                   | 無関係                                                                                     | なし       |
+| 2   | **偽リモート**（`FakeRemote` モデル層＋`GitHubWire`。test-matrix §5）と、`5173cb6` 以降の main の**通信ゴールデン**の録画（範囲は §4.4）                                                                                                                                                                 | 変更なし                                                                                   | なし       |
+| 3〜 | test-matrix の P0（競合）・P1 の特性化テストを偽リモートで（1 テスト 1 観点。別トラックで並行可）。**T13・T27・T37・T38 は U 層で済んでいるので、F 層の結合版だけを足す**（§4.4）                                                                                                                        | 変更なし                                                                                   | 2          |
+| 4   | **実機の契約テストの土台**（GitHub 側のみ先に。T71・T76・T77）                                                                                                                                                                                                                                           | 変更なし                                                                                   | 2          |
+| 5   | **応答の正規化**: `SyncRemote` を新設し、GitHub 版に今の手順を移す。上の層を `SyncRemote` 経由に。ESLint の import 制限                                                                                                                                                                                  | 変更なし（ゴールデン一致）                                                                 | 2・3 の P0 |
+| 6   | **同期先の判定と `getSyncTarget`・`isSyncConfigured`・`validateSyncSettings`・保存キー**（`parseSyncUrl`、§3.1・§3.2）と **`owner/repo` の期間限定の互換**（§3.6。終了日の確定・削除 Issue の作成・CHANGELOG の 1 文もこの PR）。リポ欄のラベル・プレースホルダ・説明を URL の形に（§3.4 の例外 3 キー） | 保存値が起動時に URL に変わる。リポ欄の 3 キーの文言が変わる。保存キー・通信は不変         | 5          |
+| 7   | **文言**: `{provider}` の差し込みと、GitHub で同じ文字列になるテスト。README・ガイドの中立化（`gitlab-setup.md` はまだ骨組み）                                                                                                                                                                           | オンボーディングの 2 キーだけ変わる                                                        | 6          |
+| 8   | **GitLab の読み取り**（repo・HEAD・ツリー・raw blob・スナップショット・stale 判定・接続テスト・レート制限）＋`GitLabWire`。シナリオを両方の形式で流す                                                                                                                                                    | 変更なし                                                                                   | 5・6・1    |
+| 9   | **GitLab の Push**（1.2 の差分・検算・空リポの初期化・保護ブランチの扱い）                                                                                                                                                                                                                               | 変更なし                                                                                   | 8          |
+| 10  | **まとめ取り（アーカイブ）と 429 の待ち**（GitLab のみ）                                                                                                                                                                                                                                                 | 変更なし                                                                                   | 8          |
+| 11  | **GitLab のメディア**（作成・アップロード・削除・一覧・表示・URL・畳み込みの無効化・容量）                                                                                                                                                                                                               | 変更なし（naming の GitHub 部分は不変）                                                    | 8          |
+| 12  | **設定画面**（URL の認識に応じたトークン欄の出し分け・認識前の案内・GitLab の説明・アイコン §3.5）と `gitlab-setup.md` の本文。ここで `parseSyncUrl` が gitlab.com を認識するようにする                                                                                                                  | 認識前（未入力）の見出しと案内の 1 行が増えるだけ。GitHub と認識した人の画面は PR 6 のまま | 7・9〜11   |
+| 13  | **契約テストの GitLab 側を全部有効化**し、パリティ表の全行を実機で確認。ここで初めて「GitLab 対応済み」と言う                                                                                                                                                                                            | 変更なし                                                                                   | 12         |
 
 ### 4.1 偽リモート（test-matrix §5 との整合）
 
@@ -379,6 +508,21 @@ interface Settings {
 - 通信ゴールデン（PR 2）を全 PR の条件にする。
 - 既存の `vi.mock` の単体テストは消さない。
 - `github-provider.test.ts`（第1段階）の URL・ヘッダのテストは残す。
+
+### 4.4 段階2（偽リモートと特性化テスト）の範囲の見直し — 4 件の修正を踏まえて
+
+T13・T37・T27・T38 の 4 PR は、修正と一緒に特性化テストを足した。どれも**純関数か `vi.mock` 越し（U 層）**で、通信（`fetch`）までは通していない。既存の通信レベルの特性化（`api/github/__tests__/` の `fetch-mock` を使う `github-push`・`github-pull`・`github-status`・`github-pull-strict`・`push-tree`・`github-concurrency` の各 characterization、計 170 件あまり）は、1 回の API 関数の呼び出しの URL・本文・順序を固定しているが、**2 端末にまたがる流れ**（Push → 他端末で stale → 比較 → 反映 → Push）は固定していない。これを踏まえて、段階2を次の範囲にする。
+
+| 項目                                     | 範囲                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | 既にあるもの（重ねて書かない）                                                                                                                                                                                          |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **通信ゴールデン**（PR 2）               | 偽リモート上の**複数手順のシナリオ**（test-matrix §4 の F 層・P0 から、T01・T03・T13・T23・T24・T27・T29・T31・T37・T38 を最初の 10 本に）について、全リクエスト（メソッド・URL・本文・順序）を録る。1 回の API 呼び出しの単位は、既存の `fetch-mock` の characterization がゴールデンの役を果たしているので、新しく録らない（`mock.calls` の比較がそのまま GitHub の不変の確認になる）                                                                                                              | `fetch-mock.ts` と上の characterization                                                                                                                                                                                 |
+| **T13・T27・T37・T38 の F 層**（PR 3〜） | 偽リモートで 2 端末の流れを通す結合版を 1 本ずつ（test-matrix の「F 層の結合版は偽リモート後」）。観点は、U 層のテストが固定した結果と**同じ結果が通信を通しても出ること**（例: T37 は check_failed の応答を偽リモートで起こし、force の PATCH が 1 回も出ないこと。T38 は空のリモート／中身のあるリモートで最初の Push が通る／止まること。T27 は 2 コミットのスナップショットを本当に読み直して、衝突したリーフだけが置き換わること。T13 は並べ替えだけの Push が metadata.json だけを変えること） | `three-way-merge.test`・`conflict-merge.test`・`conflict-resolve.test`・`conflict-dialog.test`・`git.test`・`sync.test`・`stale-checker.test`・`stale-check-failure.parity.test`・`github-status.characterization.test` |
+| **T45 の残り**                           | `checkStaleStatus` の取得失敗の原因別（認証・通信・設定）。U 層で足す                                                                                                                                                                                                                                                                                                                                                                                                                                | `sync.test` の 8 ケース                                                                                                                                                                                                 |
+| **競合の特性化（P0 の残り）**            | T01〜T12・T14〜T26・T28〜T36・T39〜T44 は今のまま F 層で書く（優先度・順序は test-matrix のまま）                                                                                                                                                                                                                                                                                                                                                                                                    | —                                                                                                                                                                                                                       |
+| **両形式で流す**（PR 8 以降）            | 上の F 層のシナリオを `describe.each(['github','gitlab'])` で GitLabWire にも流す。4 件の結合版も含める（GitLab でも T37 の中止・T38 の Pull 先・T27 の範囲上書き・T13 の手元優先が同じ結果になることの確認）                                                                                                                                                                                                                                                                                        | —                                                                                                                                                                                                                       |
+
+- 4 件の結合版は、**GitHub の挙動を新しく決めるテストではない**（既に U 層で決まっている）。U 層のテストと食い違ったら、結合版でなく実装側の取りこぼしを疑う。
+- 録画は `5173cb6` 以降の main で行う（§4 の冒頭）。
 
 ### 4.3 実機の契約テスト
 
@@ -406,53 +550,127 @@ interface Settings {
 
 ## 5. リスクと未確認（確認の順序）
 
-### 5.1 最初に実機で確かめるもの（PR 1 のプローブ、この順）
+### 5.1 最初に実機で確かめるもの（PR 1 のプローブ、この順。手順は付録 A）
 
-| 順  | ID  | 確かめること                                                                                                                                    | 結果で変わること                                  |
-| --- | --- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| 1   | C1  | 保護された既定ブランチに、Commits API の `start_sha`＋`force: true` で書けるか。`force` なしで `start_sha` を付けたときのエラー                 | Push の方式（§6 の質問 2）。**最大のリスク**      |
-| 2   | C2  | 空のプロジェクトに `branch` だけ指定でコミットを作れるか。`empty_repo`・`default_branch` の値                                                   | 空リポの初期化（1.4）                             |
-| 3   | C3  | 全ファイルを削除したコミットのルートのツリーが 200 `[]` か 404 か                                                                               | 空 tree の判定（1.4）。誤ると手元のノートが消える |
-| 4   | C4  | 既存パスへの `create`、無いパスへの `update`/`delete` のステータスと本文                                                                        | 偽リモートの忠実さ・エラー文言                    |
-| 5   | C5  | 429 を起こしたときの本文、ブラウザから読めるもの（ヘッダは読めないと実測済み）                                                                  | 1.6 の待ち                                        |
-| 6   | C6  | アーカイブ zip の中のパスの形（先頭のディレクトリ名）、BOM・CRLF・不正な UTF-8 のファイルが blob SHA と一致するか、生成に時間がかかる場合の応答 | 1.6 のまとめ取りが使えるか                        |
-| 7   | C7  | raw blob と `encoding: base64` の往復で、BOM・CRLF・不正な UTF-8 が 1 バイトも変わらないか                                                      | 18・35                                            |
-| 8   | C8  | 書いた直後のブランチの読み直しが古い値を返すか                                                                                                  | 47（#316 の比較材料）                             |
-| 9   | C9  | `GET /personal_access_tokens/self` の応答（`expires_at`・`scopes`）                                                                             | 期限・スコープの表示                              |
-| 10  | C10 | `..` という名前のノートを GitHub と GitLab に Push したときの結果                                                                               | 57                                                |
-| 11  | C11 | メディア用プロジェクトの作成（同名 2 回目のステータス、グループの namespace に作る権限）                                                        | 11                                                |
-| 12  | C12 | `statistics=true` の `repository_size` が Owner のトークンで読めるか、更新の遅れ                                                                | E-1 の容量表示                                    |
-| 13  | C13 | Personal access token の接頭辞（`glpat-`）を公式ドキュメントで確認                                                                              | プレースホルダ                                    |
+| 順  | ID  | 確かめること                                                                                                                                      | 結果で変わること                                  |
+| --- | --- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| 1   | C1  | 保護された既定ブランチに、Commits API の `start_sha`＋`force: true` で書けるか。`force` なしで `start_sha` を付けたときのエラー                   | Push の方式（§6 の質問 2）。**最大のリスク**      |
+| 2   | C2  | 空のプロジェクトに `branch` だけ指定でコミットを作れるか。`empty_repo`・`default_branch` の値                                                     | 空リポの初期化（1.4）                             |
+| 3   | C3  | 全ファイルを削除したコミットのルートのツリーが 200 `[]` か 404 か                                                                                 | 空 tree の判定（1.4）。誤ると手元のノートが消える |
+| 4   | C4  | 既存パスへの `create`、無いパスへの `update`/`delete` のステータスと本文                                                                          | 偽リモートの忠実さ・エラー文言                    |
+| 5   | C5  | 429 を起こしたときの本文、ブラウザから読めるもの（ヘッダは読めないと実測済み）                                                                    | 1.6 の待ち                                        |
+| 6   | C6  | アーカイブ zip の中のパスの形（先頭のディレクトリ名）、BOM・CRLF・不正な UTF-8 のファイルが blob SHA と一致するか、生成に時間がかかる場合の応答   | 1.6 のまとめ取りが使えるか                        |
+| 7   | C7  | raw blob と `encoding: base64` の往復で、BOM・CRLF・不正な UTF-8 が 1 バイトも変わらないか                                                        | 18・35                                            |
+| 8   | C8  | 書いた直後のブランチの読み直しが古い値を返すか                                                                                                    | 47（#316 の比較材料）                             |
+| 9   | C9  | `GET /personal_access_tokens/self` の応答（`expires_at`・`scopes`）                                                                               | 期限・スコープの表示                              |
+| 10  | C10 | `..` という名前のノートを GitHub と GitLab に Push したときの結果                                                                                 | 57                                                |
+| 11  | C11 | メディア用プロジェクトの作成（同名 2 回目のステータス、グループの namespace に作る権限）                                                          | 11                                                |
+| 12  | C12 | `statistics=true` の `repository_size` が Owner のトークンで読めるか、更新の遅れ                                                                  | E-1 の容量表示                                    |
+| 13  | C13 | ~~Personal access token の接頭辞~~ → **解消**（`glpat-`、公式ドキュメントで確認済み）                                                             | プレースホルダ                                    |
+| 14  | C14 | 同じ `start_sha` からの 2 つの Commits API を同時に送ったとき（`force` あり・なし）の結果。後着が勝つか、片方が 400 になるか                      | §1.2 の「後着が勝つ」の前提、T79・R9              |
+| 15  | C15 | ツリーの keyset ページ分割: 100 件を超えるツリーで `Link` の `rel="next"` が続くこと、`per_page` の上限（100 を超える値の扱い）、最後のページの形 | §1.5                                              |
+| 16  | C16 | `empty_repo: true` のプロジェクトで、`default_branch` が `null` か何か、`GET /repository/branches/main` のステータス                              | §1.4・T38 の空の判定                              |
 
 ### 5.2 リスクの一覧
 
-| 順位 | リスク                                                                           | 影響                                           | 対策                                                                                              |
-| ---- | -------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| 1    | 保護ブランチで `force` が拒否される（C1）                                        | GitHub と同じ「後着が勝つ」Push ができない     | §6 の質問 2 の分岐を先に決めておく                                                                |
-| 2    | 空 tree・空リポを取り違えて「空の成功」にする                                    | 手元のノートが消える                           | 読めないものを空と推論しない（1.4）。C2・C3 を実機で確定。T75・T78                                |
-| 3    | 差分の取りこぼし                                                                 | 削除したノートが残る／消したくないものが消える | 送る前の検算（1.2）。両ワイヤでファイル集合の一致を確かめる                                       |
-| 4    | GitLab.com Free の 1 分 100 回                                                   | 初回 Pull・競合の比較で 429                    | アーカイブ（1.6）。C6 で使えなければ、1 件ずつ＋60 秒待ちだけになり、初回が遅くなる（説明で補う） |
-| 5    | 正規化のリファクタで GitHub が変わる                                             | 決定①に反する                                  | 通信ゴールデン（§4.2）。P0 の特性化テストを先に入れる                                             |
-| 6    | 文言の差し込み漏れで `{provider}` がそのまま出る／GitHub の文が変わる            | 見た目の退行                                   | 差し込みを 1 か所に。GitHub で全キーが今と同じになるテスト                                        |
-| 7    | GitLab の API の挙動が版で変わる（例: 17.7 でツリーの `path` が 404 に変わった） | 判定がずれる                                   | 契約テストを毎回のリリース前に両方で流す                                                          |
-| 8    | `api` スコープが全プロジェクトに及ぶ・期限 1 年                                  | 利用者の不安・ある日突然 401                   | 設定画面とガイドで説明。期限の表示                                                                |
-| 9    | メディアの容量が減らない                                                         | 動画・音声の入れ替えが多い人が 10 GiB に近づく | 説明と容量の表示（E-1）                                                                           |
-| 10   | `Retry-After` が読めない                                                         | 正確な待ち時間を出せない                       | 60 秒固定（GitHub のセカンダリ制限の既定と同じ）                                                  |
-| 11   | GitLab のセットアップ手順のスクリーンショット                                    | 2 段階認証のため自動で撮れない                 | 最初は文章だけの手順で出し、kako-jun が撮ったものを後から足す                                     |
-| 12   | SHA-256 形式のリポジトリ                                                         | blob SHA の照合が全部ずれる                    | v1 は対象外と明記する（gitlab.com の既定は SHA-1。接続テストで検出できるかは未確認）              |
+| 順位 | リスク                                                                                                                                                               | 影響                                                                                                                                                             | 対策                                                                                              |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| 1    | 保護ブランチで `force` が拒否される（C1）                                                                                                                            | GitHub と同じ「後着が勝つ」Push ができない                                                                                                                       | §6 の質問 2 の分岐を先に決めておく                                                                |
+| 2    | 空 tree・空リポを取り違えて「空の成功」にする                                                                                                                        | 手元のノートが消える                                                                                                                                             | 読めないものを空と推論しない（1.4）。C2・C3 を実機で確定。T75・T78                                |
+| 3    | 差分の取りこぼし                                                                                                                                                     | 削除したノートが残る／消したくないものが消える                                                                                                                   | 送る前の検算（1.2）。両ワイヤでファイル集合の一致を確かめる                                       |
+| 4    | GitLab.com Free の 1 分 100 回                                                                                                                                       | 初回 Pull・競合の比較で 429                                                                                                                                      | アーカイブ（1.6）。C6 で使えなければ、1 件ずつ＋60 秒待ちだけになり、初回が遅くなる（説明で補う） |
+| 5    | 正規化のリファクタで GitHub が変わる                                                                                                                                 | 決定①に反する                                                                                                                                                    | 通信ゴールデン（§4.2）。P0 の特性化テストを先に入れる                                             |
+| 6    | 文言の差し込み漏れで `{provider}` がそのまま出る／GitHub の文が変わる                                                                                                | 見た目の退行                                                                                                                                                     | 差し込みを 1 か所に。GitHub で全キーが今と同じになるテスト                                        |
+| 7    | GitLab の API の挙動が版で変わる（例: 17.7 でツリーの `path` が 404 に変わった）                                                                                     | 判定がずれる                                                                                                                                                     | 契約テストを毎回のリリース前に両方で流す                                                          |
+| 8    | `api` スコープが全プロジェクトに及ぶ・期限 1 年                                                                                                                      | 利用者の不安・ある日突然 401                                                                                                                                     | 設定画面とガイドで説明。期限の表示                                                                |
+| 9    | メディアの容量が減らない                                                                                                                                             | 動画・音声の入れ替えが多い人が 10 GiB に近づく                                                                                                                   | 説明と容量の表示（E-1）                                                                           |
+| 10   | `Retry-After` が読めない                                                                                                                                             | 正確な待ち時間を出せない                                                                                                                                         | 60 秒固定（GitHub のセカンダリ制限の既定と同じ）                                                  |
+| 11   | GitLab のセットアップ手順のスクリーンショット                                                                                                                        | 2 段階認証のため自動で撮れない                                                                                                                                   | 最初は文章だけの手順で出し、kako-jun が撮ったものを後から足す                                     |
+| 12   | SHA-256 形式のリポジトリ                                                                                                                                             | blob SHA の照合が全部ずれる                                                                                                                                      | v1 は対象外と明記する（gitlab.com の既定は SHA-1。接続テストで検出できるかは未確認）              |
+| 13   | 今の Push/Pull のアイコン（Ionicons の Octocat＋矢印、`currentColor`）が GitHub のロゴ規定の「マスコットでの代用」「他の図形との組み合わせ」「色の変更」に当たりうる | GitHub から指摘される可能性（GitLab 対応とは無関係の既存の論点）                                                                                                 | 報告のみ。決定①により変えない。変えるかは kako-jun の判断（§6 の質問 1 の補足）                   |
+| 14   | 保存値の URL 化でキーが変わる（§1.9）                                                                                                                                | 手元のノート・未 Push の変更・同期の基準が見えなくなる。T38 で「一度も同期していない」扱いになり Pull が先になる（データは消えないが、未 Push の変更が見えない） | キーは `getSyncTarget().key` からだけ取る。変換の前後でキーが同じことを単体テストで固定（PR 6）   |
+| 15   | GitLab の商標ガイドラインがロゴの UI での使用を認めていない                                                                                                          | 決定⑦の「公式アイコン」が GitLab では実現できない                                                                                                                | §6 の質問 1。名前の表示には商標の表記（1.2.2・1.2.3）を文書側で添える（§3.4）                     |
 
 ---
 
 ## 6. kako-jun への質問（本当に迷う点だけ）
 
-**質問 1. GitLab を選んだときの Push/Pull ボタンのアイコン**
+**質問 1. GitLab と認識したときの Push/Pull ボタンのアイコン（決定⑦が GitLab の規定とぶつかる）**
 
-いまは GitHub のマスコット（Octocat）で、画面で一番目立つ位置にある。GitHub を選んでいる人には今のまま出す。GitLab のとき何を出すか。
+決定⑦は「認識後はその同期先の公式アイコン」。ところが GitLab の商標ガイドライン（handbook.gitlab.com、2024-07-03 改訂）は「Use of the Logos is not permitted under these Guidelines」とし、製品・連携の UI でのロゴ使用の申請は「通常は拒否される」と書いている（上の「ロゴの利用規定」）。**tanuki をボタンに出すことは規定上できない。**名前「GitLab」を、連携していることを正確に示すために使うのは許されている。GitHub と認識したとき・認識前は、今の Octocat のアイコンのまま（決定①・⑦に沿う）。
 
-- 推奨: **GitLab の公式ロゴ（タヌキ）を、Octocat と同じ大きさ・同じ色の扱い**で出す。どこへ同期しているかが一目でわかり、GitHub のときと体験が対称になる。ただし、ロゴの色や形の変え方には GitLab の利用規定があるはずで、未確認。規定で単色化が許されない場合は、次の案にする。
-- 代案: 同期先に依存しない矢印のアイコン（両方の同期先で同じものにはしない。GitHub は Octocat のまま）。
+- 推奨: **GitLab と認識したときは、今と同じ矢印に、文字の「GitLab」（アプリの文字と同じフォント・同じ色）を添える**。ロゴではなく名前なので規定に沿い、中立アイコン（どちらにも使える矢印だけ）でもなく、どこへ同期しているかが一目で分かる。大きさ・位置は今の Octocat の枠に収める。商標の表記は文書側に置く（§3.4）。
+- 代案 A: GitLab に使用許可を申請する（intellectualproperty@gitlab.com）。規定上は「通常は拒否」なので、返事が来るまでは推奨案で出す。
+- 代案 B: 規定を承知のうえで tanuki を出す。公開リポのアプリなので勧めない。
+
+補足（答えなくてよい。既定は「変えない」）: 今の GitHub のアイコン（Ionicons の Octocat と矢印の組み合わせ、`currentColor`）も、GitHub のロゴ規定の「マスコットで代用しない」「他の図形と組み合わせない」「色を変えない」に当たりうる（§5.2 のリスク 13）。決定①により変えない。気になるなら別 Issue にする。
 
 **質問 2.（プローブ C1 の結果が「拒否」だった場合だけ）保護ブランチで force が使えないとき**
 
 - 推奨: **force を使わず、送る直前にブランチの先端をもう一度読み、読み取り時（H0）から動いていたら Push を中止して、いつもの「リモートが進んでいる」流れ（比較→自動マージかダイアログ）に回す**。設定の手間は増えない。残る差は「最後の読み直しから書き込みまでの 1 往復の間に、別の端末が Push した」ときだけで、そのときは GitHub では後着が勝つところ、GitLab では両方の変更が混ざる（まれ。データは失われない）。
 - 代案: セットアップの手順に「既定ブランチの保護設定で Allowed to force push をオンにする」を足す。GitHub と完全に同じ挙動になるが、利用者の手順が 1 つ増え、オフのままだと Push が全部失敗する。
+
+---
+
+## 付録 A. 実機プローブ（段階の 1 段目・PR 1）の手順書
+
+設計書の「未確認」を、GitLab の検証用プロジェクトで 1 回ずつ確かめるための手順。契約テスト（§4.3）とは別物で、毎回は流さない。結果は PR 1 の本文に表で貼り、§5.1・パリティ表の「未確認」を書き換える。
+
+### A.1 対象と前提
+
+- GitLab: `kako-jun/agasteer-test`（gitlab.com、private、作成済み）。**既定ブランチには書かない**。書き込みはすべて、プローブが作る `probe-<日時>-<乱数>` ブランチと、プローブが作って消す一時プロジェクトだけで行う。
+- GitHub: `kako-jun/agasteer-test`（private、既存）。C10 の比較のためだけに使い、同じく `probe-…` ブランチだけに書く。
+- 実行: `scripts/probe/gitlab-probe.mjs`（Node 20 以上、依存は既存の `jszip` だけ。ビルド・`npm test` には含めない）。ブラウザでなく Node から叩くので、ブラウザ固有の制約（CORS・読めるヘッダ）は、上の「実測済みの事実」の結果を使う。リクエストには、アプリと同じ条件にするため公開オリジンの `Origin` ヘッダを付ける。
+- 開始時に両方の既定ブランチの先端 SHA を記録し、終了時に変わっていないことを確かめる（変わっていたら失敗として報告）。
+
+### A.2 必要なトークン（最小権限・短い期限）
+
+| 同期先 | 種類                                                                               | 権限                                                                                       | 期限                 | 理由                                                                                                                                                                                                                                                                            |
+| ------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitLab | Personal access token（kako-jun のアカウントで作る。名前 `agasteer-probe-<日付>`） | スコープ `api` だけ                                                                        | 作った翌日〜7 日以内 | Commits API の書き込み・保護ブランチ API・一時プロジェクトの作成と削除・`personal_access_tokens/self` に要る。`read_api` では書けず、`write_repository` は API に使えない。PAT はプロジェクト単位に絞れないので、**期限を短くして、終わったらすぐ失効させる**ことで範囲を抑える |
+| GitHub | Fine-grained personal access token                                                 | Repository access: `kako-jun/agasteer-test` だけ。Contents: Read and write、Metadata: Read | 7 日以内             | C10 の比較だけ                                                                                                                                                                                                                                                                  |
+
+### A.3 トークンの渡し方（リポにも履歴にも残さない）
+
+- 環境変数で渡す: `AGASTEER_PROBE_GITLAB_TOKEN`・`AGASTEER_PROBE_GITLAB_PROJECT`（`kako-jun/agasteer-test`）・`AGASTEER_PROBE_GITHUB_TOKEN`・`AGASTEER_PROBE_GITHUB_REPO`（`kako-jun/agasteer-test`）。
+- 入れ方（zsh）: `read -rs 'AGASTEER_PROBE_GITLAB_TOKEN?GitLab token: '` → `export AGASTEER_PROBE_GITLAB_TOKEN`（GitHub も同じ）。画面に出ず、シェルの履歴にも残らない。
+- **しないこと**: `.env` などのファイルに書く、コマンドの引数に書く（`ps` と履歴に出る）、URL に入れる（`?private_token=` は使わない。ヘッダ `PRIVATE-TOKEN` だけ）、Issue・PR・チャットに貼る。
+- スクリプトは、トークンを出力しない。リクエストの記録はメソッド・パス・ステータス・必要なフィールドだけを出し、ヘッダは出さない。応答本文はそのまま出さない（利用者名やメールが含まれうるため、表に要る値だけを取り出す）。結果は標準出力だけに出し、ファイルに書かない。
+- 終わったら `unset AGASTEER_PROBE_GITLAB_TOKEN AGASTEER_PROBE_GITHUB_TOKEN` し、両方のトークンを Web 画面で失効させる。
+
+### A.4 確かめる項目（設計書の「未確認」全件）
+
+各項目は独立に失敗してよい（1 つの失敗で残りを止めない）。結果は「リクエスト・ステータス・取り出した値・結論」の 1 行にする。
+
+| ID                                  | 手順                                                                                                                                                                                                                                                                                                                   | 記録すること                                                          | 反映先                                   |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------- |
+| C1 保護ブランチの force             | probe ブランチを作り、保護ブランチ API で **`allow_force_push: false`（GitLab の既定）** で保護。ふつうのコミットで先端を X に進めたあと、X の 1 つ前（H0）を `start_sha` にして `force: true` で Commits API。続けて `force` なしで同じ。次に `allow_force_push: true` に変えて両方をもう一度。最後に保護を外して同じ | 各組のステータス・本文の `message`・ブランチの先端がどうなったか      | §1.2・§6 の質問 2・パリティ表 25・29・44 |
+| C2 空のプロジェクトの最初のコミット | 一時プロジェクト `agasteer-probe-empty-<日時>`（private、README なし）を作る。`GET /projects/:id` の `empty_repo`・`default_branch` を読む。`start_sha` なしで `branch: main` に `.gitkeep` と `.agasteer/notes/x.md` を `create` する Commits API。もう一度 `GET /projects/:id`                                       | ステータス、コミット後の `empty_repo`・`default_branch`               | §1.4・T75                                |
+| C16 空のプロジェクトの読み取り      | C2 のコミットの前に `GET /repository/branches/main`・`GET /repository/tree`                                                                                                                                                                                                                                            | ステータスと本文の形                                                  | §1.4・T38 の空の判定                     |
+| C3 空のツリー                       | probe ブランチで全ファイルを `delete` するコミットを作り、`GET /repository/tree?ref=<SHA>`（`path` なし）と `GET /repository/commits/<SHA>`                                                                                                                                                                            | 200 `[]` か 404 か                                                    | §1.4・T78                                |
+| C4 actions の誤り                   | 既にあるパスへ `create`、無いパスへ `update`・`delete`                                                                                                                                                                                                                                                                 | ステータス・`message`                                                 | 偽リモートの GitLabWire（§4.1）          |
+| C6 アーカイブ                       | probe ブランチに BOM 付き・CRLF・不正な UTF-8（`encoding: base64`）・日本語名・絵文字名のファイルを置き、`GET /repository/archive.zip?sha=<SHA>&path=.agasteer/notes`。展開して各ファイルの Git blob SHA を計算し、ツリーの `id` と比べる。生成に時間がかかる応答（ステータス）も記録                                  | 先頭のディレクトリ名、一致しないファイル、ステータス・所要時間        | §1.6                                     |
+| C7 raw の往復                       | C6 のファイルを `GET /repository/blobs/:sha/raw` で読み、送ったバイト列と比べる                                                                                                                                                                                                                                        | 1 バイトでも違えば失敗                                                | パリティ表 18・35                        |
+| C8 書いた直後の読み直し             | probe ブランチにコミットした直後から `GET /repository/branches/:b` を 20 回（間隔 0・100・500 ms）                                                                                                                                                                                                                     | 古い SHA を返した回数                                                 | パリティ表 47・T77                       |
+| C9 トークン自身の情報               | `GET /personal_access_tokens/self`                                                                                                                                                                                                                                                                                     | `expires_at`・`scopes` があるか（値は出さず、有無と型だけ）           | §1.9                                     |
+| C10 `..` という名前のノート         | GitLab と GitHub の probe ブランチに、アプリと同じパスの組み立てで `..` という名前のノートの中のリーフを書く（GitHub はアプリと同じ tree POST、GitLab は Commits API）                                                                                                                                                 | 両方のステータス                                                      | 1.11 の 57                               |
+| C11 メディア用プロジェクト          | `agasteer-test-media-probe-<日時>` を `POST /projects` で 2 回作る                                                                                                                                                                                                                                                     | 2 回目のステータス・`message`                                         | パリティ表 11・E-2                       |
+| C12 容量の統計                      | `GET /projects/:id?statistics=true` を C6 の前後で                                                                                                                                                                                                                                                                     | `statistics.repository_size` の有無と、更新までの遅れ（取れる範囲で） | E-1                                      |
+| C14 同時の Push                     | 保護なしの probe ブランチで、同じ `start_sha` から 2 つの Commits API を同時に（`force: true`）。次に `force` なしで同じ                                                                                                                                                                                               | 両方のステータス、最後の先端がどちらか                                | §1.2・T79                                |
+| C15 ページ分割                      | probe ブランチに小さなファイル 250 件を 1 コミットで置き、`recursive=true&pagination=keyset&per_page=100` で最後まで読む。`per_page=200` も試す                                                                                                                                                                        | ページ数、`Link` の形、`per_page` の実際の上限、最後のページ          | §1.5                                     |
+| C5 429（任意・最後に）              | `--with-rate-limit` を付けたときだけ。`GET /projects/:id` を 1 分に 150 回まで、429 が出たら止める                                                                                                                                                                                                                     | 429 の本文、`Origin` 付きで読めるヘッダ                               | §1.6                                     |
+
+- C5 はそのトークンの持ち主の API を約 1 分止めるので、既定では走らせない。
+- C13 は公式ドキュメントで解消済み（`glpat-`）なので走らせない。
+
+### A.5 後始末
+
+- スクリプトは作ったもの（ブランチ・保護設定・一時プロジェクト）を一覧で持ち、`finally` で逆順に消す: 保護を外す（`DELETE /protected_branches/:name`）→ ブランチを消す → 一時プロジェクトを消す（`DELETE /projects/:id`。gitlab.com で削除が遅延される設定かどうかは**未確認**。遅延されたら、その旨と残ったプロジェクト名を出力する）→ GitHub の probe ブランチを消す（`DELETE /git/refs/heads/probe-…`）。
+- 消せなかったものは最後に一覧で出す（手で消す）。
+- 両方の既定ブランチの先端 SHA が開始時と同じことを確かめる。
+- 環境変数を `unset` し、両方のトークンを Web 画面で失効させる。作業コピーに何も増えていないこと（`git status`）を確かめる。
+
+### A.6 結果の使い方
+
+- PR 1 の本文に A.4 の表を、結果の列を埋めて貼る。設計書の §5.1・パリティ表の「未確認」を、結果に合わせて「確認済み」に書き換える（同じ PR）。
+- C1 が「保護ブランチでは force が拒否される」なら §6 の質問 2 を kako-jun に聞く。C2・C3・C16 が §1.4 の想定と違えば、空の判定の規則を直してから PR 8 に進む（T38 の安全に直結するため）。
