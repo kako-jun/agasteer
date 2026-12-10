@@ -11,7 +11,8 @@
 
 import type { Leaf, Metadata, Note } from '../../types'
 import { ARCHIVE_PATH, ARCHIVE_METADATA_PATH } from './paths'
-import { fetchGitHubContents, runWithConcurrency } from './http'
+import type { HostingProvider } from '../hosting'
+import { runWithConcurrency } from './http'
 import { buildLeafFromTarget, buildWorldStructure, type LeafTarget } from './pull-map'
 import {
   readPulledMetadata,
@@ -69,14 +70,13 @@ export function emptyArchiveContent(): ArchiveContent {
  */
 export async function prepareArchiveRead(params: {
   repoName: string
-  token: string
+  provider: HostingProvider
   entries: PullTreeEntry[]
   commitSha: string
   codes: PullErrorCodes
   options?: ArchiveReadOptions
 }): Promise<ArchivePlan> {
-  const { repoName, token, entries, commitSha, codes, options } = params
-  const headers = { Authorization: `Bearer ${token}` }
+  const { repoName, provider, entries, commitSha, codes, options } = params
 
   // アーカイブのパスのエントリが無ければ空
   if (!entries.some((e) => e.path.startsWith(`${ARCHIVE_PATH}/`))) {
@@ -92,7 +92,7 @@ export async function prepareArchiveRead(params: {
   let metadata = emptyMetadata()
   const metadataEntry = entries.find((e) => e.type === 'blob' && e.path === ARCHIVE_METADATA_PATH)
   if (metadataEntry) {
-    const read = await readPulledMetadata(repoName, headers, metadataEntry, codes)
+    const read = await readPulledMetadata(repoName, provider, metadataEntry, codes)
     if ('failure' in read) return { ok: false, failure: read.failure }
     metadata = read.metadata
   }
@@ -119,10 +119,12 @@ export async function prepareArchiveRead(params: {
           return leaf
         }
 
-        const contentRes = await fetchGitHubContents(target.entry.path, repoName, token, {
+        const contentReq = provider.getContents(repoName, target.entry.path, {
+          cacheBust: true,
           raw: true,
           ref: commitSha,
         })
+        const contentRes = await fetch(contentReq.url, contentReq.init)
         if (!contentRes.ok) {
           failedLeafPaths.push(target.relativePath)
           console.error(

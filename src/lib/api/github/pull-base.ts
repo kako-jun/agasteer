@@ -13,6 +13,7 @@
  */
 
 import type { Metadata } from '../../types'
+import type { HostingProvider } from '../hosting'
 import { parseRateLimitResponse, type RateLimitInfo } from './rate-limit'
 import { decodeBase64ToBytes } from './encoding'
 import { normalizePulledMetadata } from './metadata'
@@ -69,32 +70,31 @@ function failed(failure: PullFailure): PullBase {
 export async function resolvePullBase(
   repoName: string,
   branch: string,
-  headers: Record<string, string>,
+  provider: HostingProvider,
   codes: PullErrorCodes,
   fixedCommitSha?: string
 ): Promise<PullBase> {
-  const api = `https://api.github.com/repos/${repoName}/git`
-
   let commitSha: string
   if (fixedCommitSha) {
     commitSha = fixedCommitSha
   } else {
-    const head = await resolveBranchHead(api, branch, headers, codes)
+    const head = await resolveBranchHead(repoName, branch, provider, codes)
     if (typeof head !== 'string') return head
     commitSha = head
   }
-  return readCommitTree(api, commitSha, headers, codes)
+  return readCommitTree(repoName, commitSha, provider, codes)
 }
 
 /** ref を読んでブランチ先頭のコミット SHA を返す。読めなければ空リポジトリ / 失敗 */
 async function resolveBranchHead(
-  api: string,
+  repoName: string,
   branch: string,
-  headers: Record<string, string>,
+  provider: HostingProvider,
   codes: PullErrorCodes
 ): Promise<string | PullBase> {
   // cache: 'no-store' は必須。キャッシュで古い SHA を拾うと stale 検出が狂う。
-  const refRes = await fetch(`${api}/ref/heads/${branch}`, { headers, cache: 'no-store' })
+  const refReq = provider.getRef(repoName, branch, { cache: 'no-store' })
+  const refRes = await fetch(refReq.url, refReq.init)
   const refRate = parseRateLimitResponse(refRes)
   if (refRate.isRateLimited) {
     return failed({
@@ -129,15 +129,13 @@ async function resolveBranchHead(
 
 /** コミットの tree を読む（コミット SHA は不変なので、tree は常にコミットで読む） */
 async function readCommitTree(
-  api: string,
+  repoName: string,
   commitSha: string,
-  headers: Record<string, string>,
+  provider: HostingProvider,
   codes: PullErrorCodes
 ): Promise<PullBase> {
-  const treeRes = await fetch(`${api}/trees/${commitSha}?recursive=1`, {
-    headers,
-    cache: 'no-store',
-  })
+  const treeReq = provider.getTree(repoName, commitSha, { recursive: true }, { cache: 'no-store' })
+  const treeRes = await fetch(treeReq.url, treeReq.init)
   const treeRate = parseRateLimitResponse(treeRes)
   if (treeRate.isRateLimited) {
     return failed({
@@ -151,10 +149,8 @@ async function readCommitTree(
 
   if (treeRes.status === 404 || treeRes.status === 409) {
     // 空 tree は取得すると 404 になり得る。そのコミットの tree が空 tree のときだけ空の成功にする
-    const commitRes = await fetch(`${api}/commits/${commitSha}`, {
-      headers,
-      cache: 'no-store',
-    })
+    const commitReq = provider.getCommit(repoName, commitSha, { cache: 'no-store' })
+    const commitRes = await fetch(commitReq.url, commitReq.init)
     const commitRate = parseRateLimitResponse(commitRes)
     if (commitRate.isRateLimited) {
       return failed({
@@ -213,13 +209,12 @@ export type MetadataReadResult =
  */
 export async function readPulledMetadata(
   repoName: string,
-  headers: Record<string, string>,
+  provider: HostingProvider,
   entry: PullTreeEntry,
   codes: PullErrorCodes
 ): Promise<MetadataReadResult> {
-  const blobRes = await fetch(`https://api.github.com/repos/${repoName}/git/blobs/${entry.sha}`, {
-    headers,
-  })
+  const blobReq = provider.getBlob(repoName, entry.sha)
+  const blobRes = await fetch(blobReq.url, blobReq.init)
   const rate = parseRateLimitResponse(blobRes)
   if (rate.isRateLimited) {
     return {

@@ -1,17 +1,11 @@
 /**
- * メディア同期層の HTTP ヘルパ（タイムアウト付き fetch・本文読み・認証ヘッダ）
+ * メディア同期層の HTTP ヘルパ（タイムアウト付き fetch・本文読み）
  *
  * media.ts / media-library.ts / history.ts が共用する。
  * 閾値は timeouts.ts（純粋層）に集約している。
  */
 
-import type { Settings } from '../../types'
 import { MEDIA_API_TIMEOUT_MS } from './timeouts'
-
-/** GitHub API の認証ヘッダ */
-export function authHeaders(settings: Settings): Record<string, string> {
-  return { Authorization: `Bearer ${settings.token}` }
-}
 
 /**
  * AbortController によるタイムアウト付き fetch。

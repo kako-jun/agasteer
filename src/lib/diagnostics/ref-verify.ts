@@ -3,8 +3,9 @@
  *
  * github.ts の PATCH 直後に呼ばれ、ref を読み直して PATCH した SHA との一致を
  * 記録する。記録専用: 不一致でも失敗しても Push の成否には一切影響しない。
- * api 層との循環 import を避けるため fetch だけで完結させている。
+ * api 層の github.ts との循環 import を避けるため、依存は hosting 層（URL・ヘッダの組み立て）のみ。
  */
+import { GitHubProvider } from '../api/hosting'
 import { recordDiag } from './record'
 
 export async function recordRefVerification(
@@ -14,10 +15,8 @@ export async function recordRefVerification(
   pushedSha: string
 ): Promise<void> {
   try {
-    const res = await fetch(`https://api.github.com/repos/${repoName}/git/ref/heads/${branch}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: 'no-store',
-    })
+    const req = new GitHubProvider(token).getRef(repoName, branch, { cache: 'no-store' })
+    const res = await fetch(req.url, req.init)
     if (!res.ok) {
       recordDiag('ref-verify', { pushedSha, refSha: null, match: false, httpStatus: res.status })
       return
