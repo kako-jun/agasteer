@@ -3,7 +3,7 @@
  *
  * github.ts の PATCH 直後に呼ばれ、ref を読み直して PATCH した SHA との一致を
  * 記録する。記録専用: 不一致でも失敗しても Push の成否には一切影響しない。
- * api 層との循環 import を避けるため fetch だけで完結させている。
+ * api 層の github.ts との循環 import を避けるため、依存は hosting 層（URL・ヘッダの組み立て）のみ。
  */
 import { GitHubProvider } from '../api/hosting'
 import { recordDiag } from './record'
