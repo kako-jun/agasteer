@@ -19,7 +19,10 @@ describe('postTreeWithRetry (#326)', () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(unreadable).mockResolvedValueOnce(created)
     vi.stubGlobal('fetch', fetchMock)
 
-    const res = await postTreeWithRetry('https://example.test/git/trees', {}, '{}', Date.now())
+    const res = await postTreeWithRetry(
+      { url: 'https://example.test/git/trees', init: { method: 'POST', headers: {}, body: '{}' } },
+      Date.now()
+    )
 
     expect(res).toBe(created)
     expect(fetchMock).toHaveBeenCalledTimes(2)

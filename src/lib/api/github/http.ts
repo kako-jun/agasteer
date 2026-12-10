@@ -6,6 +6,7 @@
  */
 
 import type { Settings } from '../../types'
+import { GitHubProvider } from '../hosting'
 
 /**
  * 複数アイテムを並列上限付きで処理する
@@ -57,16 +58,11 @@ export async function fetchGitHubContents(
   options?: { raw?: boolean; ref?: string }
 ) {
   // ref にコミット SHA を渡すと、そのコミットの本文を読む（ブランチ先頭が進んでも混ざらない）
-  const refQuery = options?.ref ? `&ref=${encodeURIComponent(options.ref)}` : ''
-  const url = `https://api.github.com/repos/${repoName}/contents/${path}?t=${Date.now()}${refQuery}`
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
-  }
   // RawモードはBase64デコードを省きレスポンスサイズを抑える
-  if (options?.raw) {
-    headers.Accept = 'application/vnd.github.raw'
-  }
-  return fetch(url, {
-    headers,
+  const req = new GitHubProvider(token).getContents(repoName, path, {
+    cacheBust: true,
+    raw: options?.raw,
+    ref: options?.ref,
   })
+  return fetch(req.url, req.init)
 }

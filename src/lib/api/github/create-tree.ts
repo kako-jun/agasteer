@@ -6,6 +6,7 @@
  */
 
 import { recordDiag } from '../../diagnostics/record'
+import type { HostingRequest } from '../hosting'
 import { PUSH_TIMEOUT_MS } from '../../sync/constants'
 import { classifyTree422, type Tree422Reason } from './tree-error'
 
@@ -26,18 +27,17 @@ async function inspect422(res: Response): Promise<Tree422Reason> {
  * tree を作成し、最後に受け取った応答を返す。失敗の判定は呼び出し側で行う
  * （422 の応答は本文を読み終えているので、呼び出し側は status と headers だけを使う）。
  *
+ * @param request provider.createTree() で組み立てたリクエスト（url・headers・body）
  * @param pushStartedAt Push の開始時刻。Push 全体のタイムアウトを過ぎていたら送り直さない。
  *   送り直した tree の作成成功が、タイムアウト後に届いた場合は、1 回目の 422 を返して
  *   commit に進ませない（UI は応答待ちをやめてロックを解除しているため、再試行で
  *   通った分を ref の force 更新まで進めない）
  */
 export async function postTreeWithRetry(
-  url: string,
-  headers: Record<string, string>,
-  body: string,
+  request: HostingRequest,
   pushStartedAt: number
 ): Promise<Response> {
-  const send = () => fetch(url, { method: 'POST', headers, body })
+  const send = () => fetch(request.url, request.init)
 
   const first = await send()
   if (first.status !== 422) return first

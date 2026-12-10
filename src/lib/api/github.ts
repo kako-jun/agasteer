@@ -32,6 +32,7 @@ import { recordRefVerification } from '../diagnostics/ref-verify'
 import { postTreeWithRetry } from './github/create-tree'
 import { encodeContent, decodeBase64ToString } from './github/encoding'
 import { fetchGitHubContents, runWithConcurrency, validateGitHubSettings } from './github/http'
+import { createHostingProvider } from './hosting'
 import { normalizeMetadata, normalizePulledMetadata, detectChanges } from './github/metadata'
 import { buildPushMetadata, buildTreeItems } from './github/push-tree'
 import { buildLeafFromTarget, buildWorldStructure, getLeafPriority } from './github/pull-map'
@@ -243,17 +244,14 @@ export async function saveToGitHub(
     body.sha = sha
   }
 
-  const url = `https://api.github.com/repos/${settings.repoName}/contents/${path}`
+  const req = createHostingProvider(settings).putContents(
+    settings.repoName,
+    path,
+    JSON.stringify(body)
+  )
 
   try {
-    const response = await fetch(url, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${settings.token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    })
+    const response = await fetch(req.url, req.init)
 
     if (response.ok) {
       return {
@@ -352,10 +350,9 @@ export async function pushAllWithTreeAPI(
     }
   }
 
-  const headers = {
-    Authorization: `Bearer ${settings.token}`,
-    'Content-Type': 'application/json',
-  }
+  const provider = createHostingProvider(settings)
+  // Push は従来、全リクエストで Content-Type 付きの共有ヘッダを使っていた（GET にも付く）
+  const pushExtras = { contentType: true }
 
   // POST /git/trees を再試行してよいかの判定に使う（#326）
   const pushStartedAt = Date.now()
@@ -365,10 +362,8 @@ export async function pushAllWithTreeAPI(
     notifyStage(PUSH_STAGE_REFS)
 
     // 1. デフォルトブランチを取得
-    const repoRes = await fetch(`https://api.github.com/repos/${settings.repoName}`, {
-      headers,
-      cache: 'no-store',
-    })
+    const repoReq = provider.getRepo(settings.repoName, { ...pushExtras, cache: 'no-store' })
+    const repoRes = await fetch(repoReq.url, repoReq.init)
     // レート制限チェック
     const repoRateLimit = parseRateLimitResponse(repoRes)
     if (repoRateLimit.isRateLimited) {
@@ -394,10 +389,8 @@ export async function pushAllWithTreeAPI(
     // 2. 現在のブランチのHEADを取得
     // cache: 'no-store' は必須。キャッシュされたref値で push すると stale な parent の上に
     // 新 commit を作り、force push で実 HEAD を上書きして履歴を失う（兄弟コミット量産）。
-    const refRes = await fetch(
-      `https://api.github.com/repos/${settings.repoName}/git/ref/heads/${branch}`,
-      { headers, cache: 'no-store' }
-    )
+    const refReq = provider.getRef(settings.repoName, branch, { ...pushExtras, cache: 'no-store' })
+    const refRes = await fetch(refReq.url, refReq.init)
     // レート制限チェック
     const refRateLimit = parseRateLimitResponse(refRes)
     if (refRateLimit.isRateLimited) {
@@ -420,17 +413,15 @@ export async function pushAllWithTreeAPI(
     // 空のリポジトリの場合、Contents APIで最初のファイルを作成
     // Git Data API（Blob/Tree/Commit）は空リポジトリでは動作しないため
     if (wasEmptyRepo) {
-      const initRes = await fetch(
-        `https://api.github.com/repos/${settings.repoName}/contents/.gitkeep`,
-        {
-          method: 'PUT',
-          headers,
-          body: JSON.stringify({
-            message: 'Initialize repository',
-            content: '', // 空ファイル（Base64）
-          }),
-        }
+      const initReq = provider.putContents(
+        settings.repoName,
+        '.gitkeep',
+        JSON.stringify({
+          message: 'Initialize repository',
+          content: '', // 空ファイル（Base64）
+        })
       )
+      const initRes = await fetch(initReq.url, initReq.init)
       if (!initRes.ok) {
         return {
           success: false,
@@ -459,10 +450,8 @@ export async function pushAllWithTreeAPI(
       notifyStage(PUSH_STAGE_BASE_TREE)
 
       // 3. 現在のコミットを取得してTreeのSHAを取得
-      const commitRes = await fetch(
-        `https://api.github.com/repos/${settings.repoName}/git/commits/${currentCommitSha}`,
-        { headers }
-      )
+      const commitReq = provider.getCommit(settings.repoName, currentCommitSha!, pushExtras)
+      const commitRes = await fetch(commitReq.url, commitReq.init)
       // レート制限チェック
       const commitRateLimit = parseRateLimitResponse(commitRes)
       if (commitRateLimit.isRateLimited) {
@@ -493,10 +482,13 @@ export async function pushAllWithTreeAPI(
 
     // 空 tree の取得は 404 になり得る。保持するファイルは無いので、取得せず続行する（#326）
     if (baseTreeSha && baseTreeSha !== EMPTY_TREE_SHA) {
-      const existingTreeRes = await fetch(
-        `https://api.github.com/repos/${settings.repoName}/git/trees/${baseTreeSha}?recursive=1`,
-        { headers }
+      const existingTreeReq = provider.getTree(
+        settings.repoName,
+        baseTreeSha,
+        { recursive: true },
+        pushExtras
       )
+      const existingTreeRes = await fetch(existingTreeReq.url, existingTreeReq.init)
       // レート制限チェック
       const existingTreeRateLimit = parseRateLimitResponse(existingTreeRes)
       if (existingTreeRateLimit.isRateLimited) {
@@ -557,10 +549,8 @@ export async function pushAllWithTreeAPI(
     const metadataJsonSha = existingNotesFiles.get(NOTES_METADATA_PATH)
     if (metadataJsonSha) {
       // metadata.jsonが既存treeに存在する → Blob APIで取得（同一commitから読み取り）
-      const blobRes = await fetch(
-        `https://api.github.com/repos/${settings.repoName}/git/blobs/${metadataJsonSha}`,
-        { headers }
-      )
+      const blobReq = provider.getBlob(settings.repoName, metadataJsonSha, pushExtras)
+      const blobRes = await fetch(blobReq.url, blobReq.init)
       if (!blobRes.ok) {
         return {
           success: false,
@@ -584,10 +574,8 @@ export async function pushAllWithTreeAPI(
     const archiveMetadataJsonSha = existingArchiveFiles.get(ARCHIVE_METADATA_PATH)
     if (archiveMetadataJsonSha) {
       try {
-        const blobRes = await fetch(
-          `https://api.github.com/repos/${settings.repoName}/git/blobs/${archiveMetadataJsonSha}`,
-          { headers }
-        )
+        const blobReq = provider.getBlob(settings.repoName, archiveMetadataJsonSha, pushExtras)
+        const blobRes = await fetch(blobReq.url, blobReq.init)
         if (blobRes.ok) {
           const blobData = await blobRes.json()
           const decoded = decodeBase64ToString(blobData.content)
@@ -689,9 +677,7 @@ export async function pushAllWithTreeAPI(
     // 6. 新しいTreeを作成（base_treeなし、全ファイルを明示的に指定）
     // 422 は同じ内容で 1 回だけ送り直す（#326）
     const newTreeRes = await postTreeWithRetry(
-      `https://api.github.com/repos/${settings.repoName}/git/trees`,
-      headers,
-      JSON.stringify({ tree: treeItems }),
+      provider.createTree(settings.repoName, JSON.stringify({ tree: treeItems })),
       pushStartedAt
     )
     // レート制限チェック
@@ -721,26 +707,23 @@ export async function pushAllWithTreeAPI(
 
     // 7. 新しいコミットを作成
     // 空リポジトリの場合はparentsを空配列にする（初回コミット）
-    const newCommitRes = await fetch(
-      `https://api.github.com/repos/${settings.repoName}/git/commits`,
-      {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          message: 'Agasteer pushed notes',
-          tree: newTreeSha,
-          parents: currentCommitSha ? [currentCommitSha] : [],
-          committer: {
-            name: 'agasteer',
-            email: 'agasteer@users.noreply.github.com',
-          },
-          author: {
-            name: 'agasteer',
-            email: 'agasteer@users.noreply.github.com',
-          },
-        }),
-      }
+    const newCommitReq = provider.createCommit(
+      settings.repoName,
+      JSON.stringify({
+        message: 'Agasteer pushed notes',
+        tree: newTreeSha,
+        parents: currentCommitSha ? [currentCommitSha] : [],
+        committer: {
+          name: 'agasteer',
+          email: 'agasteer@users.noreply.github.com',
+        },
+        author: {
+          name: 'agasteer',
+          email: 'agasteer@users.noreply.github.com',
+        },
+      })
     )
+    const newCommitRes = await fetch(newCommitReq.url, newCommitReq.init)
     // レート制限チェック
     const newCommitRateLimit = parseRateLimitResponse(newCommitRes)
     if (newCommitRateLimit.isRateLimited) {
@@ -768,17 +751,15 @@ export async function pushAllWithTreeAPI(
 
     // 8. ブランチのリファレンスを更新（強制更新）
     // Contents APIで初期化した場合もブランチは既に存在するのでPATCHで更新
-    const updateRefRes = await fetch(
-      `https://api.github.com/repos/${settings.repoName}/git/refs/heads/${branch}`,
-      {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({
-          sha: newCommitSha,
-          force: true, // 強制更新（他デバイスとの同時編集は非対応）
-        }),
-      }
+    const updateRefReq = provider.updateRef(
+      settings.repoName,
+      branch,
+      JSON.stringify({
+        sha: newCommitSha,
+        force: true, // 強制更新（他デバイスとの同時編集は非対応）
+      })
     )
+    const updateRefRes = await fetch(updateRefReq.url, updateRefReq.init)
     // レート制限チェック
     const updateRefRateLimit = parseRateLimitResponse(updateRefRes)
     if (updateRefRateLimit.isRateLimited) {
@@ -847,15 +828,11 @@ export async function pullFromGitHub(
     }
   }
 
-  const headers = {
-    Authorization: `Bearer ${settings.token}`,
-  }
+  const provider = createHostingProvider(settings)
 
   try {
-    const repoRes = await fetch(`https://api.github.com/repos/${settings.repoName}`, {
-      headers,
-      cache: 'no-store',
-    })
+    const repoReq = provider.getRepo(settings.repoName, { cache: 'no-store' })
+    const repoRes = await fetch(repoReq.url, repoReq.init)
     if (repoRes.status === 404) {
       return {
         success: false,
@@ -908,7 +885,7 @@ export async function pullFromGitHub(
     const defaultBranch = repoData.default_branch || 'main'
 
     // ref → コミット → tree を読み、Pull の基準コミットを確定する（#332 A: 1 つのコミットに固定）
-    const base = await resolvePullBase(settings.repoName, defaultBranch, headers, HOME_PULL_CODES)
+    const base = await resolvePullBase(settings.repoName, defaultBranch, provider, HOME_PULL_CODES)
     if (base.kind === 'failed') {
       return { ...base.failure, notes: [], leaves: [], metadata: defaultMetadata }
     }
@@ -938,7 +915,7 @@ export async function pullFromGitHub(
     if (metadataEntry) {
       const read = await readPulledMetadata(
         settings.repoName,
-        headers,
+        provider,
         metadataEntry,
         HOME_PULL_CODES
       )
@@ -953,7 +930,7 @@ export async function pullFromGitHub(
     if (options?.archive) {
       archivePlan = await prepareArchiveRead({
         repoName: settings.repoName,
-        token: settings.token,
+        provider,
         entries,
         commitSha: pullCommitSha,
         codes: ARCHIVE_PULL_CODES,
@@ -1138,11 +1115,9 @@ export async function fetchRemoteHeadSha(
   const abort = signal ? { signal } : {}
 
   try {
-    const repoRes = await fetch(`https://api.github.com/repos/${settings.repoName}`, {
-      headers: { Authorization: `Bearer ${settings.token}` },
-      cache: 'no-store',
-      ...abort,
-    })
+    const provider = createHostingProvider(settings)
+    const repoReq = provider.getRepo(settings.repoName, { cache: 'no-store', ...abort })
+    const repoRes = await fetch(repoReq.url, repoReq.init)
     if (!repoRes.ok) {
       if (repoRes.status === 401 || repoRes.status === 403) return { status: 'auth_error' }
       return { status: 'network_error' }
@@ -1150,14 +1125,8 @@ export async function fetchRemoteHeadSha(
     const repoData = await repoRes.json()
     const branch = repoData.default_branch || 'main'
 
-    const refRes = await fetch(
-      `https://api.github.com/repos/${settings.repoName}/git/ref/heads/${branch}`,
-      {
-        headers: { Authorization: `Bearer ${settings.token}` },
-        cache: 'no-store',
-        ...abort,
-      }
-    )
+    const refReq = provider.getRef(settings.repoName, branch, { cache: 'no-store', ...abort })
+    const refRes = await fetch(refReq.url, refReq.init)
     if (refRes.status === 404 || refRes.status === 409) return { status: 'empty_repository' }
     if (refRes.status === 401 || refRes.status === 403) return { status: 'auth_error' }
     if (!refRes.ok) return { status: 'network_error' }
@@ -1244,13 +1213,12 @@ export async function testGitHubConnection(settings: Settings): Promise<TestResu
     }
   }
 
-  const headers = {
-    Authorization: `Bearer ${settings.token}`,
-  }
+  const provider = createHostingProvider(settings)
 
   try {
     // 認証確認
-    const userRes = await fetch('https://api.github.com/user', { headers, cache: 'no-store' })
+    const userReq = provider.getUser({ cache: 'no-store' })
+    const userRes = await fetch(userReq.url, userReq.init)
     if (userRes.status === 401) {
       return {
         success: false,
@@ -1280,10 +1248,8 @@ export async function testGitHubConnection(settings: Settings): Promise<TestResu
     }
 
     // リポジトリ参照確認
-    const repoRes = await fetch(`https://api.github.com/repos/${settings.repoName}`, {
-      headers,
-      cache: 'no-store',
-    })
+    const repoReq = provider.getRepo(settings.repoName, { cache: 'no-store' })
+    const repoRes = await fetch(repoReq.url, repoReq.init)
     if (repoRes.status === 404) {
       return {
         success: false,
@@ -1384,16 +1350,12 @@ export async function pullArchive(
     }
   }
 
-  const headers = {
-    Authorization: `Bearer ${settings.token}`,
-  }
+  const provider = createHostingProvider(settings)
 
   try {
     // リポジトリ情報を取得
-    const repoRes = await fetch(`https://api.github.com/repos/${settings.repoName}`, {
-      headers,
-      cache: 'no-store',
-    })
+    const repoReq = provider.getRepo(settings.repoName, { cache: 'no-store' })
+    const repoRes = await fetch(repoReq.url, repoReq.init)
     if (repoRes.status === 404) {
       return {
         success: false,
@@ -1437,7 +1399,7 @@ export async function pullArchive(
     const base = await resolvePullBase(
       settings.repoName,
       defaultBranch,
-      headers,
+      provider,
       ARCHIVE_PULL_CODES,
       options.commitSha
     )
@@ -1459,7 +1421,7 @@ export async function pullArchive(
     // Home の Pull と同じ読み出し（コミット固定・metadata 失敗は失敗・本文取得の失敗は失敗）
     const plan = await prepareArchiveRead({
       repoName: settings.repoName,
-      token: settings.token,
+      provider,
       entries: base.entries,
       commitSha: archiveCommitSha,
       codes: ARCHIVE_PULL_CODES,

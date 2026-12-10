@@ -6,6 +6,7 @@
  */
 import type { Settings } from '../types'
 import { fetchRemoteHeadSha } from '../api/github'
+import { createHostingProvider } from '../api/hosting'
 import { recordDiag } from './record'
 
 export async function recordStaleExtras(
@@ -26,10 +27,10 @@ export async function recordStaleExtras(
     }
 
     // リモート HEAD コミットの親 SHA と日時（誰がいつ積んだ HEAD かの手掛かり）
-    const res = await fetch(
-      `https://api.github.com/repos/${settings.repoName}/git/commits/${detectedRemoteSha}`,
-      { headers: { Authorization: `Bearer ${settings.token}` }, cache: 'no-store' }
-    )
+    const req = createHostingProvider(settings).getCommit(settings.repoName, detectedRemoteSha, {
+      cache: 'no-store',
+    })
+    const res = await fetch(req.url, req.init)
     if (!res.ok) return
     const commit = await res.json()
     recordDiag('stale-remote-commit', {

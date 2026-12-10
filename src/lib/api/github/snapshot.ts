@@ -15,6 +15,7 @@ import { NOTES_PATH, NOTES_METADATA_PATH, ARCHIVE_PATH, ARCHIVE_METADATA_PATH } 
 import { parseRateLimitResponse } from './rate-limit'
 import { decodeBase64ToString } from './encoding'
 import { normalizePulledMetadata } from './metadata'
+import { createHostingProvider, type HostingRequest } from '../hosting'
 import { runWithConcurrency, validateGitHubSettings } from './http'
 import { buildLeafFromTarget, buildWorldStructure, type TreeEntry } from './pull-map'
 
@@ -75,12 +76,8 @@ class SnapshotFetchError extends Error {
   }
 }
 
-async function getJson(
-  url: string,
-  headers: Record<string, string>,
-  signal?: AbortSignal
-): Promise<Record<string, unknown>> {
-  const res = await fetch(url, { headers, signal })
+async function getJson(req: HostingRequest): Promise<Record<string, unknown>> {
+  const res = await fetch(req.url, req.init)
   if (parseRateLimitResponse(res).isRateLimited) {
     throw new SnapshotFetchError('rateLimited', res.status)
   }
@@ -102,24 +99,25 @@ export async function fetchCommitSnapshot(
   if (!validateGitHubSettings(settings).valid) {
     return { status: 'error', reason: 'network' }
   }
-  const headers = { Authorization: `Bearer ${settings.token}` }
-  const api = `https://api.github.com/repos/${settings.repoName}/git`
+  const provider = createHostingProvider(settings)
+  const repo = settings.repoName
+  const extras = { signal: options.signal }
   const cache = options.contentCache
 
   const fetchBlobText = async (sha: string): Promise<string> => {
     const cached = cache.get(sha)
     if (cached !== undefined) return cached
-    const data = await getJson(`${api}/blobs/${sha}`, headers, options.signal)
+    const data = await getJson(provider.getBlob(repo, sha, extras))
     const text = decodeBase64ToString(String(data.content ?? ''))
     cache.set(sha, text)
     return text
   }
 
   try {
-    const commit = await getJson(`${api}/commits/${commitSha}`, headers, options.signal)
+    const commit = await getJson(provider.getCommit(repo, commitSha, extras))
     const treeSha = (commit.tree as { sha?: string } | undefined)?.sha
     if (!treeSha) throw new SnapshotFetchError('notFound')
-    const tree = await getJson(`${api}/trees/${treeSha}?recursive=1`, headers, options.signal)
+    const tree = await getJson(provider.getTree(repo, treeSha, { recursive: true }, extras))
     if (tree.truncated) throw new SnapshotFetchError('truncated')
     const entries = (tree.tree as TreeEntry[] | undefined) ?? []
 
