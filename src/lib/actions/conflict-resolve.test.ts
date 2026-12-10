@@ -132,6 +132,22 @@ describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => 
     expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('modal.mergeDone', 'success')
   })
 
+  // #360 T37: やり直した判定が check_failed なら、stale-push でも「Push で上書き」を出さない
+  it('やり直した判定が check_failed なら、stale-push のダイアログに Push が出ない', async () => {
+    mocks.executeStaleCheck.mockResolvedValue({
+      status: 'check_failed',
+      reason: { status: 'network_error' },
+    })
+    mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'remote' })
+    mocks.analyzeConflictMerge
+      .mockResolvedValueOnce(mergeable)
+      .mockResolvedValueOnce({ status: 'unavailable', reason: 'remoteStateUnknown' })
+    mocks.choiceAsync.mockResolvedValue('push')
+
+    expect(await run('stale-push')).toBe('cancel')
+    expect(values()).toEqual(['pull', 'cancel'])
+  })
+
   it('やり直した比較が競合になれば、その結果でダイアログを出す', async () => {
     mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'local' })
     mocks.analyzeConflictMerge.mockResolvedValueOnce(mergeable).mockResolvedValueOnce(conflicts)
