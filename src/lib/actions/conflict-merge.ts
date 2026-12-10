@@ -49,6 +49,7 @@ import { calculateGitBlobSha } from '../api/github/sha'
 import { isLeafSaveable, isNoteSaveable, PRIORITY_LEAF_ID, PRIORITY_LEAF_NAME } from '../utils'
 import {
   mergeWorld,
+  mergeWorldPreferRemote,
   worldOrderDiffers,
   sameWorldContent,
   type MergeConflict,
@@ -107,7 +108,17 @@ interface WorldPlan {
   remote: WorldData
 }
 
+export interface AnalyzeOptions {
+  /**
+   * 「Pull で上書き」（#360 T27）。衝突した項目だけをリモートの状態にして、衝突として返さず
+   * マージ可能な計画にする。比較できない（unavailable）ときは従来どおり判定不能のまま
+   */
+  preferRemote?: boolean
+}
+
 export interface MergePlan {
+  /** preferRemote で、リモートの状態にした衝突の数（それ以外は 0） */
+  overwritten: number
   /** 反映で手元の内容が変わる（リモートから取り込むものがある） */
   changesLocal: boolean
   baseSha: string
@@ -214,7 +225,8 @@ function mergeMetadata(
  */
 export async function analyzeConflictMerge(
   staleResult: StaleCheckResult | undefined,
-  settings: Settings
+  settings: Settings,
+  options: AnalyzeOptions = {}
 ): Promise<MergeAnalysis> {
   // 通信が返らないまま Push preflight のロックが解けない経路を作らない: 上限で打ち切り、
   // fetch 側が abort に応じない場合も race で必ず抜ける
@@ -227,7 +239,7 @@ export async function analyzeConflictMerge(
     }, MERGE_COMPARE_TIMEOUT_MS)
   })
   try {
-    return await Promise.race([analyze(staleResult, settings, controller.signal), timeout])
+    return await Promise.race([analyze(staleResult, settings, controller.signal, options), timeout])
   } finally {
     clearTimeout(timer)
   }
@@ -236,8 +248,10 @@ export async function analyzeConflictMerge(
 async function analyze(
   staleResult: StaleCheckResult | undefined,
   settings: Settings,
-  signal: AbortSignal
+  signal: AbortSignal,
+  options: AnalyzeOptions
 ): Promise<MergeAnalysis> {
+  const preferRemote = options.preferRemote === true
   // 比べる2つのコミット。stale ならリモート HEAD と最後に同期したコミット、
   // up_to_date（起動時の未 Push 確認など、リモートは進んでいないがローカルに変更がある）なら
   // 両方とも最後に同期したコミット（＝ローカルの変更だけが取り込まれる）
@@ -321,10 +335,13 @@ async function analyze(
       return { status: 'unavailable', reason: snapshotReason(remote.reason, 'remote') }
     }
 
-    const homeResult = mergeWorld(base.home, local.home, remote.home)
+    // preferRemote: 衝突した項目だけリモートの状態にした結果にする（衝突は返さない）
+    const mergeOne = (b: WorldSnapshot, l: WorldSnapshot, r: WorldSnapshot) =>
+      preferRemote ? mergeWorldPreferRemote(b, l, r) : mergeWorld(b, l, r)
+    const homeResult = mergeOne(base.home, local.home, remote.home)
     const archiveResult =
       local.archive && base.archive && remote.archive
-        ? mergeWorld(base.archive, local.archive, remote.archive)
+        ? mergeOne(base.archive, local.archive, remote.archive)
         : undefined
 
     const mergedMetadata = mergeMetadata(base.home.metadata, metadata.value, remote.home.metadata)
@@ -332,7 +349,8 @@ async function analyze(
       ...homeResult.conflicts.map((c) => ({ ...c, world: 'home' as const })),
       ...(archiveResult?.conflicts ?? []).map((c) => ({ ...c, world: 'archive' as const })),
     ]
-    if (mergedMetadata.priorityBadgeConflict) {
+    // preferRemote のとき mergedMetadata はリモートの値（衝突なら手元のバッジを採らない）
+    if (mergedMetadata.priorityBadgeConflict && !preferRemote) {
       conflicts.push({
         world: 'home',
         kind: 'attribute',
@@ -341,8 +359,17 @@ async function analyze(
         field: 'badge',
       })
     }
-    if (conflicts.length > 0 || !homeResult.merged) {
+    const overwritten = preferRemote
+      ? homeResult.conflicts.length +
+        (archiveResult?.conflicts.length ?? 0) +
+        (mergedMetadata.priorityBadgeConflict ? 1 : 0)
+      : 0
+    if (!preferRemote && (conflicts.length > 0 || !homeResult.merged)) {
       return { status: 'conflicts', conflicts }
+    }
+    // preferRemote でも解けない（リモート自身が構造不整合）。手元を残して中止する
+    if (!homeResult.merged || (archiveResult && !archiveResult.merged)) {
+      return { status: 'unavailable', reason: 'failed' }
     }
 
     const archiveMerged = archiveResult?.merged
@@ -354,6 +381,7 @@ async function analyze(
     return {
       status: 'mergeable',
       plan: {
+        overwritten,
         changesLocal,
         baseSha,
         remoteSha,

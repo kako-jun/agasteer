@@ -195,9 +195,17 @@ vi.mock('../app-state.svelte', () => ({
 // #321: 3方向マージの比較・反映。既定は「判定できない」（従来の3択だけが出る）
 const mergeMocks = vi.hoisted(() => ({
   analyzeConflictMerge: vi.fn(
-    async (): Promise<unknown> => ({ status: 'unavailable', reason: 'remoteStateUnknown' })
+    async (
+      _stale?: unknown,
+      _settings?: unknown,
+      _options?: { preferRemote?: boolean }
+    ): Promise<unknown> => ({ status: 'unavailable', reason: 'remoteStateUnknown' })
   ),
-  applyConflictMerge: vi.fn(async (): Promise<unknown> => ({ status: 'applied' })),
+  applyConflictMerge: vi.fn(
+    async (_plan?: unknown, _settings?: unknown): Promise<unknown> => ({
+      status: 'applied',
+    })
+  ),
 }))
 vi.mock('./conflict-merge', () => mergeMocks)
 
@@ -2381,9 +2389,12 @@ describe('競合時の自動マージ (#321)', () => {
     await vi.waitFor(() => expect(mocks.restoreStateFromUrl).toHaveBeenCalled())
   })
 
-  it('startup-dirty: 競合で Pull 上書きを選ぶとローカルは従来どおり消え、Pull が走る', async () => {
+  it('startup-dirty: 判定不能（全部上書きと伝えた）で Pull 上書きを選ぶとローカルは従来どおり消え、Pull が走る', async () => {
     appState.isPullCompleted = false
-    mergeMocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+    mergeMocks.analyzeConflictMerge.mockResolvedValue({
+      status: 'unavailable',
+      reason: 'baseUnavailable',
+    })
     mocks.choiceAsync.mockResolvedValue('pull')
     mocks.executePull.mockResolvedValue({
       success: false,
@@ -2401,6 +2412,129 @@ describe('競合時の自動マージ (#321)', () => {
     expect(mocks.clearAllData).toHaveBeenCalled()
     expect(mocks.executePull).toHaveBeenCalled()
     expect(onCancel).not.toHaveBeenCalled()
+  })
+
+  describe('pull-dirty で「Pull で上書き」: 比較できないときは従来どおり全部上書き（#360 T27 特性化）', () => {
+    const pullFailed = {
+      success: false,
+      message: 'github.networkError',
+      variant: 'error' as const,
+      notes: [],
+      leaves: [],
+      metadata: { version: 1, notes: {}, leaves: {}, pushCount: 0 },
+    }
+
+    it('キャッシュを消してリモートから取り直す（反映のための applyConflictMerge は呼ばない）', async () => {
+      mergeMocks.analyzeConflictMerge.mockResolvedValue({
+        status: 'unavailable',
+        reason: 'baseUnavailable',
+      })
+      mocks.choiceAsync.mockResolvedValue('pull')
+      mocks.createBackup.mockResolvedValue({ notes: [{ id: 'n' }], leaves: [] } as never)
+      mocks.executePull.mockResolvedValue(pullFailed)
+
+      await pullFromGitHub(false)
+
+      expect(mergeMocks.applyConflictMerge).not.toHaveBeenCalled()
+      expect(mocks.createBackup).toHaveBeenCalled()
+      expect(mocks.clearAllData).toHaveBeenCalled()
+      expect(mocks.executePull).toHaveBeenCalled()
+    })
+
+    it('比較できるときは衝突した範囲だけ反映し、キャッシュを消さず・取り直さない（pull-dirty / startup-dirty）', async () => {
+      for (const startup of [false, true]) {
+        vi.clearAllMocks()
+        appState.isPullCompleted = !startup
+        mergeMocks.analyzeConflictMerge.mockImplementation(
+          async (_s?: unknown, _set?: unknown, opts?: { preferRemote?: boolean }) =>
+            opts?.preferRemote
+              ? { status: 'mergeable', plan: { ...plan, overwritten: 1 } }
+              : conflicts
+        )
+        mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'applied' })
+        mocks.choiceAsync.mockResolvedValue('pull')
+
+        await pullFromGitHub(startup, vi.fn(), stale)
+
+        expect(mergeMocks.applyConflictMerge).toHaveBeenCalledExactlyOnceWith(
+          { ...plan, overwritten: 1 },
+          stores.settings.value
+        )
+        expect(mocks.clearAllData).not.toHaveBeenCalled()
+        expect(mocks.executePull).not.toHaveBeenCalled()
+        expect(appState.isPullCompleted).toBe(true)
+        expect(mocks.showPullToast).toHaveBeenCalledWith('modal.pullOverwriteDone', 'success')
+      }
+    })
+
+    it('実際の mergeWorldPreferRemote の収束まで通す: 衝突分と連動した項目だけがリモートになり、他の手元の変更は残る', async () => {
+      const { mergeWorldPreferRemote } = await import('../sync/three-way-merge')
+      const n = (id: string, name: string) => ({ id, name, order: 0 })
+      const l = (id: string, noteId: string, title: string, content: string, order = 0) => ({
+        id,
+        noteId,
+        title,
+        content,
+        updatedAt: 1,
+        order,
+      })
+      const base = {
+        notes: [n('n1', 'Work')],
+        leaves: [l('x', 'n1', 'X', 'a', 0), l('y', 'n1', 'Y', 'y0', 1), l('z', 'n1', 'Z', 'z0', 2)],
+      }
+      const local = JSON.parse(JSON.stringify(base))
+      local.leaves[0].content = 'L' // x: 双方が編集（衝突）
+      local.leaves[1].content = 'y local' // y: 手元だけの編集（残る）
+      local.leaves.push(l('mine', 'n1', 'Same', 'mine', 3)) // リモートの追加と同名（連動して消える）
+      const remote = JSON.parse(JSON.stringify(base))
+      remote.leaves[0].content = 'R'
+      remote.leaves.push(l('theirs', 'n1', 'Same', 'theirs', 3))
+
+      let applied: { merged: typeof base; overwritten: number } | undefined
+      mergeMocks.analyzeConflictMerge.mockImplementation(
+        async (_s?: unknown, _set?: unknown, opts?: { preferRemote?: boolean }) => {
+          if (!opts?.preferRemote) return conflicts
+          const r = mergeWorldPreferRemote(base, local, remote)
+          return {
+            status: 'mergeable',
+            plan: { ...plan, merged: r.merged, overwritten: r.conflicts.length },
+          }
+        }
+      )
+      mergeMocks.applyConflictMerge.mockImplementation(async (p: unknown) => {
+        const pl = p as { merged: typeof base; overwritten: number }
+        applied = { merged: pl.merged, overwritten: pl.overwritten }
+        return { status: 'applied' }
+      })
+      mocks.choiceAsync.mockResolvedValue('pull')
+
+      await pullFromGitHub(false)
+
+      const byId = new Map(applied?.merged.leaves.map((x) => [x.id, x]))
+      expect(byId.get('x')?.content).toBe('R')
+      expect(byId.get('y')?.content).toBe('y local')
+      expect(byId.get('theirs')?.content).toBe('theirs')
+      expect(byId.has('mine')).toBe(false)
+      expect(applied?.overwritten).toBe(2)
+      expect(mocks.clearAllData).not.toHaveBeenCalled()
+      expect(mocks.executePull).not.toHaveBeenCalled()
+    })
+
+    it('Pull が失敗したらバックアップ（Pull 前の手元）に戻す', async () => {
+      mergeMocks.analyzeConflictMerge.mockResolvedValue({
+        status: 'unavailable',
+        reason: 'baseUnavailable',
+      })
+      mocks.choiceAsync.mockResolvedValue('pull')
+      const backup = { notes: [{ id: 'n' }], leaves: [] }
+      mocks.createBackup.mockResolvedValue(backup as never)
+      mocks.restoreFromBackup.mockResolvedValue(undefined)
+      mocks.executePull.mockResolvedValue(pullFailed)
+
+      await pullFromGitHub(false)
+
+      expect(mocks.restoreFromBackup).toHaveBeenCalledWith(backup)
+    })
   })
 
   it('startup-dirty: 判定不能なら理由を出して従来の2択、キャンセルで onCancel', async () => {

@@ -121,7 +121,74 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
         : analysis,
     disablePush,
   })
-  if (choice === 'pull') return 'pull'
+  if (choice === 'pull') {
+    // 手元に未 Push の変更がある Pull の「Pull で上書き」だけは、衝突した範囲だけをリモートにする
+    // （#360 T27）。stale-push / push-hang の「Pull」は従来どおり pull を返し、続く Pull の
+    // pull-dirty のダイアログで同じ規則が効く
+    if (params.kind === 'pull-dirty' || params.kind === 'startup-dirty') {
+      // 全部上書きと伝えたのは、ダイアログ自体が判定不能（試行上限を除く）だったときだけ
+      const toldOverwriteAll =
+        analysis.status === 'unavailable' && analysis.reason !== 'keepsChanging'
+      return await overwriteConflictingOnly(params, toldOverwriteAll)
+    }
+    return 'pull'
+  }
   if (choice === 'push' && !disablePush) return 'push'
   return 'cancel'
+}
+
+/**
+ * 「Pull で上書き」（pull-dirty / startup-dirty）の中身（#360 T27）。
+ *
+ * ダイアログを出してから選ぶまでに時間がたつので、選んだ時点のリモートで3方向比較をやり直し、
+ * 衝突した項目だけをリモートの状態にして反映する（`merged`。手元のそれ以外の変更は dirty で残る）。
+ * 比較できない（基準が無い・手元が欠けうる・オフラインなど）ときは、衝突箇所が分からないので
+ * 従来どおり `pull`（呼び出し側が全部上書きの Pull をする）。ただしそれは、ダイアログが判定不能で
+ * 「全部上書き」と伝えていた（`toldOverwriteAll`）ときだけ。衝突した範囲だけと伝えていたのに
+ * 比べ直しで判定できなくなったときは、全部上書きに落とさず `mergeFailed`（手元を残す）。
+ * 反映に失敗した・変わり続けたときは `mergeFailed`（何も進めない。手元は残る）。全部上書きには落とさない。
+ */
+async function overwriteConflictingOnly(
+  params: ResolveConflictParams,
+  toldOverwriteAll: boolean
+): Promise<ConflictResolution> {
+  const $_ = get(_)
+  let staleResult = await executeStaleCheck(params.settings, lastKnownCommitSha.value)
+  for (let i = 0; i < MERGE_MAX_AUTO_ATTEMPTS; i++) {
+    const analysis = await analyzeConflictMerge(staleResult, params.settings, {
+      preferRemote: true,
+    })
+    if (analysis.status !== 'mergeable') {
+      // 全部上書きと伝えていたなら従来どおり。衝突した範囲だけと伝えた（または伝えていない）のに
+      // 比べ直しで判定できなくなったら、黙って全部上書きにせず、手元を残して中止する
+      if (toldOverwriteAll) return 'pull'
+      showPullToast($_('modal.pullOverwriteUnavailable'), 'error')
+      return 'mergeFailed'
+    }
+    const applied = await applyConflictMerge(analysis.plan, params.settings)
+    recordDiag('auto-merge', { dialogKind: params.kind, result: applied.status })
+    if (applied.status === 'applied') {
+      lastNotifiedFailure = null
+      if (analysis.plan.overwritten > 0) {
+        showPullToast(
+          $_('modal.pullOverwriteDone', { values: { count: analysis.plan.overwritten } }),
+          'success'
+        )
+      } else if (analysis.plan.changesLocal) {
+        // 比べ直したら重なりが無かった（並び順だけの食い違いは衝突に数えない）
+        showPullToast($_('modal.pullOverwriteNoOverlap'), 'success')
+      }
+      return 'merged'
+    }
+    if (applied.status === 'failed') {
+      showPullToast(
+        $_(applied.reason === 'save' ? 'modal.mergeSaveFailed' : 'modal.mergeApplyFailed'),
+        'error'
+      )
+      return 'mergeFailed'
+    }
+    staleResult = await executeStaleCheck(params.settings, lastKnownCommitSha.value)
+  }
+  showPullToast($_('modal.mergeApplyFailed'), 'error')
+  return 'mergeFailed'
 }

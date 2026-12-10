@@ -508,3 +508,63 @@ describe('#321: 3方向比較の結果の表示', () => {
     )
   })
 })
+
+// #360 T27: 「Pull で上書き」の範囲を本文で伝える
+describe('#360 T27: 「Pull で上書き」の範囲の説明', () => {
+  const staleResult: StaleCheckResult = {
+    status: 'stale',
+    localCommitSha: 'aaaaaaaabb',
+    remoteCommitSha: 'ccccccccdd',
+  }
+  const show = async (kind: 'stale-push' | 'pull-dirty' | 'startup-dirty', merge: unknown) => {
+    mocks.choiceAsync.mockClear()
+    await showConflictDialog({
+      kind,
+      staleResult,
+      localPushCount: 1,
+      settings,
+      merge,
+      disablePush: kind === 'startup-dirty',
+    } as never)
+    return mocks.choiceAsync.mock.calls[0][0] as string
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 7 })
+    mocks.choiceAsync.mockResolvedValue('cancel')
+  })
+
+  it.each(['pull-dirty', 'startup-dirty'] as const)(
+    '%s: 競合を見せているときは「重なった箇所だけ」リモートになると添える',
+    async (kind) => {
+      const body = await show(kind, { status: 'conflicts', conflicts: [] })
+      expect(body).toContain('modal.pullKeepsRest')
+      expect(body).not.toContain('modal.pullOverwritesAll')
+    }
+  )
+
+  it.each(['pull-dirty', 'startup-dirty'] as const)(
+    '%s: 判定不能のときは「手元の変更はすべて」リモートになると添える',
+    async (kind) => {
+      const body = await show(kind, { status: 'unavailable', reason: 'timeout' })
+      expect(body).toContain('modal.pullOverwritesAll')
+      expect(body).not.toContain('modal.pullKeepsRest')
+    }
+  )
+
+  it.each(['pull-dirty', 'startup-dirty'] as const)(
+    '%s: 試行上限（keepsChanging）のときは、全部上書きとも重なった箇所だけとも言わない',
+    async (kind) => {
+      const body = await show(kind, { status: 'unavailable', reason: 'keepsChanging' })
+      expect(body).not.toContain('modal.pullOverwritesAll')
+      expect(body).not.toContain('modal.pullKeepsRest')
+    }
+  )
+
+  it('stale-push には添えない（1回目のダイアログは変えない）', async () => {
+    const body = await show('stale-push', { status: 'conflicts', conflicts: [] })
+    expect(body).not.toContain('modal.pullKeepsRest')
+    expect(body).not.toContain('modal.pullOverwritesAll')
+  })
+})
