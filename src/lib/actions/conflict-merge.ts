@@ -19,6 +19,7 @@ import {
   archiveNotes,
   archiveLeaves,
   archiveMetadata,
+  isStructureDirty,
   isArchiveLoaded,
   lastKnownCommitSha,
   lastPulledPushCount,
@@ -48,6 +49,7 @@ import { calculateGitBlobSha } from '../api/github/sha'
 import { isLeafSaveable, isNoteSaveable, PRIORITY_LEAF_ID, PRIORITY_LEAF_NAME } from '../utils'
 import {
   mergeWorld,
+  worldOrderDiffers,
   sameWorldContent,
   type MergeConflict,
   type WorldSnapshot,
@@ -521,6 +523,14 @@ export async function applyConflictMerge(
   lastPulledPushCount.value = plan.home.remote.metadata.pushCount
   isStale.value = false
   refreshDirtyState()
+  // 並べ替えだけの違いは dirty の差分に出ず、refreshDirtyState が isStructureDirty を下ろす。
+  // 手元の並びをマージで残したのにリモートと違うなら、Push されるよう印を付け直す（#360 T13）
+  if (
+    worldOrderDiffers(plan.home.merged, plan.home.remote) ||
+    (plan.archive && worldOrderDiffers(plan.archive.merged, plan.archive.remote))
+  ) {
+    isStructureDirty.value = true
+  }
   // マージ結果の保存を待つ間に、背景化・離脱時の保存（#325）や自動保存が反映前のメモリを書いて
   // いることがある。そのままだと SHA だけ進んで中身が古くなり、次の比較でリモートの変更を
   // 手元の巻き戻しと扱うので、書き換えた後のメモリを最後に書く（ここから先の保存は新しい内容になる）
