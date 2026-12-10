@@ -195,7 +195,11 @@ vi.mock('../app-state.svelte', () => ({
 // #321: 3方向マージの比較・反映。既定は「判定できない」（従来の3択だけが出る）
 const mergeMocks = vi.hoisted(() => ({
   analyzeConflictMerge: vi.fn(
-    async (): Promise<unknown> => ({ status: 'unavailable', reason: 'remoteStateUnknown' })
+    async (
+      _stale?: unknown,
+      _settings?: unknown,
+      _options?: { preferRemote?: boolean }
+    ): Promise<unknown> => ({ status: 'unavailable', reason: 'remoteStateUnknown' })
   ),
   applyConflictMerge: vi.fn(async (): Promise<unknown> => ({ status: 'applied' })),
 }))
@@ -2337,7 +2341,7 @@ describe('競合時の自動マージ (#321)', () => {
         vi.clearAllMocks()
         appState.isPullCompleted = !startup
         mergeMocks.analyzeConflictMerge.mockImplementation(
-          async (_s: unknown, _set: unknown, opts?: { preferRemote?: boolean }) =>
+          async (_s?: unknown, _set?: unknown, opts?: { preferRemote?: boolean }) =>
             opts?.preferRemote
               ? { status: 'mergeable', plan: { ...plan, overwritten: 1 } }
               : conflicts
