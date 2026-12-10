@@ -224,6 +224,18 @@ describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => 
     expect(await run('startup-dirty')).toBe('cancel')
   })
 
+  // #360 T27 特性化: いまは「Pull で上書き」が比較をやり直さず、そのまま全部上書きの Pull に進む
+  it.each(['pull-dirty', 'startup-dirty'] as const)(
+    '%s: 競合で Pull 上書きを選ぶと、比較し直さず pull を返す（全部上書き）',
+    async (kind) => {
+      mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+      mocks.choiceAsync.mockResolvedValueOnce('pull')
+      expect(await run(kind)).toBe('pull')
+      expect(mocks.analyzeConflictMerge).toHaveBeenCalledTimes(1)
+      expect(mocks.applyConflictMerge).not.toHaveBeenCalled()
+    }
+  )
+
   it('isResolvingConflict は解決中だけ true（例外で終わっても戻る）', async () => {
     mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
     let finish: (v: string) => void = () => {}

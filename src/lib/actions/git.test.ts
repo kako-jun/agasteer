@@ -2305,6 +2305,50 @@ describe('競合時の自動マージ (#321)', () => {
     expect(onCancel).not.toHaveBeenCalled()
   })
 
+  describe('pull-dirty で「Pull で上書き」: 比較できないときは従来どおり全部上書き（#360 T27 特性化）', () => {
+    const pullFailed = {
+      success: false,
+      message: 'github.networkError',
+      variant: 'error' as const,
+      notes: [],
+      leaves: [],
+      metadata: { version: 1, notes: {}, leaves: {}, pushCount: 0 },
+    }
+
+    it('キャッシュを消してリモートから取り直す（反映のための applyConflictMerge は呼ばない）', async () => {
+      mergeMocks.analyzeConflictMerge.mockResolvedValue({
+        status: 'unavailable',
+        reason: 'baseUnavailable',
+      })
+      mocks.choiceAsync.mockResolvedValue('pull')
+      mocks.createBackup.mockResolvedValue({ notes: [{ id: 'n' }], leaves: [] } as never)
+      mocks.executePull.mockResolvedValue(pullFailed)
+
+      await pullFromGitHub(false)
+
+      expect(mergeMocks.applyConflictMerge).not.toHaveBeenCalled()
+      expect(mocks.createBackup).toHaveBeenCalled()
+      expect(mocks.clearAllData).toHaveBeenCalled()
+      expect(mocks.executePull).toHaveBeenCalled()
+    })
+
+    it('Pull が失敗したらバックアップ（Pull 前の手元）に戻す', async () => {
+      mergeMocks.analyzeConflictMerge.mockResolvedValue({
+        status: 'unavailable',
+        reason: 'baseUnavailable',
+      })
+      mocks.choiceAsync.mockResolvedValue('pull')
+      const backup = { notes: [{ id: 'n' }], leaves: [] }
+      mocks.createBackup.mockResolvedValue(backup as never)
+      mocks.restoreFromBackup.mockResolvedValue(undefined)
+      mocks.executePull.mockResolvedValue(pullFailed)
+
+      await pullFromGitHub(false)
+
+      expect(mocks.restoreFromBackup).toHaveBeenCalledWith(backup)
+    })
+  })
+
   it('startup-dirty: 判定不能なら理由を出して従来の2択、キャンセルで onCancel', async () => {
     mergeMocks.analyzeConflictMerge.mockResolvedValue({
       status: 'unavailable',
