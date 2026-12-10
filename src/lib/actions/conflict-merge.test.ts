@@ -992,14 +992,9 @@ describe('反映中のキャッシュの記録', () => {
   })
 })
 
-describe('並べ替えだけの違いと isStructureDirty（特性化・#360 T13 の前の挙動）', () => {
-  it('手元が並べ替えただけで、リモートが別リーフの本文だけを変えても、反映後に isStructureDirty は立たない（並べ替えが消える穴）', async () => {
-    const local = baseWorld()
-    local.leaves[0].order = 1
-    local.leaves[1].order = 0
+describe('並べ替えだけの違いと isStructureDirty（#360 T13）', () => {
+  async function run(local: ReturnType<typeof baseWorld>, remote: ReturnType<typeof baseWorld>) {
     setLocal(local)
-    const remote = baseWorld()
-    remote.leaves[1].content = 'memo2'
     remote.metadata = meta(4)
     mocks.fetchCommitSnapshot.mockImplementation(async (_s: unknown, sha: string) =>
       sha === 'base-sha' ? snapshot('base-sha', baseWorld()) : snapshot('remote-sha', remote)
@@ -1008,6 +1003,26 @@ describe('並べ替えだけの違いと isStructureDirty（特性化・#360 T13
     const analysis = await analyzeConflictMerge(stale, settings)
     if (analysis.status !== 'mergeable') throw new Error('expected mergeable')
     expect(await applyConflictMerge(analysis.plan, settings)).toEqual({ status: 'applied' })
+  }
+  const reordered = () => {
+    const w = baseWorld()
+    w.leaves[0].order = 1
+    w.leaves[1].order = 0
+    return w
+  }
+
+  it('手元が並べ替えただけ、リモートが別リーフの本文だけ → 手元の順が残り isStructureDirty が立つ', async () => {
+    const remote = baseWorld()
+    remote.leaves[1].content = 'memo2'
+    await run(reordered(), remote)
+    expect(stores.leaves.value.map((l) => l.id)).toEqual(['b', 'a'])
+    expect(stores.isStructureDirty.value).toBe(true)
+  })
+
+  it('手元が並べ替えていなければ isStructureDirty は立たない', async () => {
+    const remote = baseWorld()
+    remote.leaves[1].content = 'memo2'
+    await run(baseWorld(), remote)
     expect(stores.isStructureDirty.value).toBe(false)
   })
 })

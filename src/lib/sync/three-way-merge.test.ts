@@ -6,6 +6,7 @@ import {
   mergeText,
   mergeWorld,
   sameWorldContent,
+  worldOrderDiffers,
   type WorldSnapshot,
 } from './three-way-merge'
 
@@ -255,14 +256,17 @@ describe('mergeWorld', () => {
     expect(result.conflicts).toEqual([{ kind: 'structure', target: 'leaf', path: 'Home/Added' }])
   })
 
-  it('並び順だけの食い違いは競合にせずリモートを採る', () => {
+  it('並び順だけの食い違いは競合にせず、手元が並べ替えていれば手元の順を採る', () => {
     const local = clone(base)
     local.leaves[0].order = 5
     const remote = clone(base)
     remote.leaves[0].order = 9
     const result = mergeWorld(base, local, remote)
     expect(result.conflicts).toEqual([])
-    expect(result.merged!.leaves.find((l) => l.id === 'a')?.order).toBe(9)
+    // 手元が a を b の後ろへ → 手元の順（b, a）を 0 から振り直す
+    const inN1 = result.merged!.leaves.filter((l) => l.noteId === 'n1')
+    expect(inN1.map((l) => l.id)).toEqual(['b', 'a'])
+    expect(inN1.map((l) => l.order)).toEqual([0, 1])
   })
 
   it('本文がリモートと同じときだけ blobSha を引き継ぐ', () => {
@@ -368,18 +372,140 @@ describe('mergeWorld: Push の実パスでの同名衝突 (M1)', () => {
   })
 })
 
-describe('mergeWorld: 並び順の食い違い（特性化・#360 T13 の前の挙動）', () => {
-  const n = (id: string, order: number) => note(id, id.toUpperCase(), { order })
+describe('mergeWorld: 並び順は手元が優先（#360 T13）', () => {
+  const n = (id: string, order: number, extra: Partial<Note> = {}) =>
+    note(id, id.toUpperCase(), { order, ...extra })
+  const lf = (id: string, noteId: string, order: number, extra: Partial<Leaf> = {}) =>
+    leaf(id, noteId, id.toUpperCase(), '', { order, ...extra })
   const base: WorldSnapshot = { notes: [n('a', 0), n('b', 1), n('c', 2)], leaves: [] }
-  const ordersOf = (w: WorldSnapshot | null) =>
-    Object.fromEntries(w!.notes.map((x) => [x.id, x.order]))
+  const idsOf = (xs: { id: string }[]) => xs.map((x) => x.id)
+  const ordersOf = (xs: { order: number }[]) => xs.map((x) => x.order)
 
-  it('基準 A0 B1 C2、手元 B0 A1 C2、リモート A0 C1 B2 → 項目ごとの選び方で A1 C1 B2', () => {
+  it('基準 A0 B1 C2、手元 B0 A1 C2、リモート A0 C1 B2 → 手元の順 B A C を 0,1,2 で', () => {
     const local: WorldSnapshot = { notes: [n('a', 1), n('b', 0), n('c', 2)], leaves: [] }
     const remote: WorldSnapshot = { notes: [n('a', 0), n('b', 2), n('c', 1)], leaves: [] }
     const result = mergeWorld(base, local, remote)
     expect(result.conflicts).toEqual([])
-    expect(ordersOf(result.merged)).toEqual({ a: 1, c: 1, b: 2 })
+    expect(idsOf(result.merged!.notes)).toEqual(['b', 'a', 'c'])
+    expect(ordersOf(result.merged!.notes)).toEqual([0, 1, 2])
+  })
+
+  it('手元が並べ替えていなければリモートの順', () => {
+    const remote: WorldSnapshot = { notes: [n('a', 0), n('b', 2), n('c', 1)], leaves: [] }
+    const result = mergeWorld(base, base, remote)
+    expect(idsOf(result.merged!.notes)).toEqual(['a', 'c', 'b'])
+    expect(ordersOf(result.merged!.notes)).toEqual([0, 1, 2])
+  })
+
+  it('手元が並べ替え、リモートが同じ親にノートを追加 → 手元の順の末尾に足す', () => {
+    const local: WorldSnapshot = { notes: [n('a', 1), n('b', 0), n('c', 2)], leaves: [] }
+    const remote: WorldSnapshot = {
+      notes: [n('d', 0), n('a', 1), n('b', 2), n('c', 3), n('e', 4)],
+      leaves: [],
+    }
+    const result = mergeWorld(base, local, remote)
+    expect(idsOf(result.merged!.notes)).toEqual(['b', 'a', 'c', 'd', 'e'])
+    expect(ordersOf(result.merged!.notes)).toEqual([0, 1, 2, 3, 4])
+  })
+
+  it('手元は削除だけ（詰め直しで値が変わる）、リモートが並べ替え → リモートの順', () => {
+    const local: WorldSnapshot = { notes: [n('b', 0), n('c', 1)], leaves: [] }
+    const remote: WorldSnapshot = { notes: [n('a', 0), n('b', 2), n('c', 1)], leaves: [] }
+    const result = mergeWorld(base, local, remote)
+    // a は手元で削除（未編集）→ 削除を採る。b, c はリモートの順
+    expect(result.conflicts).toEqual([])
+    expect(idsOf(result.merged!.notes)).toEqual(['c', 'b'])
+  })
+
+  it('リーフ: リモートでこの親へ移されたリーフは末尾、手元でこの親から出したリーフは並びに出ない', () => {
+    const notes = [n('p', 0), n('q', 1)]
+    const baseW: WorldSnapshot = {
+      notes,
+      leaves: [lf('x', 'p', 0), lf('y', 'p', 1), lf('z', 'p', 2), lf('w', 'q', 0)],
+    }
+    // 手元: z を q へ移し、x と y を入れ替え
+    const local: WorldSnapshot = {
+      notes,
+      leaves: [lf('x', 'p', 1), lf('y', 'p', 0), lf('z', 'q', 1), lf('w', 'q', 0)],
+    }
+    // リモート: w を p へ移す
+    const remote: WorldSnapshot = {
+      notes,
+      leaves: [lf('x', 'p', 0), lf('y', 'p', 1), lf('z', 'p', 2), lf('w', 'p', 3)],
+    }
+    const result = mergeWorld(baseW, local, remote)
+    expect(result.conflicts).toEqual([])
+    const inP = result.merged!.leaves.filter((l) => l.noteId === 'p')
+    expect(idsOf(inP)).toEqual(['y', 'x', 'w'])
+    expect(ordersOf(inP)).toEqual([0, 1, 2])
+    const inQ = result.merged!.leaves.filter((l) => l.noteId === 'q')
+    expect(inQ.map((l) => l.id)).toEqual(['z'])
+  })
+
+  it('別の親は独立に決める（片方の親だけ手元が並べ替え）', () => {
+    const notes = [n('p', 0), n('q', 1)]
+    const baseW: WorldSnapshot = {
+      notes,
+      leaves: [lf('x', 'p', 0), lf('y', 'p', 1), lf('u', 'q', 0), lf('v', 'q', 1)],
+    }
+    const local: WorldSnapshot = {
+      notes,
+      leaves: [lf('x', 'p', 1), lf('y', 'p', 0), lf('u', 'q', 0), lf('v', 'q', 1)],
+    }
+    const remote: WorldSnapshot = {
+      notes,
+      leaves: [lf('x', 'p', 0), lf('y', 'p', 1), lf('u', 'q', 1), lf('v', 'q', 0)],
+    }
+    const result = mergeWorld(baseW, local, remote)
+    const seq = (id: string) =>
+      idsOf(result.merged!.leaves.filter((l) => l.noteId === id).sort((a, b) => a.order - b.order))
+    expect(seq('p')).toEqual(['y', 'x']) // 手元
+    expect(seq('q')).toEqual(['v', 'u']) // リモート
+  })
+
+  it('同順位（全て order 0）の基準でも、手元が並べ替えていれば手元の順', () => {
+    const baseW: WorldSnapshot = { notes: [n('a', 0), n('b', 0)], leaves: [] }
+    const local: WorldSnapshot = { notes: [n('a', 1), n('b', 0)], leaves: [] }
+    const remote: WorldSnapshot = { notes: [n('a', 0), n('b', 0), n('c', 0)], leaves: [] }
+    const result = mergeWorld(baseW, local, remote)
+    expect(idsOf(result.merged!.notes)).toEqual(['b', 'a', 'c'])
+    expect(ordersOf(result.merged!.notes)).toEqual([0, 1, 2])
+  })
+
+  it('空・1件でも壊れない', () => {
+    const empty: WorldSnapshot = { notes: [], leaves: [] }
+    expect(mergeWorld(empty, empty, empty).merged).toEqual(empty)
+    const one: WorldSnapshot = { notes: [n('a', 0)], leaves: [] }
+    const result = mergeWorld(one, one, { notes: [n('a', 0), n('b', 1)], leaves: [] })
+    expect(idsOf(result.merged!.notes)).toEqual(['a', 'b'])
+  })
+
+  it('並びが変わっても本文・名前の競合の規則は変わらない', () => {
+    const baseW: WorldSnapshot = {
+      notes: [n('p', 0)],
+      leaves: [lf('x', 'p', 0, { content: 'a' }), lf('y', 'p', 1)],
+    }
+    const local: WorldSnapshot = {
+      notes: [n('p', 0)],
+      leaves: [lf('x', 'p', 1, { content: 'L' }), lf('y', 'p', 0)],
+    }
+    const remote: WorldSnapshot = {
+      notes: [n('p', 0)],
+      leaves: [lf('x', 'p', 0, { content: 'R' }), lf('y', 'p', 1)],
+    }
+    const result = mergeWorld(baseW, local, remote)
+    expect(result.merged).toBeNull()
+    expect(result.conflicts.map((c) => c.kind)).toEqual(['content'])
+  })
+})
+
+describe('worldOrderDiffers', () => {
+  const n = (id: string, order: number) => note(id, id, { order })
+  it('同じ並びなら false、入れ替わっていれば true、片側にしかない項目は無視', () => {
+    const a: WorldSnapshot = { notes: [n('a', 0), n('b', 1)], leaves: [] }
+    expect(worldOrderDiffers(a, { notes: [n('a', 5), n('b', 9)], leaves: [] })).toBe(false)
+    expect(worldOrderDiffers(a, { notes: [n('a', 1), n('b', 0)], leaves: [] })).toBe(true)
+    expect(worldOrderDiffers(a, { notes: [n('b', 0), n('z', 1)], leaves: [] })).toBe(false)
   })
 })
 
