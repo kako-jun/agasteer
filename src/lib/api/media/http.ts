@@ -1,18 +1,11 @@
 /**
- * メディア同期層の HTTP ヘルパ（タイムアウト付き fetch・本文読み・認証ヘッダ）
+ * メディア同期層の HTTP ヘルパ（タイムアウト付き fetch・本文読み）
  *
  * media.ts / media-library.ts / history.ts が共用する。
  * 閾値は timeouts.ts（純粋層）に集約している。
  */
 
-import type { Settings } from '../../types'
-import { createHostingProvider } from '../hosting'
 import { MEDIA_API_TIMEOUT_MS } from './timeouts'
-
-/** ホスティング API の認証ヘッダ（#360: provider に委譲） */
-export function authHeaders(settings: Settings): Record<string, string> {
-  return createHostingProvider(settings).authHeaders()
-}
 
 /**
  * AbortController によるタイムアウト付き fetch。

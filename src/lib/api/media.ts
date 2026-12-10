@@ -100,7 +100,7 @@ export {
   raceWithTimeout,
   boundIdb,
 } from './media/timeouts'
-export { authHeaders, fetchWithTimeout, readJsonWithTimeout } from './media/http'
+export { fetchWithTimeout, readJsonWithTimeout } from './media/http'
 export { collapseMediaHistory, extractMutationCommit } from './media/history'
 
 // ============================================
