@@ -118,6 +118,26 @@ describe('tryRescueStalePush (#235)', () => {
   })
 })
 
+describe('applyStaleResult: 一度も同期していない stale (#360 T38)', () => {
+  const NEVER: StaleCheckResult = {
+    status: 'stale',
+    remoteCommitSha: 'remote-sha',
+    localCommitSha: null,
+  }
+
+  it('クリーンなら自動 Pull を予約する', () => {
+    stores.isDirty.value = false
+    expect(applyStaleResult(NEVER, 'test')).toBe('stale-auto-pull')
+    expect(shouldAutoPull.value).toBe(true)
+  })
+
+  it('変更があれば赤バッジ（stale-dirty）', () => {
+    stores.isDirty.value = true
+    expect(applyStaleResult(NEVER, 'test')).toBe('stale-dirty')
+    expect(stores.isStale.value).toBe(true)
+  })
+})
+
 describe('applyStaleResult（tryRescueStalePush 切り出し後の回帰確認 #235）', () => {
   it('stale + push-in-flight 期限内 → rescued', () => {
     mocks.getPushInFlightAt.mockReturnValue(Date.now() - 1000)

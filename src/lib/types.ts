@@ -2,6 +2,7 @@
  * 型定義
  * アプリケーション全体で使用される型を定義
  */
+import type { RateLimitInfo } from './api/github/rate-limit'
 
 export type UUID = string
 
@@ -137,6 +138,9 @@ export type FetchPushCountResult =
   | { status: 'auth_error' } // 認証エラー（401/403）
   | { status: 'network_error'; error?: unknown } // ネットワークエラー
 
+/** 失敗した段階（リポの取得 / ブランチ先頭の取得）。中止時のエラーコードの出し分けに使う（#360 T37） */
+export type HeadShaStage = 'repo' | 'ref'
+
 /**
  * リモートHEAD commit SHA取得の結果
  * stale検出用（pushCountではなくcommit SHAで比較）
@@ -145,8 +149,21 @@ export type FetchHeadShaResult =
   | { status: 'success'; commitSha: string }
   | { status: 'empty_repository' }
   | { status: 'settings_invalid' }
-  | { status: 'auth_error' }
-  | { status: 'network_error'; error?: unknown }
+  // #360 T37: httpStatus / rateLimitInfo は、判定不能で Push を中止するときに既存のエラー文言
+  // （トークン無効・リポ無し・レート制限）を出し分けるための情報。stale 判定そのものには使わない
+  | {
+      status: 'auth_error'
+      httpStatus?: number
+      rateLimitInfo?: RateLimitInfo
+      stage?: HeadShaStage
+    }
+  | {
+      status: 'network_error'
+      error?: unknown
+      httpStatus?: number
+      rateLimitInfo?: RateLimitInfo
+      stage?: HeadShaStage
+    }
 
 /**
  * Staleチェックの結果

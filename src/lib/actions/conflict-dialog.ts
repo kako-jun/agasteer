@@ -50,9 +50,11 @@ interface BaseParams {
  * `disablePush: true` のとき、ヘルパーは push ボタンを生成しないため
  * 戻り値は `'pull' | 'cancel' | null` に絞られる（型レベルで保証）。
  */
-export type ShowConflictDialogParams =
-  | (BaseParams & { kind: 'stale-push' | 'pull-dirty' | 'push-hang'; disablePush?: false })
-  | (BaseParams & { kind: 'startup-dirty'; disablePush: true })
+export type ShowConflictDialogParams = BaseParams & {
+  kind: ConflictDialogKind
+  /** startup-dirty は常に true。stale-push も、リモートの状態が取れないとき（#360 T37）は true */
+  disablePush?: boolean
+}
 
 interface DiagnosticValues extends Record<string, string | number> {
   localSha: string
@@ -106,7 +108,15 @@ async function buildDiagnostic(
   return $_('modal.staleEditDiagnostic', { values })
 }
 
+function isNeverSynced(staleResult: StaleCheckResult | undefined): boolean {
+  return staleResult?.status === 'stale' && staleResult.localCommitSha === null
+}
+
 function bodyKey(kind: ConflictDialogKind, staleResult: StaleCheckResult | undefined): string {
+  // #360 T38: 一度も同期していなければ、経路によらず「まず Pull」の案内にする（Push は出さない）
+  if ((kind === 'stale-push' || kind === 'push-hang') && isNeverSynced(staleResult)) {
+    return 'modal.neverSynced'
+  }
   switch (kind) {
     case 'stale-push':
       // #332 B: リモートが進んでいない（stale でない）のに出るのは、端末の内容が完全か分からないとき
@@ -120,6 +130,20 @@ function bodyKey(kind: ConflictDialogKind, staleResult: StaleCheckResult | undef
     default:
       return assertNever(kind)
   }
+}
+
+/** #360 T27: pull-dirty / startup-dirty の「Pull で上書き」が何を上書きするかの1文（先頭の改行つき） */
+function overwriteScopeNote(
+  kind: ConflictDialogKind,
+  merge: UnmergedAnalysis | undefined,
+  $_: (key: string) => string
+): string {
+  if (kind !== 'pull-dirty' && kind !== 'startup-dirty') return ''
+  if (merge?.status === 'conflicts') return '\n' + $_('modal.pullKeepsRest')
+  // 試行上限（keepsChanging）は、範囲を言い切れないので添えない
+  if (merge?.status === 'unavailable' && merge.reason === 'keepsChanging') return ''
+  if (merge?.status === 'unavailable') return '\n' + $_('modal.pullOverwritesAll')
+  return ''
 }
 
 type Translate = (key: string, options?: { values?: Record<string, unknown> }) => string
@@ -293,9 +317,7 @@ function buttonsFor(
 export function showConflictDialog(
   params: BaseParams & { kind: 'startup-dirty'; disablePush: true }
 ): Promise<Exclude<ConflictDialogChoice, 'push'>>
-export function showConflictDialog(
-  params: BaseParams & { kind: 'stale-push' | 'pull-dirty' | 'push-hang'; disablePush?: false }
-): Promise<ConflictDialogChoice>
+export function showConflictDialog(params: ShowConflictDialogParams): Promise<ConflictDialogChoice>
 export async function showConflictDialog(
   params: ShowConflictDialogParams
 ): Promise<ConflictDialogChoice> {
@@ -303,7 +325,11 @@ export async function showConflictDialog(
   const disablePush = params.disablePush === true
   const $_ = get(_)
 
-  const diagnostic = await buildDiagnostic(staleResult, settings, localPushCount, $_)
+  // #360 T38: 一度も同期していない（ローカルの SHA が null）ときは診断欄を出さない
+  // （「ローカル: null」は意味が無く、本文の neverSynced が状況を説明する）
+  const diagnostic = isNeverSynced(staleResult)
+    ? ''
+    : await buildDiagnostic(staleResult, settings, localPushCount, $_)
   // #321: 3方向比較の結果（マージ可能 / 競合の一覧 / 判定できない理由）
   const mergeInfo = params.merge ? describeMergeAnalysis(params.merge, $_) : undefined
   // 自動マージできない理由を先頭に置く。経路ごとの説明（Pull で失われる等）より先に、
@@ -311,6 +337,8 @@ export async function showConflictDialog(
   const body =
     (mergeInfo ? mergeInfo.summary + '\n\n' : '') +
     $_(bodyKey(kind, staleResult)) +
+    // #360 T27: 「Pull で上書き」の範囲。比較できたときは重なった箇所だけ、できなかったときは全部
+    overwriteScopeNote(kind, params.merge, $_) +
     // #332 B: 判定不能（check_failed）のときは、どの選択もネットワークが要ることを添える
     (kind === 'stale-push' && staleResult?.status === 'check_failed'
       ? '\n\n' + $_('modal.pushNeedsNetwork')
