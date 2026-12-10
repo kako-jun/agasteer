@@ -133,29 +133,42 @@ describe('fetchRemoteHeadSha', () => {
 
   it('maps repo 401/403 to auth_error', async () => {
     mock.on('GET', '/repos/owner/repo', { status: 403, json: {} })
-    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({ status: 'auth_error' })
+    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({
+      status: 'auth_error',
+      httpStatus: 403,
+    })
   })
 
   it('maps other repo failures to network_error', async () => {
     mock.on('GET', '/repos/owner/repo', { status: 500, json: {} })
-    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({ status: 'network_error' })
+    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({
+      status: 'network_error',
+      httpStatus: 500,
+    })
   })
 
-  // #360 T37: 判定結果の区別（今は HTTP ステータスを結果に載せない）
-  it('maps repo 404 to network_error (repo missing is not distinguished)', async () => {
+  // #360 T37: 中止時に既存の文言を出し分けるため、HTTP ステータスとレート制限を結果に載せる
+  it('maps repo 404 to network_error with httpStatus 404 (repo missing)', async () => {
     mock.on('GET', '/repos/owner/repo', { status: 404, json: {} })
-    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({ status: 'network_error' })
+    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({
+      status: 'network_error',
+      httpStatus: 404,
+    })
   })
 
-  it('maps repo 429 to network_error and 403 with rate-limit headers to auth_error', async () => {
+  it('carries rateLimitInfo for repo 429 and for 403 with rate-limit headers', async () => {
     mock.on('GET', '/repos/owner/repo', { status: 429, json: {} })
-    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({ status: 'network_error' })
+    const r429 = await fetchRemoteHeadSha(makeSettings())
+    expect(r429).toMatchObject({ status: 'network_error', httpStatus: 429 })
+    expect((r429 as any).rateLimitInfo.isRateLimited).toBe(true)
     mock.on('GET', '/repos/owner/repo', {
       status: 403,
       json: {},
       headers: { 'X-RateLimit-Remaining': '0' },
     })
-    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({ status: 'auth_error' })
+    const r403 = await fetchRemoteHeadSha(makeSettings())
+    expect(r403).toMatchObject({ status: 'auth_error', httpStatus: 403 })
+    expect((r403 as any).rateLimitInfo.isRateLimited).toBe(true)
   })
 
   it('maps ref 404/409 to empty_repository', async () => {
@@ -169,7 +182,10 @@ describe('fetchRemoteHeadSha', () => {
     mock
       .on('GET', '/repos/owner/repo', { json: { default_branch: 'main' } })
       .on('GET', '/git/ref/heads/main', { status: 401, json: {} })
-    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({ status: 'auth_error' })
+    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({
+      status: 'auth_error',
+      httpStatus: 401,
+    })
   })
 
   it('returns network_error (with error) when fetch throws', async () => {

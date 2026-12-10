@@ -277,6 +277,7 @@
     "pullStart": "Pulling...",
     "pullFailed": "Pull failed",
     "pushFailed": "Cannot save until initial pull completes",
+    "pushAbortedCheckFailed": "Push was cancelled because the remote state could not be checked. Please try again.",
     "noLeaves": "No leaves to save",
     "needInitialPullDownload": "Cannot download until the initial pull completes",
     "imageDownloaded": "Image downloaded",

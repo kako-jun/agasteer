@@ -145,8 +145,22 @@ export type FetchHeadShaResult =
   | { status: 'success'; commitSha: string }
   | { status: 'empty_repository' }
   | { status: 'settings_invalid' }
-  | { status: 'auth_error' }
-  | { status: 'network_error'; error?: unknown }
+  // #360 T37: httpStatus / rateLimitInfo は、判定不能で Push を中止するときに既存のエラー文言
+  // （トークン無効・リポ無し・レート制限）を出し分けるための情報。stale 判定そのものには使わない
+  | { status: 'auth_error'; httpStatus?: number; rateLimitInfo?: HeadShaRateLimitInfo }
+  | {
+      status: 'network_error'
+      error?: unknown
+      httpStatus?: number
+      rateLimitInfo?: HeadShaRateLimitInfo
+    }
+
+/** fetchRemoteHeadSha が結果に載せるレート制限の情報（レート制限のときだけ載る） */
+export interface HeadShaRateLimitInfo {
+  isRateLimited: boolean
+  resetTime?: Date
+  remainingSeconds?: number
+}
 
 /**
  * Staleチェックの結果

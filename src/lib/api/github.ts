@@ -1096,6 +1096,17 @@ export async function pullFromGitHub(
   }
 }
 
+/** #360 T37: fetchRemoteHeadSha の失敗結果に添える HTTP ステータスとレート制限情報 */
+function headShaFailureExtra(res: Response): {
+  httpStatus: number
+  rateLimitInfo?: RateLimitInfo
+} {
+  const rateLimitInfo = parseRateLimitResponse(res)
+  return rateLimitInfo.isRateLimited
+    ? { httpStatus: res.status, rateLimitInfo }
+    : { httpStatus: res.status }
+}
+
 /**
  * リモートHEADのcommit SHAを取得（Stale検出用）
  *
@@ -1119,8 +1130,11 @@ export async function fetchRemoteHeadSha(
     const repoReq = provider.getRepo(settings.repoName, { cache: 'no-store', ...abort })
     const repoRes = await fetch(repoReq.url, repoReq.init)
     if (!repoRes.ok) {
-      if (repoRes.status === 401 || repoRes.status === 403) return { status: 'auth_error' }
-      return { status: 'network_error' }
+      // #360 T37: 中止時の文言の出し分け用に、HTTP ステータスとレート制限を添える
+      const extra = headShaFailureExtra(repoRes)
+      if (repoRes.status === 401 || repoRes.status === 403)
+        return { status: 'auth_error', ...extra }
+      return { status: 'network_error', ...extra }
     }
     const repoData = await repoRes.json()
     const branch = repoData.default_branch || 'main'
@@ -1128,8 +1142,10 @@ export async function fetchRemoteHeadSha(
     const refReq = provider.getRef(settings.repoName, branch, { cache: 'no-store', ...abort })
     const refRes = await fetch(refReq.url, refReq.init)
     if (refRes.status === 404 || refRes.status === 409) return { status: 'empty_repository' }
-    if (refRes.status === 401 || refRes.status === 403) return { status: 'auth_error' }
-    if (!refRes.ok) return { status: 'network_error' }
+    if (refRes.status === 401 || refRes.status === 403) {
+      return { status: 'auth_error', ...headShaFailureExtra(refRes) }
+    }
+    if (!refRes.ok) return { status: 'network_error', ...headShaFailureExtra(refRes) }
 
     const refData = await refRes.json()
     return { status: 'success', commitSha: refData.object.sha }
