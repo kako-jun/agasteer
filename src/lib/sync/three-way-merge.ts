@@ -11,7 +11,9 @@
  * - ノート / リーフ単位のマージ（`mergeWorld`）: ID で対応づけ、追加・削除・属性変更・
  *   本文を個別に判定する。片側削除＋他方編集、名前・場所・バッジの相反変更、マージ後の
  *   同名衝突、削除されたノートへの追加・移動は競合。並び順（order）の食い違いは
- *   内容を失わないためリモート側を採る（競合にしない）。
+ *   競合にしない。リモートを取り込んだあとは手元の並びが優先される（#360 T13）:
+ *   親（ノート / リーフの所属ノート）ごとに、手元が基準から相対順を変えていれば手元の順を
+ *   採り、リモートで増えたものを末尾に足して 0 から振り直す。変えていなければリモートの順。
  */
 
 import type { Leaf, Note } from '../types'
@@ -382,7 +384,7 @@ export function mergeWorld(
         id,
         name: name.value,
         parentId: parentId.value,
-        // 並び順の相反はリモート側を採る（内容は失われない）
+        // 並び順の相反の既定はリモート側。手元が並べ替えた親は下の reconcileOrder が手元優先に直す
         order: order.conflict ? r.order : order.value,
         badgeIcon: badgeSource.badgeIcon,
         badgeColor: badgeSource.badgeColor,
@@ -536,6 +538,15 @@ export function mergeWorld(
     seenLeafPaths.add(key)
   }
 
+  if (conflicts.length === 0) {
+    // mergedNotes / mergedLeaves には local / remote の要素が参照のまま入っている。
+    // order を書き換える前に複製し、呼び出し元の base / local / remote（plan.home.remote 等）を壊さない
+    for (let i = 0; i < mergedNotes.length; i++) mergedNotes[i] = { ...mergedNotes[i] }
+    for (let i = 0; i < mergedLeaves.length; i++) mergedLeaves[i] = { ...mergedLeaves[i] }
+    reconcileOrder(mergedNotes, base.notes, local.notes, remote.notes, (n) => n.parentId ?? '')
+    reconcileOrder(mergedLeaves, base.leaves, local.leaves, remote.leaves, (l) => l.noteId)
+  }
+
   return {
     merged:
       conflicts.length === 0
@@ -546,6 +557,141 @@ export function mergeWorld(
         : null,
     conflicts,
   }
+}
+
+/**
+ * 親ごとの並び順を決め直す（#360 T13）。merged の order を書き換える。
+ *
+ * 親（parentOf の値）ごとに、基準と手元の両方でその親にある項目（マージ後も同じ親）の
+ * 相対順を比べる。値ではなく並びで比べるのは、削除の詰め直しを並べ替えと見なさないため。
+ * - 手元が並べ替えていない: 何もしない（項目ごとの選び方＝片側だけの変更はその側、のまま）
+ * - 手元が並べ替えた: 手元でその親にある項目を手元の順に、残り（リモートで増えた・移された）を
+ *   リモートの順で末尾に並べ、0 から振り直す（重複・欠番が出ない）
+ */
+function reconcileOrder<T extends { id: string; order: number }>(
+  merged: T[],
+  base: readonly T[],
+  local: readonly T[],
+  remote: readonly T[],
+  parentOf: (x: T) => string
+): void {
+  const baseMap = new Map(base.map((x) => [x.id, x]))
+  const localMap = new Map(local.map((x) => [x.id, x]))
+  const remoteMap = new Map(remote.map((x) => [x.id, x]))
+  const groups = new Map<string, T[]>()
+  for (const x of merged) {
+    const key = parentOf(x)
+    const g = groups.get(key)
+    if (g) g.push(x)
+    else groups.set(key, [x])
+  }
+  // order 昇順（同値は配列の順）に並べた ID 列
+  // 並べ替えたかの判定では同順位を ID で決める（配列の並びは保存の都合で変わりうる）。
+  // 結果を作るとき（byIndex）は、元から重複していた項目の表示順（配列順）を保つため配列の順にする
+  const sequence = (xs: readonly T[], ids: ReadonlySet<string>, byIndex = false) =>
+    xs
+      .map((x, i) => ({ x, i }))
+      .filter(({ x }) => ids.has(x.id))
+      .sort(
+        (a, b) =>
+          a.x.order - b.x.order ||
+          (byIndex ? a.i - b.i : a.x.id < b.x.id ? -1 : a.x.id > b.x.id ? 1 : 0)
+      )
+      .map(({ x }) => x.id)
+  for (const [key, group] of groups) {
+    const common = new Set(
+      group
+        .filter((x) => {
+          const b = baseMap.get(x.id)
+          const l = localMap.get(x.id)
+          return b && l && parentOf(b) === key && parentOf(l) === key
+        })
+        .map((x) => x.id)
+    )
+    const baseSeq = sequence(base, common)
+    const localSeq = sequence(local, common)
+    if (baseSeq.length === localSeq.length && baseSeq.every((id, i) => id === localSeq[i])) {
+      // 手元は並べ替えていない。ただし手元で追加した・別の親から移してきた項目があると、リモートの項目と
+      // order が重なりうる（追加・移動は末尾の値で、リモートの追加と同じ値になる）。
+      // 重なったときだけ、いまの並び（同値は手元の項目が先）のまま 0 から振り直す
+      const movedIn = group.some((x) => {
+        const b = baseMap.get(x.id)
+        const l = localMap.get(x.id)
+        // 手元で追加した項目、または別の親から移してきた項目
+        return l && parentOf(l) === key && (!b || parentOf(b) !== key)
+      })
+      if (movedIn && new Set(group.map((x) => x.order)).size !== group.length) {
+        group
+          .map((x, i) => ({ x, i }))
+          .sort((a, b) => a.x.order - b.x.order || a.i - b.i)
+          .forEach(({ x }, i) => {
+            x.order = i
+          })
+      }
+      continue
+    }
+
+    const byId = new Map(group.map((x) => [x.id, x]))
+    const inLocal = new Set(
+      group
+        .filter((x) => {
+          const l = localMap.get(x.id)
+          return l && parentOf(l) === key
+        })
+        .map((x) => x.id)
+    )
+    const rest = new Set(group.filter((x) => !inLocal.has(x.id)).map((x) => x.id))
+    const restSeq = group
+      .map((x, i) => ({ x, i, r: remoteMap.get(x.id) }))
+      .filter(({ x }) => rest.has(x.id))
+      .sort((a, b) => (a.r?.order ?? a.x.order) - (b.r?.order ?? b.x.order) || a.i - b.i)
+      .map(({ x }) => x.id)
+    const finalIds = [...sequence(local, inLocal, true), ...restSeq]
+    finalIds.forEach((id, i) => {
+      byId.get(id)!.order = i
+    })
+  }
+}
+
+/**
+ * マージ結果の並びがリモートと違うか（#360 T13）。親ごとに、双方にある項目の並びを比べる。
+ * 手元の並べ替えをマージで残したとき、Push が必要（dirty）かの判定に使う。
+ * 同順位は ID で決める。項目の親が違う（手元の移動がマージ結果に残っている）場合も、
+ * 親ごとの並びが変わるので true になる（移動自体も Push が要るため問題ない）。
+ */
+export function worldOrderDiffers(merged: WorldSnapshot, remote: WorldSnapshot): boolean {
+  const differs = <T extends { id: string; order: number }>(
+    m: readonly T[],
+    r: readonly T[],
+    parentOf: (x: T) => string
+  ) => {
+    const remoteIds = new Set(r.map((x) => x.id))
+    const mergedIds = new Set(m.map((x) => x.id))
+    const seq = (xs: readonly T[], other: ReadonlySet<string>) => {
+      const groups = new Map<string, string[]>()
+      xs.map((x, i) => ({ x, i }))
+        .filter(({ x }) => other.has(x.id))
+        .sort((a, b) => a.x.order - b.x.order || (a.x.id < b.x.id ? -1 : a.x.id > b.x.id ? 1 : 0))
+        .forEach(({ x }) => {
+          const k = parentOf(x)
+          const g = groups.get(k)
+          if (g) g.push(x.id)
+          else groups.set(k, [x.id])
+        })
+      return groups
+    }
+    const a = seq(m, remoteIds)
+    const b = seq(r, mergedIds)
+    for (const [k, ids] of a) {
+      const o = b.get(k) ?? []
+      if (ids.length !== o.length || ids.some((id, i) => id !== o[i])) return true
+    }
+    return false
+  }
+  return (
+    differs(merged.notes, remote.notes, (n) => n.parentId ?? '') ||
+    differs(merged.leaves, remote.leaves, (l) => l.noteId)
+  )
 }
 
 /** ローカル → リモート → base の出現順で ID を重複なく並べる */
