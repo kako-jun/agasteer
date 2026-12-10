@@ -60,7 +60,7 @@ SHA が null のまま Push まで届くのは、空のリポジトリを Pull �
 の `showConflictDialog({ kind, ... })` に集約した。`kind` は以下の4種類（`push-hang` は後述）:
 
 - `stale-push`: 手動 Push / auto-push 共通の stale 警告
-- `pull-dirty`: 通常時の Pull 直前 dirty 警告（3択）
+- `pull-dirty`: 通常時の Pull 直前 dirty 警告（3択）。「Pull でローカルを上書き」は衝突した項目（と連動する項目）だけをリモートにする（#360 T27、[push-pull.md](./push-pull.md#pull-で上書きは衝突した範囲だけをリモートに360-t27)）
 - `startup-dirty`: 起動時の Pull 直前 dirty 警告（`disablePush: true` で push first を無効化した2択）
 
 #321 以降、4種類すべてが共通の入口 `resolveConflict()`（`conflict-resolve.ts`）を通り、重ならなければ聞かずにマージし、3択ダイアログを出すときは競合の一覧か判定できない理由を同じ形で出す（[push-pull.md](./push-pull.md#競合時の3方向マージ321)）。

@@ -278,6 +278,157 @@ describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => 
     expect(await run('startup-dirty')).toBe('cancel')
   })
 
+  // #360 T27: 「Pull で上書き」は pull-dirty / startup-dirty だけ、衝突した最小範囲だけをリモートにする
+  describe('Pull で上書き: 衝突した範囲だけリモートに (#360 T27)', () => {
+    const DIRTY = ['pull-dirty', 'startup-dirty'] as const
+    const partialPlan = { remoteSha: 'remote-sha', changesLocal: true, overwritten: 2 }
+    const newer = { ...stale, remoteCommitSha: 'newer-sha' }
+
+    /** 1回目（ダイアログ前）は競合、「Pull で上書き」後の比較（preferRemote）は計画を返す */
+    function arrange(second: unknown = { status: 'mergeable', plan: partialPlan }) {
+      mocks.analyzeConflictMerge.mockImplementation(async (_s, _set, opts) =>
+        opts?.preferRemote ? second : conflicts
+      )
+      mocks.choiceAsync.mockResolvedValueOnce('pull')
+      mocks.executeStaleCheck.mockResolvedValue(newer)
+    }
+
+    it.each(DIRTY)(
+      '%s: 選んだ時点で比べ直し、反映して merged（全部上書きの Pull に進まない）',
+      async (kind) => {
+        arrange()
+        expect(await run(kind)).toBe('merged')
+        expect(mocks.executeStaleCheck).toHaveBeenCalledWith(settings, 'base-sha')
+        expect(mocks.analyzeConflictMerge).toHaveBeenLastCalledWith(newer, settings, {
+          preferRemote: true,
+        })
+        expect(mocks.applyConflictMerge).toHaveBeenCalledWith(partialPlan, settings)
+        expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('modal.pullOverwriteDone2', 'success')
+        expect(mocks.recordDiag).toHaveBeenCalledWith('auto-merge', {
+          dialogKind: kind,
+          result: 'applied',
+        })
+      }
+    )
+
+    it.each(DIRTY)(
+      '%s: 競合を見せたのに比べ直しで比較できなくなったら、全部上書きに落とさず mergeFailed（手元を残す）',
+      async (kind) => {
+        for (const reason of ['rateLimited', 'timeout', 'remoteUnavailable', 'failed']) {
+          vi.clearAllMocks()
+          arrange({ status: 'unavailable', reason })
+          expect(await run(kind)).toBe('mergeFailed')
+          expect(mocks.applyConflictMerge).not.toHaveBeenCalled()
+          expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(
+            'modal.pullOverwriteUnavailable',
+            'error'
+          )
+        }
+      }
+    )
+
+    it.each(DIRTY)(
+      '%s: 反映前に変わって比べ直したら比較できなくなった場合も、mergeFailed',
+      async (kind) => {
+        arrange()
+        mocks.analyzeConflictMerge.mockImplementation(async (_s, _set, opts) =>
+          opts?.preferRemote
+            ? mocks.analyzeConflictMerge.mock.calls.filter((c) => c[2]?.preferRemote).length === 1
+              ? { status: 'mergeable', plan: partialPlan }
+              : { status: 'unavailable', reason: 'rateLimited' }
+            : conflicts
+        )
+        mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'remote' })
+        expect(await run(kind)).toBe('mergeFailed')
+        expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(
+          'modal.pullOverwriteUnavailable',
+          'error'
+        )
+      }
+    )
+
+    it.each(DIRTY)(
+      '%s: ダイアログ自体が判定不能（全部上書きと伝えた）なら、比べ直しが判定不能でも pull（全部上書き）',
+      async (kind) => {
+        mocks.analyzeConflictMerge.mockResolvedValue({
+          status: 'unavailable',
+          reason: 'baseUnavailable',
+        })
+        mocks.choiceAsync.mockResolvedValueOnce('pull')
+        expect(await run(kind)).toBe('pull')
+        expect(mocks.applyConflictMerge).not.toHaveBeenCalled()
+        expect(mocks.toast).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each(DIRTY)(
+      '%s: 試行上限（keepsChanging）で出したダイアログからの選択も、比較不能なら全部上書きに落とさない',
+      async (kind) => {
+        changesForever()
+        mocks.executeStaleCheck.mockResolvedValue(stale)
+        let preferCalls = 0
+        mocks.analyzeConflictMerge.mockImplementation(async (_s, _set, opts) =>
+          opts?.preferRemote
+            ? ++preferCalls && { status: 'unavailable', reason: 'timeout' }
+            : mergeable
+        )
+        mocks.choiceAsync.mockResolvedValueOnce('pull')
+        expect(await run(kind)).toBe('mergeFailed')
+        expect(mocks.toast).toHaveBeenCalledWith('modal.pullOverwriteUnavailable', 'error')
+      }
+    )
+
+    it('比べ直したら重なりが無かった（overwritten=0。並び順だけの食い違いを含む）なら、その旨の通知', async () => {
+      arrange({ status: 'mergeable', plan: { ...partialPlan, overwritten: 0 } })
+      expect(await run('pull-dirty')).toBe('merged')
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('modal.pullOverwriteNoOverlap', 'success')
+    })
+
+    it('反映前にリモート/手元が変わったら、比べ直してもう一度反映する', async () => {
+      arrange()
+      mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'remote' })
+      expect(await run('pull-dirty')).toBe('merged')
+      expect(mocks.analyzeConflictMerge).toHaveBeenCalledTimes(3)
+      expect(mocks.executeStaleCheck).toHaveBeenCalledTimes(2)
+    })
+
+    it('変わり続けたら上限で止め、手元を消さずに mergeFailed', async () => {
+      arrange()
+      changesForever()
+      expect(await run('pull-dirty')).toBe('mergeFailed')
+      expect(mocks.applyConflictMerge).toHaveBeenCalledTimes(3)
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('modal.mergeApplyFailed', 'error')
+    })
+
+    it.each([
+      ['save', 'modal.mergeSaveFailed'],
+      ['remote', 'modal.mergeApplyFailed'],
+    ])('反映失敗(%s)は mergeFailed（全部上書きにはしない）', async (reason, message) => {
+      arrange()
+      mocks.applyConflictMerge.mockResolvedValue({ status: 'failed', reason })
+      expect(await run('pull-dirty')).toBe('mergeFailed')
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(message, 'error')
+    })
+
+    it.each(['stale-push', 'push-hang'] as const)(
+      '%s: 「Pull」は従来どおり（比べ直さず pull。2回目の pull-dirty のダイアログで効く）',
+      async (kind) => {
+        mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+        mocks.choiceAsync.mockResolvedValueOnce('pull')
+        expect(await run(kind)).toBe('pull')
+        expect(mocks.analyzeConflictMerge).toHaveBeenCalledTimes(1)
+        expect(mocks.applyConflictMerge).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each(DIRTY)('%s: キャンセル・push は従来どおり。比べ直さない', async (kind) => {
+      mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+      mocks.choiceAsync.mockResolvedValueOnce('cancel')
+      expect(await run(kind)).toBe('cancel')
+      expect(mocks.analyzeConflictMerge).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('isResolvingConflict は解決中だけ true（例外で終わっても戻る）', async () => {
     mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
     let finish: (v: string) => void = () => {}
