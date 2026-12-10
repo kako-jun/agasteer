@@ -136,6 +136,7 @@ describe('fetchRemoteHeadSha', () => {
     expect(await fetchRemoteHeadSha(makeSettings())).toEqual({
       status: 'auth_error',
       httpStatus: 403,
+      stage: 'repo',
     })
   })
 
@@ -144,6 +145,7 @@ describe('fetchRemoteHeadSha', () => {
     expect(await fetchRemoteHeadSha(makeSettings())).toEqual({
       status: 'network_error',
       httpStatus: 500,
+      stage: 'repo',
     })
   })
 
@@ -153,6 +155,7 @@ describe('fetchRemoteHeadSha', () => {
     expect(await fetchRemoteHeadSha(makeSettings())).toEqual({
       status: 'network_error',
       httpStatus: 404,
+      stage: 'repo',
     })
   })
 
@@ -185,6 +188,7 @@ describe('fetchRemoteHeadSha', () => {
     expect(await fetchRemoteHeadSha(makeSettings())).toEqual({
       status: 'auth_error',
       httpStatus: 401,
+      stage: 'ref',
     })
   })
 

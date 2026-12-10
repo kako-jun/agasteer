@@ -10,6 +10,7 @@ import type {
   Metadata,
   FetchPushCountResult,
   FetchHeadShaResult,
+  HeadShaStage,
 } from '../types'
 
 // ============================================
@@ -1097,14 +1098,18 @@ export async function pullFromGitHub(
 }
 
 /** #360 T37: fetchRemoteHeadSha の失敗結果に添える HTTP ステータスとレート制限情報 */
-function headShaFailureExtra(res: Response): {
+function headShaFailureExtra(
+  res: Response,
+  stage: HeadShaStage
+): {
   httpStatus: number
+  stage: HeadShaStage
   rateLimitInfo?: RateLimitInfo
 } {
   const rateLimitInfo = parseRateLimitResponse(res)
   return rateLimitInfo.isRateLimited
-    ? { httpStatus: res.status, rateLimitInfo }
-    : { httpStatus: res.status }
+    ? { httpStatus: res.status, stage, rateLimitInfo }
+    : { httpStatus: res.status, stage }
 }
 
 /**
@@ -1131,7 +1136,7 @@ export async function fetchRemoteHeadSha(
     const repoRes = await fetch(repoReq.url, repoReq.init)
     if (!repoRes.ok) {
       // #360 T37: 中止時の文言の出し分け用に、HTTP ステータスとレート制限を添える
-      const extra = headShaFailureExtra(repoRes)
+      const extra = headShaFailureExtra(repoRes, 'repo')
       if (repoRes.status === 401 || repoRes.status === 403)
         return { status: 'auth_error', ...extra }
       return { status: 'network_error', ...extra }
@@ -1143,9 +1148,9 @@ export async function fetchRemoteHeadSha(
     const refRes = await fetch(refReq.url, refReq.init)
     if (refRes.status === 404 || refRes.status === 409) return { status: 'empty_repository' }
     if (refRes.status === 401 || refRes.status === 403) {
-      return { status: 'auth_error', ...headShaFailureExtra(refRes) }
+      return { status: 'auth_error', ...headShaFailureExtra(refRes, 'ref') }
     }
-    if (!refRes.ok) return { status: 'network_error', ...headShaFailureExtra(refRes) }
+    if (!refRes.ok) return { status: 'network_error', ...headShaFailureExtra(refRes, 'ref') }
 
     const refData = await refRes.json()
     return { status: 'success', commitSha: refData.object.sha }

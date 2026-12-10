@@ -79,7 +79,7 @@ const mocks = vi.hoisted(() => ({
   executeStaleCheck: vi.fn(),
   fetchRemotePushCount: vi.fn(),
   testGitHubConnection: vi.fn(),
-  translateGitHubMessage: vi.fn((message: string) => message),
+  translateGitHubMessage: vi.fn((message: string, ..._rest: unknown[]) => message),
   clearAllChanges: vi.fn(),
   flushPendingSaves: vi.fn(),
   flushAllEditors: vi.fn(),
@@ -888,6 +888,9 @@ describe('pushToGitHub preflight rescue / unattended (#235)', () => {
     ['トークン未設定', { status: 'settings_invalid' }, 'github.tokenNotSet'],
     ['ネットワーク断', { status: 'network_error' }, 'toast.pushAbortedCheckFailed'],
   ])('手動 Push の中止の文言: %s', async (_n, reason, key) => {
+    const actual =
+      await vi.importActual<typeof import('../api/sync-handlers')>('../api/sync-handlers')
+    mocks.translateGitHubMessage.mockImplementationOnce(actual.translateGitHubMessage)
     stores.settings.value = {
       ...stores.settings.value,
       token: reason.status === 'settings_invalid' ? '' : 'token',
@@ -895,23 +898,44 @@ describe('pushToGitHub preflight rescue / unattended (#235)', () => {
     mocks.executeStaleCheck.mockResolvedValue({ status: 'check_failed', reason })
     await pushToGitHub()
     expect(mocks.executePush).not.toHaveBeenCalled()
-    expect(mocks.showPushCompletionToast).toHaveBeenCalledExactlyOnceWith(key, 'error')
+    // エラーコードと HTTP ステータスは旧実装と同じ原因に同じものを付ける（バグ報告の切り分け用）
+    const code = {
+      'github.invalidToken': 'E-3002/401',
+      'github.repoNotFound': 'E-2001/404',
+      'github.tokenNotSet': 'E-5003',
+      'toast.pushAbortedCheckFailed': 'E-5003',
+    }[key]
+    expect(mocks.showPushCompletionToast).toHaveBeenCalledExactlyOnceWith(
+      `${key} (${code})`,
+      'error'
+    )
   })
 
   it('手動 Push の中止の文言: レート制限（403＋制限ヘッダ・429）は github.rateLimited 系', async () => {
-    const rateLimitInfo = { isRateLimited: true, remainingSeconds: 120 }
+    const actual =
+      await vi.importActual<typeof import('../api/sync-handlers')>('../api/sync-handlers')
+    const rateLimitInfo = { isRateLimited: true }
     for (const reason of [
-      { status: 'auth_error', httpStatus: 403, rateLimitInfo },
-      { status: 'network_error', httpStatus: 429, rateLimitInfo },
+      { status: 'auth_error', httpStatus: 403, stage: 'repo', rateLimitInfo },
+      { status: 'network_error', httpStatus: 429, stage: 'ref', rateLimitInfo },
     ]) {
       mocks.showPushCompletionToast.mockClear()
       mocks.translateGitHubMessage.mockClear()
+      mocks.translateGitHubMessage.mockImplementationOnce(actual.translateGitHubMessage)
       mocks.executeStaleCheck.mockResolvedValue({ status: 'check_failed', reason })
       await pushToGitHub()
       expect(mocks.translateGitHubMessage).toHaveBeenCalledWith(
         'github.rateLimited',
         expect.anything(),
-        rateLimitInfo
+        rateLimitInfo,
+        undefined,
+        reason.stage === 'ref' ? 'E-1003' : 'E-1001',
+        reason.httpStatus
+      )
+      // 最終文言: 文言のキー（テストの翻訳は恒等）に「(コード/HTTP ステータス)」が付く
+      expect(mocks.showPushCompletionToast).toHaveBeenCalledExactlyOnceWith(
+        `github.rateLimitedNoTime (${reason.stage === 'ref' ? 'E-1003' : 'E-1001'}/${reason.httpStatus})`,
+        'error'
       )
       expect(mocks.executePush).not.toHaveBeenCalled()
     }
@@ -1593,6 +1617,28 @@ describe('pullFromGitHub dirty-check order (#152)', () => {
     expect(mocks.executePull).not.toHaveBeenCalled()
     expect(mocks.showPullToast).toHaveBeenCalledWith('github.noRemoteChanges', 'success')
     expect(stores.isPulling.value).toBe(false)
+  })
+
+  // #360 T37: Push だけが check_failed で中止する。Pull は従来どおり続行する（意図の固定）
+  it('check_failed でも Pull は中止せず続行する（Push の中止は Pull に及ばない）', async () => {
+    stores.isDirty.value = false
+    mocks.executeStaleCheck.mockResolvedValue({
+      status: 'check_failed',
+      reason: { status: 'network_error' },
+    })
+    mocks.executePull.mockResolvedValue({
+      success: true,
+      message: 'github.pullOk',
+      variant: 'success',
+      notes: [],
+      leaves: [],
+      metadata: { version: 1, notes: {}, leaves: {}, pushCount: 0 },
+      commitSha: 'new-sha',
+    })
+
+    await pullFromGitHub(false)
+
+    expect(mocks.executePull).toHaveBeenCalledTimes(1)
   })
 
   it('still prompts on initial startup when dirty even if remote is up_to_date', async () => {

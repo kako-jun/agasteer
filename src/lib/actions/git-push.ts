@@ -263,7 +263,14 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       if (!options?.unattended) {
         const failure = describeStaleCheckFailure(staleResult.reason, settings.value)
         showPushCompletionToast(
-          translateGitHubMessage(failure.messageKey, $_, failure.rateLimitInfo),
+          translateGitHubMessage(
+            failure.messageKey,
+            $_,
+            failure.rateLimitInfo,
+            undefined,
+            failure.errorCode,
+            failure.httpStatus
+          ),
           'error'
         )
       }

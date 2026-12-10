@@ -360,7 +360,7 @@
     "longBackground": "You were away for a while. Checking current state.",
     "staleEdit": "Remote has newer changes.\nSaving will overwrite them.",
     "pushLocalMaybeIncomplete": "We can't confirm that this device has loaded everything from the remote.\nPushing now will remove anything missing from this device from the remote.\n\nIf you choose \"Pull from remote\" and you have unsaved edits, you will then be asked what to do with them (there is currently no way to load the remote while keeping your edits). To keep your edits, choose \"Overwrite remote with Push\".",
-    "pushNeedsNetwork": "The remote state could not be checked. Both \"Pull from remote\" and \"Overwrite remote with Push\" need a network connection.",
+    "pushNeedsNetwork": "The remote state could not be checked. \"Pull from remote\" also needs a network connection.",
     "staleEditDiagnostic": "\n\nLocal: {localSha} (push #{localCount})\nRemote: {remoteSha} (push #{remoteCount})",
     "unsavedChanges": "You have unsaved changes. Pull will overwrite them. Continue?",
     "unsavedChangesOnStartup": "Your previous edits were not saved to GitHub.\nPulling will lose them. Pull anyway?\n\nSelect 'Cancel' to keep local changes.",

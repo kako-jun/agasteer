@@ -1,3 +1,4 @@
+import type { RateLimitInfo } from './api/github/rate-limit'
 /**
  * 型定義
  * アプリケーション全体で使用される型を定義
@@ -141,26 +142,28 @@ export type FetchPushCountResult =
  * リモートHEAD commit SHA取得の結果
  * stale検出用（pushCountではなくcommit SHAで比較）
  */
+/** 失敗した段階（リポの取得 / ブランチ先頭の取得）。中止時のエラーコードの出し分けに使う（#360 T37） */
+export type HeadShaStage = 'repo' | 'ref'
+
 export type FetchHeadShaResult =
   | { status: 'success'; commitSha: string }
   | { status: 'empty_repository' }
   | { status: 'settings_invalid' }
   // #360 T37: httpStatus / rateLimitInfo は、判定不能で Push を中止するときに既存のエラー文言
   // （トークン無効・リポ無し・レート制限）を出し分けるための情報。stale 判定そのものには使わない
-  | { status: 'auth_error'; httpStatus?: number; rateLimitInfo?: HeadShaRateLimitInfo }
+  | {
+      status: 'auth_error'
+      httpStatus?: number
+      rateLimitInfo?: RateLimitInfo
+      stage?: HeadShaStage
+    }
   | {
       status: 'network_error'
       error?: unknown
       httpStatus?: number
-      rateLimitInfo?: HeadShaRateLimitInfo
+      rateLimitInfo?: RateLimitInfo
+      stage?: HeadShaStage
     }
-
-/** fetchRemoteHeadSha が結果に載せるレート制限の情報（レート制限のときだけ載る） */
-export interface HeadShaRateLimitInfo {
-  isRateLimited: boolean
-  resetTime?: Date
-  remainingSeconds?: number
-}
 
 /**
  * Staleチェックの結果

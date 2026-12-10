@@ -50,9 +50,11 @@ interface BaseParams {
  * `disablePush: true` のとき、ヘルパーは push ボタンを生成しないため
  * 戻り値は `'pull' | 'cancel' | null` に絞られる（型レベルで保証）。
  */
-export type ShowConflictDialogParams =
-  | (BaseParams & { kind: 'stale-push' | 'pull-dirty' | 'push-hang'; disablePush?: false })
-  | (BaseParams & { kind: 'startup-dirty'; disablePush: true })
+export type ShowConflictDialogParams = BaseParams & {
+  kind: ConflictDialogKind
+  /** startup-dirty は常に true。stale-push も、リモートの状態が取れないとき（#360 T37）は true */
+  disablePush?: boolean
+}
 
 interface DiagnosticValues extends Record<string, string | number> {
   localSha: string
@@ -293,9 +295,7 @@ function buttonsFor(
 export function showConflictDialog(
   params: BaseParams & { kind: 'startup-dirty'; disablePush: true }
 ): Promise<Exclude<ConflictDialogChoice, 'push'>>
-export function showConflictDialog(
-  params: BaseParams & { kind: 'stale-push' | 'pull-dirty' | 'push-hang'; disablePush?: false }
-): Promise<ConflictDialogChoice>
+export function showConflictDialog(params: ShowConflictDialogParams): Promise<ConflictDialogChoice>
 export async function showConflictDialog(
   params: ShowConflictDialogParams
 ): Promise<ConflictDialogChoice> {

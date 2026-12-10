@@ -120,7 +120,7 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
         ? { status: 'unavailable', reason: 'keepsChanging' }
         : analysis,
     disablePush,
-  } as Parameters<typeof showConflictDialog>[0])
+  })
   if (choice === 'pull') return 'pull'
   if (choice === 'push' && !disablePush) return 'push'
   return 'cancel'
