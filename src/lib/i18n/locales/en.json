@@ -410,6 +410,7 @@
     "mergeRoot": "(root)",
     "mergeDone": "Automatically merged the remote changes.",
     "pullOverwriteDone": "Replaced the {count} overlapping change(s) (and the items tied to them) with the remote content. Your other local changes are kept.",
+    "pullOverwriteNoOverlap": "No overlapping changes were found. The remote changes were merged in, and your local changes are kept.",
     "pullOverwriteUnavailable": "The overlapping parts could not be identified, so nothing was pulled. Your local changes are untouched. Please try again later.",
     "pullKeepsRest": "Choosing \"Pull to overwrite local\" replaces only the overlapping items (and the items tied to them) with the remote content. Your other local changes are kept.",
     "pullOverwritesAll": "The overlapping parts cannot be identified, so choosing \"Pull to overwrite local\" replaces all of your local changes with the remote content.",

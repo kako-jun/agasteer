@@ -652,7 +652,9 @@ export function mergeWorldPreferRemote(
   )
   let first: MergeConflict[] | undefined
   let fellBack = false
-  // 1回ごとに remoteIds が増えるか、フォールバックに入る。項目数 + 余裕で必ず抜ける
+  // 1回ごとに remoteIds が増えるか、フォールバックに入る。項目数 + 余裕で必ず抜ける。
+  // allIds は base と local の ID だけで、リモートにだけある ID は数えない。リモートが不整合のとき、
+  // リモートだけの ID が1つずつ足されて上限に達しうるが、その結果は安全側の merged: null になる
   for (let i = 0; i <= allIds.size + 2; i++) {
     const result = mergeWorldCore(base, local, remote, remoteIds)
     first ??= result.conflicts.map(({ ids: _ids, ...c }) => c)

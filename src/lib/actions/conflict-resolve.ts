@@ -170,7 +170,8 @@ async function overwriteConflictingOnly(
           'success'
         )
       } else if (analysis.plan.changesLocal) {
-        showPullToast($_('modal.mergeDone'), 'success')
+        // 比べ直したら重なりが無かった（並び順だけの食い違いは衝突に数えない）
+        showPullToast($_('modal.pullOverwriteNoOverlap'), 'success')
       }
       return 'merged'
     }

@@ -324,10 +324,10 @@ describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => 
       }
     )
 
-    it('比べ直したら衝突が無くなっていた（overwritten=0）なら、通常のマージの通知', async () => {
+    it('比べ直したら重なりが無かった（overwritten=0。並び順だけの食い違いを含む）なら、その旨の通知', async () => {
       arrange({ status: 'mergeable', plan: { ...partialPlan, overwritten: 0 } })
       expect(await run('pull-dirty')).toBe('merged')
-      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('modal.mergeDone', 'success')
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('modal.pullOverwriteNoOverlap', 'success')
     })
 
     it('反映前にリモート/手元が変わったら、比べ直してもう一度反映する', async () => {
