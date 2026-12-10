@@ -116,7 +116,61 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
         : analysis,
     disablePush: params.disablePush === true,
   } as Parameters<typeof showConflictDialog>[0])
-  if (choice === 'pull') return 'pull'
+  if (choice === 'pull') {
+    // 手元に未 Push の変更がある Pull の「Pull で上書き」だけは、衝突した範囲だけをリモートにする
+    // （#360 T27）。stale-push / push-hang の「Pull」は従来どおり pull を返し、続く Pull の
+    // pull-dirty のダイアログで同じ規則が効く
+    if (params.kind === 'pull-dirty' || params.kind === 'startup-dirty') {
+      return await overwriteConflictingOnly(params)
+    }
+    return 'pull'
+  }
   if (choice === 'push' && params.disablePush !== true) return 'push'
   return 'cancel'
+}
+
+/**
+ * 「Pull で上書き」（pull-dirty / startup-dirty）の中身（#360 T27）。
+ *
+ * ダイアログを出してから選ぶまでに時間がたつので、選んだ時点のリモートで3方向比較をやり直し、
+ * 衝突した項目だけをリモートの状態にして反映する（`merged`。手元のそれ以外の変更は dirty で残る）。
+ * 比較できない（基準が無い・手元が欠けうる・オフラインなど）ときは、衝突箇所が分からないので
+ * 従来どおり `pull`（呼び出し側が全部上書きの Pull をする）。
+ * 反映に失敗した・変わり続けたときは `mergeFailed`（何も進めない。手元は残る）。全部上書きには落とさない。
+ */
+async function overwriteConflictingOnly(
+  params: ResolveConflictParams
+): Promise<ConflictResolution> {
+  const $_ = get(_)
+  let staleResult = await executeStaleCheck(params.settings, lastKnownCommitSha.value)
+  for (let i = 0; i < MERGE_MAX_AUTO_ATTEMPTS; i++) {
+    const analysis = await analyzeConflictMerge(staleResult, params.settings, {
+      preferRemote: true,
+    })
+    if (analysis.status !== 'mergeable') return 'pull'
+    const applied = await applyConflictMerge(analysis.plan, params.settings)
+    recordDiag('auto-merge', { dialogKind: params.kind, result: applied.status })
+    if (applied.status === 'applied') {
+      lastNotifiedFailure = null
+      if (analysis.plan.overwritten > 0) {
+        showPullToast(
+          $_('modal.pullOverwriteDone', { values: { count: analysis.plan.overwritten } }),
+          'success'
+        )
+      } else if (analysis.plan.changesLocal) {
+        showPullToast($_('modal.mergeDone'), 'success')
+      }
+      return 'merged'
+    }
+    if (applied.status === 'failed') {
+      showPullToast(
+        $_(applied.reason === 'save' ? 'modal.mergeSaveFailed' : 'modal.mergeApplyFailed'),
+        'error'
+      )
+      return 'mergeFailed'
+    }
+    staleResult = await executeStaleCheck(params.settings, lastKnownCommitSha.value)
+  }
+  showPullToast($_('modal.mergeApplyFailed'), 'error')
+  return 'mergeFailed'
 }

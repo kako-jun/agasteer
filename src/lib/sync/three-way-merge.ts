@@ -332,7 +332,26 @@ export function mergeWorld(
   local: WorldSnapshot,
   remote: WorldSnapshot
 ): WorldMergeResult {
-  const conflicts: MergeConflict[] = []
+  const { merged, conflicts } = mergeWorldCore(base, local, remote)
+  return { merged, conflicts: conflicts.map(({ ids: _ids, ...c }) => c) }
+}
+
+/** 衝突に、関わった項目の ID（#360 T27）を足したもの。同名衝突・構造は関わった全項目を含む */
+interface MergeConflictWithIds extends MergeConflict {
+  ids: string[]
+}
+
+function mergeWorldCore(
+  base: WorldSnapshot,
+  local: WorldSnapshot,
+  remote: WorldSnapshot,
+  /**
+   * #360 T27: この ID の項目は 3 方向の判定をせず、リモートの状態（あればリモートの版、
+   * 無ければ無し）にする。「Pull で上書き」が、衝突した項目だけをリモートに揃えるために使う
+   */
+  remoteIds?: ReadonlySet<string>
+): { merged: WorldSnapshot | null; conflicts: MergeConflictWithIds[] } {
+  const conflicts: MergeConflictWithIds[] = []
   const notePath = (note: Note, notes: readonly Note[]) =>
     joinPath(noteFolder(note.parentId, notes), note.name)
   const leafPath = (leaf: Leaf, notes: readonly Note[]) =>
@@ -349,6 +368,10 @@ export function mergeWorld(
     const b = baseNotes.get(id)
     const l = localNotes.get(id)
     const r = remoteNotes.get(id)
+    if (remoteIds?.has(id)) {
+      if (r) mergedNotes.push(r)
+      continue
+    }
     if (l && r) {
       const ref = b ?? r
       const name = pickName(ref.name, l.name, r.name)
@@ -360,6 +383,7 @@ export function mergeWorld(
         conflicts.push({
           kind: 'attribute',
           target: 'note',
+          ids: [id],
           path,
           field: 'name',
           localValue: l.name,
@@ -370,6 +394,7 @@ export function mergeWorld(
         conflicts.push({
           kind: 'attribute',
           target: 'note',
+          ids: [id],
           path,
           field: 'location',
           localValue: noteFolder(l.parentId, local.notes),
@@ -377,7 +402,7 @@ export function mergeWorld(
         })
       }
       if (badge.conflict) {
-        conflicts.push({ kind: 'attribute', target: 'note', path, field: 'badge' })
+        conflicts.push({ kind: 'attribute', target: 'note', ids: [id], path, field: 'badge' })
       }
       const badgeSource = badge.value === badgeOf(l) ? l : r
       mergedNotes.push({
@@ -396,6 +421,7 @@ export function mergeWorld(
         conflicts.push({
           kind: 'deleteEdit',
           target: 'note',
+          ids: [id],
           path: notePath(l, local.notes),
           deletedBy: 'remote',
         })
@@ -408,6 +434,7 @@ export function mergeWorld(
         conflicts.push({
           kind: 'deleteEdit',
           target: 'note',
+          ids: [id],
           path: notePath(r, remote.notes),
           deletedBy: 'local',
         })
@@ -427,6 +454,10 @@ export function mergeWorld(
     const b = baseLeaves.get(id)
     const l = localLeaves.get(id)
     const r = remoteLeaves.get(id)
+    if (remoteIds?.has(id)) {
+      if (r) mergedLeaves.push(r)
+      continue
+    }
     if (l && r) {
       const path = leafPath(l, local.notes)
       // base に無い同一 ID（通常は起こらない）: 空の base として扱う
@@ -440,6 +471,7 @@ export function mergeWorld(
         conflicts.push({
           kind: 'attribute',
           target: 'leaf',
+          ids: [id],
           path,
           field: 'name',
           localValue: l.title,
@@ -450,6 +482,7 @@ export function mergeWorld(
         conflicts.push({
           kind: 'attribute',
           target: 'leaf',
+          ids: [id],
           path,
           field: 'location',
           localValue: noteFolder(l.noteId, local.notes),
@@ -457,10 +490,16 @@ export function mergeWorld(
         })
       }
       if (badge.conflict) {
-        conflicts.push({ kind: 'attribute', target: 'leaf', path, field: 'badge' })
+        conflicts.push({ kind: 'attribute', target: 'leaf', ids: [id], path, field: 'badge' })
       }
       if (text.merged === null) {
-        conflicts.push({ kind: 'content', target: 'leaf', path, lines: text.conflicts })
+        conflicts.push({
+          kind: 'content',
+          target: 'leaf',
+          ids: [id],
+          path,
+          lines: text.conflicts,
+        })
       }
       const badgeSource = badge.value === badgeOf(l) ? l : r
       const content = text.merged ?? l.content
@@ -483,6 +522,7 @@ export function mergeWorld(
         conflicts.push({
           kind: 'deleteEdit',
           target: 'leaf',
+          ids: [id],
           path: leafPath(l, local.notes),
           deletedBy: 'remote',
         })
@@ -494,6 +534,7 @@ export function mergeWorld(
         conflicts.push({
           kind: 'deleteEdit',
           target: 'leaf',
+          ids: [id],
           path: leafPath(r, remote.notes),
           deletedBy: 'local',
         })
@@ -507,35 +548,59 @@ export function mergeWorld(
     if (!note.parentId) continue
     const parent = mergedNoteMap.get(note.parentId)
     if (!parent || parent.parentId) {
-      conflicts.push({ kind: 'structure', target: 'note', path: notePath(note, mergedNotes) })
+      conflicts.push({
+        kind: 'structure',
+        target: 'note',
+        ids: [note.id, note.parentId],
+        path: notePath(note, mergedNotes),
+      })
     }
   }
   for (const leaf of mergedLeaves) {
     if (!mergedNoteMap.has(leaf.noteId)) {
       const notes = localLeaves.has(leaf.id) ? local.notes : remote.notes
-      conflicts.push({ kind: 'structure', target: 'leaf', path: leafPath(leaf, notes) })
+      conflicts.push({
+        kind: 'structure',
+        target: 'leaf',
+        ids: [leaf.id, leaf.noteId],
+        path: leafPath(leaf, notes),
+      })
     }
   }
   // 同名衝突（Push 時のファイルパスが重なると片方が黙って失われる）。
   // 表示名ではなく、Push と同じ getFolderPath / buildPath で作った実パスで比べる
   // （buildPath はリーフ名の `\/:*?"<>|#` を `-` に、連続空白を1つにし、80文字で切る）。
-  const seenNotePaths = new Set<string>()
+  const seenNotePaths = new Map<string, string>()
   for (const note of mergedNotes) {
     const key = getFolderPath(note, mergedNotes)
-    if (seenNotePaths.has(key)) {
-      conflicts.push({ kind: 'pathCollision', target: 'note', path: notePath(note, mergedNotes) })
+    const first = seenNotePaths.get(key)
+    if (first !== undefined) {
+      conflicts.push({
+        kind: 'pathCollision',
+        target: 'note',
+        ids: [note.id, first],
+        path: notePath(note, mergedNotes),
+      })
+    } else {
+      seenNotePaths.set(key, note.id)
     }
-    seenNotePaths.add(key)
   }
-  const seenLeafPaths = new Set<string>()
+  const seenLeafPaths = new Map<string, string>()
   for (const leaf of mergedLeaves) {
     // ノートが無いリーフは上の structure で競合済み（buildPath の警告も避ける）
     if (!mergedNoteMap.has(leaf.noteId)) continue
     const key = buildPath(leaf, mergedNotes)
-    if (seenLeafPaths.has(key)) {
-      conflicts.push({ kind: 'pathCollision', target: 'leaf', path: leafPath(leaf, mergedNotes) })
+    const first = seenLeafPaths.get(key)
+    if (first !== undefined) {
+      conflicts.push({
+        kind: 'pathCollision',
+        target: 'leaf',
+        ids: [leaf.id, first],
+        path: leafPath(leaf, mergedNotes),
+      })
+    } else {
+      seenLeafPaths.set(key, leaf.id)
     }
-    seenLeafPaths.add(key)
   }
 
   if (conflicts.length === 0) {
@@ -556,6 +621,39 @@ export function mergeWorld(
           }
         : null,
     conflicts,
+  }
+}
+
+/**
+ * 「Pull で上書き」用の3方向マージ（#360 T27）。通常のマージで衝突した項目だけをリモートの
+ * 状態にし、衝突していない手元の変更（編集・追加・削除・並び順）は残す。
+ *
+ * - 本文が衝突したリーフは、行単位でなくリーフ単位でリモートの版にする（ダイアログが衝突を
+ *   リーフごとに見せているので、選んだときに見えていた範囲と一致する）
+ * - 項目をリモートの状態にすると、別の同名衝突などが新しく出ることがある。出なくなるまで、
+ *   関わった項目を足して繰り返す。進まなくなったら全項目をリモートの状態にする
+ *   （＝リモートそのもの。リモート自身には衝突が無いので、必ず終わる）
+ * - `conflicts` は最初に見つかった衝突（ダイアログが見せた範囲）。件数の表示に使う
+ */
+export function mergeWorldPreferRemote(
+  base: WorldSnapshot,
+  local: WorldSnapshot,
+  remote: WorldSnapshot
+): { merged: WorldSnapshot; conflicts: MergeConflict[] } {
+  const remoteIds = new Set<string>()
+  let first: MergeConflict[] | undefined
+  for (;;) {
+    const result = mergeWorldCore(base, local, remote, remoteIds)
+    first ??= result.conflicts.map(({ ids: _ids, ...c }) => c)
+    if (result.merged) return { merged: result.merged, conflicts: first }
+    const before = remoteIds.size
+    for (const c of result.conflicts) for (const id of c.ids) remoteIds.add(id)
+    if (remoteIds.size === before) {
+      // 進まない（想定外）: 全項目をリモートの状態にする
+      for (const x of [...base.notes, ...base.leaves, ...local.notes, ...local.leaves]) {
+        remoteIds.add(x.id)
+      }
+    }
   }
 }
 

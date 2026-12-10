@@ -2332,6 +2332,32 @@ describe('競合時の自動マージ (#321)', () => {
       expect(mocks.executePull).toHaveBeenCalled()
     })
 
+    it('比較できるときは衝突した範囲だけ反映し、キャッシュを消さず・取り直さない（pull-dirty / startup-dirty）', async () => {
+      for (const startup of [false, true]) {
+        vi.clearAllMocks()
+        appState.isPullCompleted = !startup
+        mergeMocks.analyzeConflictMerge.mockImplementation(
+          async (_s: unknown, _set: unknown, opts?: { preferRemote?: boolean }) =>
+            opts?.preferRemote
+              ? { status: 'mergeable', plan: { ...plan, overwritten: 1 } }
+              : conflicts
+        )
+        mergeMocks.applyConflictMerge.mockResolvedValue({ status: 'applied' })
+        mocks.choiceAsync.mockResolvedValue('pull')
+
+        await pullFromGitHub(startup, vi.fn(), stale)
+
+        expect(mergeMocks.applyConflictMerge).toHaveBeenCalledExactlyOnceWith(
+          { ...plan, overwritten: 1 },
+          stores.settings.value
+        )
+        expect(mocks.clearAllData).not.toHaveBeenCalled()
+        expect(mocks.executePull).not.toHaveBeenCalled()
+        expect(appState.isPullCompleted).toBe(true)
+        expect(mocks.showPullToast).toHaveBeenCalledWith('modal.pullOverwriteDone', 'success')
+      }
+    })
+
     it('Pull が失敗したらバックアップ（Pull 前の手元）に戻す', async () => {
       mergeMocks.analyzeConflictMerge.mockResolvedValue({
         status: 'unavailable',
