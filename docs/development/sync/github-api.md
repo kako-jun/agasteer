@@ -6,6 +6,10 @@ AgasteerのGitHub API統合について説明します。
 
 Personal Access Tokenによるベーシック認証。`Authorization: Bearer {token}`ヘッダーを使用します。
 
+## ホスティング層（#360）
+
+同期・診断・メディア同期は、GitHub API の URL とヘッダーを直接書かず `src/lib/api/hosting/` の `HostingProvider`（`createHostingProvider(settings)`）で組み立てます。各メソッド（`getRepo` / `getRef` / `getCommit` / `getTree` / `getBlob` / `getContents` / `createTree` / `createCommit` / `updateRef` / `putContents` / `deleteContents` など）は fetch を実行せず `{ url, init }` を返し、実行・タイムアウト・レート制限判定・ステータス分岐は従来どおり呼び出し側が行います。現状の実装は GitHub のみ（`GitHubProvider`）で、リクエストの URL・ヘッダー・メソッドは抽象化前と同じです。応答 JSON の形は GitHub のままです。
+
 ---
 
 ## 接続テスト
