@@ -105,6 +105,11 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
   }
 
   lastNotifiedFailure = null
+  // #360 T37: やり直した判定が check_failed（リモートの状態が取れない）なら、stale-push に
+  // 「Push で上書き」を出さない（Push の入口の判定は通過済みなので、ここで塞がないと上書きできてしまう）
+  const disablePush =
+    params.disablePush === true ||
+    (params.kind === 'stale-push' && staleResult?.status === 'check_failed')
   const choice = await showConflictDialog({
     kind: params.kind,
     staleResult,
@@ -114,8 +119,8 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
       analysis.status === 'mergeable'
         ? { status: 'unavailable', reason: 'keepsChanging' }
         : analysis,
-    disablePush: params.disablePush === true,
-  } as Parameters<typeof showConflictDialog>[0])
+    disablePush,
+  })
   if (choice === 'pull') {
     // 手元に未 Push の変更がある Pull の「Pull で上書き」だけは、衝突した範囲だけをリモートにする
     // （#360 T27）。stale-push / push-hang の「Pull」は従来どおり pull を返し、続く Pull の
@@ -128,7 +133,7 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
     }
     return 'pull'
   }
-  if (choice === 'push' && params.disablePush !== true) return 'push'
+  if (choice === 'push' && !disablePush) return 'push'
   return 'cancel'
 }
 

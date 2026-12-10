@@ -79,7 +79,7 @@ const mocks = vi.hoisted(() => ({
   executeStaleCheck: vi.fn(),
   fetchRemotePushCount: vi.fn(),
   testGitHubConnection: vi.fn(),
-  translateGitHubMessage: vi.fn((message: string) => message),
+  translateGitHubMessage: vi.fn((message: string, ..._rest: unknown[]) => message),
   clearAllChanges: vi.fn(),
   flushPendingSaves: vi.fn(),
   flushAllEditors: vi.fn(),
@@ -874,14 +874,90 @@ describe('pushToGitHub preflight rescue / unattended (#235)', () => {
     expect(stores.isPushing.value).toBe(false)
   })
 
-  it('オプションなしの手動 Push は check_failed でもそのまま続行する（従来挙動の回帰確認）', async () => {
+  // #360 T37: 手動 Push も、リモートの状態が取れなければ中止してエラーにする
+  it('手動 Push は check_failed なら中止し、エラーを 1 回出して、ロックを戻す', async () => {
     mocks.executeStaleCheck.mockResolvedValue(checkFailedResult)
-    mocks.executePush.mockResolvedValue(pushSuccessResult)
 
     await pushToGitHub()
 
-    expect(mocks.executePush).toHaveBeenCalledTimes(1)
+    expect(mocks.executePush).not.toHaveBeenCalled()
     expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(mocks.showPushCompletionToast).toHaveBeenCalledExactlyOnceWith(
+      'github.networkError',
+      'error'
+    )
+    expect(stores.isPushing.value).toBe(false)
+    expect(stores.isPushingBackground.value).toBe(false)
+  })
+
+  it.each([
+    [
+      'リポ取得 401',
+      { status: 'auth_error', httpStatus: 401, stage: 'repo' },
+      'github.repoFetchFailed (E-1002/401)',
+    ],
+    [
+      'リポ取得 404',
+      { status: 'network_error', httpStatus: 404, stage: 'repo' },
+      'github.repoFetchFailed (E-1002/404)',
+    ],
+    [
+      'ブランチ取得 403',
+      { status: 'auth_error', httpStatus: 403, stage: 'ref' },
+      'github.branchFetchFailed (E-1005/403)',
+    ],
+    ['トークン未設定', { status: 'settings_invalid' }, 'github.tokenNotSet (E-1018)'],
+    ['通信例外', { status: 'network_error' }, 'github.networkError (E-1017)'],
+    ['想定外の形', 'x', 'toast.pushAbortedCheckFailed (E-5003)'],
+  ])('手動 Push の中止の文言（旧送信側と同じ割り当て）: %s', async (_n, reason, text) => {
+    const actual =
+      await vi.importActual<typeof import('../api/sync-handlers')>('../api/sync-handlers')
+    mocks.translateGitHubMessage.mockImplementationOnce(actual.translateGitHubMessage)
+    stores.settings.value = {
+      ...stores.settings.value,
+      token: (reason as { status?: string }).status === 'settings_invalid' ? '' : 'token',
+    }
+    mocks.executeStaleCheck.mockResolvedValue({ status: 'check_failed', reason })
+    await pushToGitHub()
+    expect(mocks.executePush).not.toHaveBeenCalled()
+    expect(mocks.showPushCompletionToast).toHaveBeenCalledExactlyOnceWith(text, 'error')
+  })
+
+  it('手動 Push の中止の文言: レート制限（403＋制限ヘッダ・429）は github.rateLimited 系', async () => {
+    const actual =
+      await vi.importActual<typeof import('../api/sync-handlers')>('../api/sync-handlers')
+    const rateLimitInfo = { isRateLimited: true }
+    for (const reason of [
+      { status: 'auth_error', httpStatus: 403, stage: 'repo', rateLimitInfo },
+      { status: 'network_error', httpStatus: 429, stage: 'ref', rateLimitInfo },
+    ]) {
+      mocks.showPushCompletionToast.mockClear()
+      mocks.translateGitHubMessage.mockClear()
+      mocks.translateGitHubMessage.mockImplementationOnce(actual.translateGitHubMessage)
+      mocks.executeStaleCheck.mockResolvedValue({ status: 'check_failed', reason })
+      await pushToGitHub()
+      expect(mocks.translateGitHubMessage).toHaveBeenCalledWith(
+        'github.rateLimited',
+        expect.anything(),
+        rateLimitInfo,
+        undefined,
+        reason.stage === 'ref' ? 'E-1003' : 'E-1001',
+        reason.httpStatus
+      )
+      // 最終文言: 文言のキー（テストの翻訳は恒等）に「(コード/HTTP ステータス)」が付く
+      expect(mocks.showPushCompletionToast).toHaveBeenCalledExactlyOnceWith(
+        `github.rateLimitedNoTime (${reason.stage === 'ref' ? 'E-1003' : 'E-1001'}/${reason.httpStatus})`,
+        'error'
+      )
+      expect(mocks.executePush).not.toHaveBeenCalled()
+    }
+  })
+
+  it('空のリポ（empty_repository → up_to_date）は中止せず初回 Push できる', async () => {
+    mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
+    mocks.executePush.mockResolvedValue(pushSuccessResult)
+    await pushToGitHub()
+    expect(mocks.executePush).toHaveBeenCalledTimes(1)
   })
 
   it('unattended 指定でも up_to_date なら通常どおり Push する', async () => {
@@ -1553,6 +1629,28 @@ describe('pullFromGitHub dirty-check order (#152)', () => {
     expect(mocks.executePull).not.toHaveBeenCalled()
     expect(mocks.showPullToast).toHaveBeenCalledWith('github.noRemoteChanges', 'success')
     expect(stores.isPulling.value).toBe(false)
+  })
+
+  // #360 T37: Push だけが check_failed で中止する。Pull は従来どおり続行する（意図の固定）
+  it('check_failed でも Pull は中止せず続行する（Push の中止は Pull に及ばない）', async () => {
+    stores.isDirty.value = false
+    mocks.executeStaleCheck.mockResolvedValue({
+      status: 'check_failed',
+      reason: { status: 'network_error' },
+    })
+    mocks.executePull.mockResolvedValue({
+      success: true,
+      message: 'github.pullOk',
+      variant: 'success',
+      notes: [],
+      leaves: [],
+      metadata: { version: 1, notes: {}, leaves: {}, pushCount: 0 },
+      commitSha: 'new-sha',
+    })
+
+    await pullFromGitHub(false)
+
+    expect(mocks.executePull).toHaveBeenCalledTimes(1)
   })
 
   it('still prompts on initial startup when dirty even if remote is up_to_date', async () => {
@@ -3056,17 +3154,33 @@ describe('手動 Push の欠けチェック (#332 B)', () => {
     resetLocalCompleteness(COMPLETE)
   })
 
-  type Check = typeof STALE | typeof FAILED | typeof UP
+  type Check = typeof STALE | typeof UP
   const checks: Array<[string, Check]> = [
     ['up_to_date', UP],
     ['stale', STALE],
-    ['check_failed', FAILED],
   ]
   const states: Array<[string, { pulledOnce: boolean; cacheBroken: boolean }]> = [
     ['欠けうる', BROKEN],
     ['欠けうる（Pull の記録なし）', BROKEN_NEVER_PULLED],
     ['完全性の記録なし', UNKNOWN],
   ]
+
+  // #360 T37: 判定不能（check_failed）は、端末の完全性によらず確認も出さずに中止する
+  it.each([
+    ['完全', COMPLETE],
+    ['欠けうる', BROKEN],
+    ['完全性の記録なし', UNKNOWN],
+  ])('判定不能（check_failed）× %s: 確認なしで中止', async (_n, state) => {
+    resetLocalCompleteness(state)
+    mocks.executeStaleCheck.mockResolvedValue(FAILED)
+
+    await pushToGitHub()
+
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(mocks.executePush).not.toHaveBeenCalled()
+    expect(mocks.showPushCompletionToast).toHaveBeenCalledWith(expect.any(String), 'error')
+    expect(stores.isPushing.value).toBe(false)
+  })
 
   // 完全な端末: 今までどおり（stale のときだけ確認、それ以外は聞かずに送る）
   it.each(checks)('完全な端末 × %s', async (_n, check) => {
@@ -3458,8 +3572,8 @@ describe('編集がある端末で Pull を先に選んだ流れ (#332 B)', () =
   })
 })
 
-describe('判定不能（check_failed）の確認の本文 (#332 B)', () => {
-  it('Pull も Push の上書きもネットワークが要ることを添える。それ以外では添えない', async () => {
+describe('判定不能（check_failed）の確認の本文 (#332 B・#360 T37)', () => {
+  it('stale-push では確認を出さず中止する。Pull 側の確認は up_to_date で pushNeedsNetwork を添えない', async () => {
     vi.clearAllMocks()
     stores.isPulling.value = false
     stores.isPushing.value = false
@@ -3480,9 +3594,8 @@ describe('判定不能（check_failed）の確認の本文 (#332 B)', () => {
       reason: { status: 'network_error' },
     })
     await pushToGitHub()
-    expect(mocks.choiceAsync.mock.calls[0][0]).toContain('modal.pushNeedsNetwork')
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
 
-    mocks.choiceAsync.mockClear()
     mocks.executeStaleCheck.mockResolvedValue({ status: 'up_to_date' })
     await pushToGitHub()
     expect(mocks.choiceAsync.mock.calls[0][0]).not.toContain('modal.pushNeedsNetwork')
