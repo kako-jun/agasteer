@@ -141,6 +141,23 @@ describe('fetchRemoteHeadSha', () => {
     expect(await fetchRemoteHeadSha(makeSettings())).toEqual({ status: 'network_error' })
   })
 
+  // #360 T37: 判定結果の区別（今は HTTP ステータスを結果に載せない）
+  it('maps repo 404 to network_error (repo missing is not distinguished)', async () => {
+    mock.on('GET', '/repos/owner/repo', { status: 404, json: {} })
+    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({ status: 'network_error' })
+  })
+
+  it('maps repo 429 to network_error and 403 with rate-limit headers to auth_error', async () => {
+    mock.on('GET', '/repos/owner/repo', { status: 429, json: {} })
+    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({ status: 'network_error' })
+    mock.on('GET', '/repos/owner/repo', {
+      status: 403,
+      json: {},
+      headers: { 'X-RateLimit-Remaining': '0' },
+    })
+    expect(await fetchRemoteHeadSha(makeSettings())).toEqual({ status: 'auth_error' })
+  })
+
   it('maps ref 404/409 to empty_repository', async () => {
     mock
       .on('GET', '/repos/owner/repo', { json: { default_branch: 'main' } })
