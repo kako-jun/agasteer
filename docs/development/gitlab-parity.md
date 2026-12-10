@@ -7,6 +7,8 @@ Issue #360「GitLab を同期先に選べるようにする」の第2段階の�
 - 完了の定義（Issue #360）: この表の全行が GitLab の検証用プロジェクトで確認できたとき。
 - 関連資料: 文言の洗い出しは [gitlab-wording-inventory.md](./gitlab-wording-inventory.md)。GitHub 側の API 仕様は [sync/github-api.md](./sync/github-api.md)。
 
+**実機プローブの結果（2026-12-10）**: [gitlab-probe-results.md](./gitlab-probe-results.md)。保護ブランチの force は拒否（行 25・29・44）、actions は順に適用され順序で結果が変わる（行 26・27）、空リポの最初のコミットと `default_branch`（行 22・32）、429 に CORS が付く（行 45）、`..` を含むパスは黙って解決される（行 36）、細粒度トークンはツリー・blob の読み取りに `Repository: Read` が要り `GET /user` は 403（行 2・8）を実測した。ツリー・blob・アーカイブの読み取りに関わる行（13〜15・18〜19・24・41）は、権限不足で再実行待ち。
+
 ## 凡例
 
 | 記号 | 意味                                                                                      |
