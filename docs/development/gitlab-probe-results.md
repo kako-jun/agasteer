@@ -7,7 +7,7 @@
 - 対象は `agasteer-test` だけ。ほかのプロジェクト・一時プロジェクトは作っていない（C11 が未実施なのはこのため）。GitHub 側（C10 の比較）はトークンが無いので触っていない。
 - ブランチは一時ブランチ `probe-20261210-<番号>` で行い、終了時にすべて消した。最終状態は末尾の「後始末」。
 
-## 最初に分かったこと: このトークンはリポジトリの読み取りができない
+## 最初に分かったこと（12-10 時点。12-11 に解決）: このトークンはリポジトリの読み取りができない
 
 渡されたトークンは、**書き込み系と一部の読み取りしか通らなかった**。これが今回最大の発見で、残りの項目の多くを止めた。
 
@@ -22,8 +22,8 @@
 - `Authorization: Bearer` に替えても同じ 403。
 - 403 の本文は `{"error":"insufficient_granular_scope","error_description":"…requires a fine-grained personal access token with the following project permissions: [Repository: Read]."}` の形。
 - **意味**: gitlab.com は今、トークンの権限を細かく見ている（`api` スコープ相当でも、ツリー・ファイル・blob・アーカイブの読み取りだけが止まった）。つまりこのトークンは「従来型 api スコープ」ではなく、Commit・Branch の書き込みと一部の読み取りしか許さない細粒度のものだった可能性が高い。ただしトークンの種類と権限は、`/personal_access_tokens/self` が 403 のため API からは確認できなかった（画面で確認が要る）。
-- **設計への影響**: 「`api` スコープなら足りる」という設計書の前提（§1.9・パリティ表 行 2）は、**実機ではまだ裏づけられていない**。Agasteer の Pull・スナップショット・stale 診断は、ツリーと blob を読む（`Repository: Read`）。細粒度のトークンを使う利用者のために、案内に必要な権限の一覧（Repository の Read と Write、Branch、Commit、Project の Read など）を載せる必要がある。また接続テストを `GET /user`（パリティ表 行 8）にすると、この種のトークンでは 403 になり「無効なトークン」と誤読されうる。**接続テストは `GET /projects/:id` と、ツリーの 1 回の読み取り（`Repository: Read` の確認）にする**。403 の `error` が `insufficient_granular_scope` のときは「トークンの権限が足りません（必要: …）」と出し分ける。
-- 12-11 に `Repository: Read` を含む全権限のトークンで、ブロックされた項目を再実行した（下の「再実行（2026-12-11）」）。最小権限の組は 2 本目のトークンで確定する。
+- **設計への影響**: 「`api` スコープなら足りる」という設計書の前提（§1.9・パリティ表 行 2）は、**12-10 時点では実機で裏づけられていなかった**（12-11 に細粒度トークンで動作を確認。従来型の `api` は試していない）。Agasteer の Pull・スナップショット・stale 診断は、ツリーと blob を読む（`Repository: Read`）。細粒度のトークンを使う利用者のために、案内に必要な権限の一覧（Repository の Read と Write、Branch、Commit、Project の Read など）を載せる必要がある。また接続テストを `GET /user`（パリティ表 行 8）にすると、この種のトークンでは 403 になり「無効なトークン」と誤読されうる。**接続テストは `GET /projects/:id` と、ツリーの 1 回の読み取り（`Repository: Read` の確認）にする**。403 の `error` が `insufficient_granular_scope` のときは、固定文言で「トークンの権限が足りません。マニュアルを確認してください」と案内する（権限名は出さない。kako-jun 決定 2026-12-11）。
+- 12-11 に `Repository: Read` を持つ 1 本目のトークンで、ブロックされた項目を再実行した（下の「再実行（2026-12-11）」）。動作を確認した権限の組は、2 本目のトークンで試した（確定済み。下の「権限を絞った 2 本目での再実行」）。
 
 ## C1〜C21 の結論一覧
 
@@ -37,14 +37,14 @@
 | C6  | 一致（再実行 12-11）    | アーカイブ zip の全ファイル（BOM・CRLF・不正 UTF-8・日本語名・絵文字名・空）が blob SHA と一致。zip の先頭ディレクトリ名は path に依存（下の C6）                                                  |
 | C7  | 一致（再実行 12-11）    | raw blob と `files/…/raw` が送ったバイトと 1 バイトも違わない（6 種）                                                                                                                              |
 | C8  | 一致                    | 書いた直後のブランチの読み直しで、古い値は 24 回中 0 回                                                                                                                                            |
-| C9  | 一致（再実行 12-11 最小権限） | `/personal_access_tokens/self` が 200。`expires_at`・`active`・`revoked`・`scopes: ["granular"]`・`granular_scopes` を確認（下の「最小権限での再実行」）                                          |
+| C9  | 一致（再実行 12-11・2 本目） | `/personal_access_tokens/self` が 200。`expires_at`・`active`・`revoked`・`scopes: ["granular"]`・`granular_scopes` を確認（下の「権限を絞った 2 本目での再実行」）                                          |
 | C10 | 一部実施                | GitLab 側だけ実施。`..` を含むパスは**黙って正規化**される（不一致の可能性）。GitHub 側は未実施（トークンなし）                                                                                    |
 | C11 | **未実施**              | 一時プロジェクトの作成が、今回の「`agasteer-test` 以外に触らない」条件に反する                                                                                                                     |
 | C12 | 一致                    | `?statistics=true` で `repository_size` が読めた。ただし更新は遅い（コミット 1 件の実際は 100 件超なのに `commit_count: 1`）                                                                       |
-| C13 | 解消済み                | 走らせない（`glpat-`）                                                                                                                                                                             |
+| C13 | 解消済み                | 接頭辞はドキュメントで確認済み。トークン値は記録しないため走らせない                                                                                                                                                                             |
 | C14 | **不一致（軽微）**      | 同時に 2 本送ると、片方は **400**（`reference does not point to expected object`）。「後着が勝つ」は同時でないときだけ                                                                             |
 | C15 | 一致（再実行 12-11）    | 250 件を keyset で `per_page=100` は 3 ページ、`200` は 2 ページで最後まで読めた（`Link` の `rel="next"`）                                                                                      |
-| C16 | 一致                    | 空リポは `empty_repo: true`・`default_branch: "main"`・`branches/main` が 404（`404 Branch Not Found`）・ブランチ一覧は 200 `[]`。ツリーは読めず未確認                                             |
+| C16 | 一致                    | 空リポは `empty_repo: true`・`default_branch: "main"`・`branches/main` が 404（`404 Branch Not Found`）・ブランチ一覧は 200 `[]`。空リポのツリーは**未実測**（12-10 は 403。12-11 には空でなくなっていた）                                             |
 | C17 | 一致（再実行 12-11）    | `OPTIONS` 許可、認証つき GET は 200・`image/png`・ACAO `*`・本文がバイト一致                                                                                                                       |
 | C18 | 一致                    | `GET /projects/:id` に `repository_object_format: "sha1"` がある。SHA-256 のリポは見分けられる                                                                                                     |
 | C19 | 一致（再実行 12-11）    | 新しいコミット SHA を `ref` にしたツリーが、コミット直後の 1 回目から 200                                                                                                                          |
@@ -70,7 +70,7 @@
 
 ## C2・C16 空リポの最初のコミットと読み取り
 
-- 開始時の状態: `empty_repo: true`、`default_branch: "main"`、`repository_object_format: "sha1"`、`GET /repository/branches` は 200 `[]`、`GET /repository/branches/main` は **404**（本文 `404 Branch Not Found`）、`protected_branches` は 200 `[]`。ツリーは 403（権限の件。空リポで 404 になるかは確認できず）。
+- 開始時の状態: `empty_repo: true`、`default_branch: "main"`、`repository_object_format: "sha1"`、`GET /repository/branches` は 200 `[]`、`GET /repository/branches/main` は **404**（本文 `404 Branch Not Found`）、`protected_branches` は 200 `[]`。ツリーは 403（権限の件）。空リポのツリーが 404 になるかは**未実測**（12-11 には `agasteer-test` が空でなくなり、測るには空のプロジェクトが要る）。
 - 最初のコミット: `POST /repository/commits`、`branch` のみ（`start_sha`・`force` なし）、actions は `create .gitkeep`（`content` なし）と `create .agasteer/notes/x.md`（base64）→ **201**、`parent_ids: []`（親なしの最初のコミット）。
 - 直後: `empty_repo: false`。**`default_branch` はコミットしたブランチの名前（今回は `probe-…`）に変わった**。そのブランチは自動で保護された（`allow_force_push: false`）。
 - 後始末で分かったこと: 既定ブランチは削除できない（400 `The default branch of a project cannot be deleted`）。`main` を作り直して既定ブランチに戻すには、`POST /repository/branches?branch=main&ref=<SHA>` → `PUT /projects/:id?default_branch=main` → 元のブランチを削除、の順で戻せた。
@@ -123,7 +123,7 @@
 
 ## C9 トークン自身の情報
 
-- `GET /personal_access_tokens/self` は 403（`insufficient_granular_scope`、`Personal Access Token: Read` が必要）。12-11 の全権限のトークンでも同じ 403 で、応答の形は確認できなかった。設計書 §1.9 の「読めなければ表示しないだけ」の分岐が実際に使われる（細粒度トークンはこの権限が無いと読めない）。期限・スコープの表示は、読めたときだけ出す。
+- `GET /personal_access_tokens/self` は 403（`insufficient_granular_scope`、`Personal Access Token: Read` が必要）。12-11 の 1 本目のトークンでも同じ 403 だった。1 本目はすでに失効し値が失われているため、付いていた権限は確認できない。**`Personal Access Token: Read` を持っていなかった可能性が高い**（「全権限なのに 403」ではない）。最小限の 2 本目（`Personal Access Token: Read` を付与）では 200 で形を確認できた（下の「C9 トークン自身の情報（200）」）。設計書 §1.9 の「読めなければ表示しないだけ」の分岐は、この権限を付けない利用者で使われる。期限・スコープの表示は、読めたときだけ出す。
 
 ## C10 `..` を含むパス（GitLab のみ）
 
@@ -170,8 +170,8 @@
 
 ## 再実行（2026-12-11）: ブロックされていた項目
 
-- 対象は `agasteer-test` だけ。一時ブランチ `probe-20261211…-r2` / `-r2b`（作成後に削除）。Origin 付き。**トークンは全権限のものを使った。最小権限は 2 本目で確定する**。トークンの値は記録していない。
-- 12-11 のトークンでは `GET /repository/tree`・ファイル・blob・アーカイブが読めた（`Repository: Read` あり）。一方 `GET /personal_access_tokens/self` は 403 のまま。
+- 対象は `agasteer-test` だけ。一時ブランチ `probe-20261211…-r2` / `-r2b`（作成後に削除）。Origin 付き。**1 本目のトークン（`Repository: Read` を含む。すでに失効し、付いていた権限の全体は確認できない）を使った。権限を絞った組は 2 本目で試した**。トークンの値は記録していない。
+- 12-11 のトークンでは `GET /repository/tree`・ファイル・blob・アーカイブが読めた（`Repository: Read` あり）。一方 `GET /personal_access_tokens/self` は 403 のまま（1 本目に `Personal Access Token: Read` が無かった可能性。下の C9）。
 
 ### C3 空のツリー（最重要）
 
@@ -192,7 +192,7 @@
 
 ### C9 トークン自身の情報
 
-- `GET /personal_access_tokens/self` は 200 でなく **403**（本文は `error` と `error_description` の 2 欄だけ）。`expires_at`・`scopes` は応答に無い（読めていない）。形は未確認のまま。設計 §1.9 の「読めなければ表示しない」で運用できる。値は記録していない。
+- 1 本目のトークンでは `GET /personal_access_tokens/self` は 200 でなく **403**（本文は `error` と `error_description` の 2 欄だけ）。`expires_at`・`scopes` は読めなかった。1 本目は付与権限が確認できず、`Personal Access Token: Read` が無かった可能性が高い。形は 2 本目で確認した（下の「C9 トークン自身の情報（200）」）。設計 §1.9 の「読めなければ表示しない」で運用できる。
 
 ### C15 ページ分割
 
@@ -219,14 +219,14 @@
 - 開始時・終了時とも `main` 先端は `0372fc4362e7529da0f161ba861d85ea38a83216`（`.gitkeep` と `.agasteer/notes/x.md` のみ）。既定ブランチ `main`、`empty_repo: false`、保護ブランチの設定なし。
 - 一時ブランチ `probe-20261211…-r2`・`-r2b` は削除済み。ブランチ一覧は `main` のみ。保護設定は触っていない。一時プロジェクトは作っていない。
 
-## 最小権限での再実行（2026-12-11）
+## 権限を絞った 2 本目での再実行（2026-12-11）
 
-- 2 本目の細粒度トークン。対象は `agasteer-test`（project_id 90124723）だけ。付与は project: `create_commit`・`read_commit`・`read_project`・`read_branch`・`read_repository`、user: `read_personal_access_token`。**Branch の Create・Delete は無し**。Origin 付き。値は記録していない。
+- 2 本目の細粒度トークン。対象は `agasteer-test`（同期先プロジェクト 1 つ）だけ。付与は project: `create_commit`・`read_commit`・`read_project`・`read_branch`・`read_repository`、user: `read_personal_access_token`。**Branch の Create・Delete は無し**。Origin 付き。値は記録していない。
 - 書き込みは `main` への直接コミット（`start_sha`・`force` なし）。一時ブランチを使わない（アプリの実際の動きと同じ）。
 
-### 必要最小権限（確定）
+### 動作を確認した権限の組（全項目が通った）
 
-| 権限（細粒度の名前）        | 使う経路                                                                                      |
+| 権限（細粒度の名前）        | この権限で通った経路                                                                                    |
 | --------------------------- | --------------------------------------------------------------------------------------------- |
 | Commit: Create              | `POST /repository/commits`（main への Push）                                                  |
 | Commit: Read                | `GET /repository/commits/:sha`（コミットの読み取り）                                          |
@@ -235,9 +235,9 @@
 | Repository: Read            | ツリー・blob・ファイルの raw・`archive.zip`                                                   |
 | Personal Access Token: Read | `GET /personal_access_tokens/self`（期限の表示。無くても動く）                                 |
 
-- **Branch の Create・Delete・User: Read は不要と確定**（アプリが使わない経路。付けなくても全項目が動いた）。各権限が「個別に必須」かは、付与を 1 つずつ外す試験はしていない（403 の本文が必要権限名を教える経路：ツリー等=Repository: Read、ブランチ作成=Branch: Create、`GET /user`=User: Read）。
+- Branch の Create・Delete・User: Read は**付けなくても全項目が動いた**（アプリが使わない経路）。付与を 1 つずつ外す試験はしていないので、上の各権限が単独で必須かは確かめていない。403 の本文が教える権限名は、ツリー等=Repository: Read、ブランチ作成=Branch: Create、`GET /user`=User: Read だった。
 
-### 項目ごとの結果（全権限のときと同じ）
+### 項目ごとの結果（1 本目のときと同じ）
 
 - **書き込み**: `main` へ 201（6 ファイル、BOM・CRLF・不正 UTF-8・日本語名・絵文字名・空・PNG）。`start_sha` 無しで通る。
 - **C19**: 返ったコミット `id` を `ref` にしたツリーが 1 回目から 200（11 件）。ブランチ先端も同じ SHA。
@@ -265,4 +265,4 @@
 ### 後始末
 
 - `main` の tree は開始時と同じ（`.gitkeep`＝`e69de29b…`（空）、`.agasteer/notes/x.md`＝`ce013625…`（6 バイト、元と同一））。ただし**コミット SHA は変わった**: 先端は `e49358b99185d82803ed0e520a31b317baaf3480`（0372fc43 の上に、書き込み・250 件・全削除・復元のコミットが積まれている）。
-- **ブランチ一覧は `main` と `probe3-nb`（`29fd750b`、`t/a.md` 1 ファイルだけ）の 2 本**。`probe3-nb` はこのトークンに Branch: Delete が無く、消せなかった。全権限のトークンで `DELETE /repository/branches/probe3-nb` を 1 回実行して消す必要がある。
+- **ブランチ一覧は `main` と `probe3-nb`（`29fd750b`、`t/a.md` 1 ファイルだけ）の 2 本**。`probe3-nb` はこのトークンに Branch: Delete が無く、消せなかった。`Branch: Delete` を持つトークンで `DELETE /repository/branches/probe3-nb` を 1 回実行して消す必要がある。
