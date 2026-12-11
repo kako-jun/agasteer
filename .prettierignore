@@ -3,3 +3,5 @@ build
 dist
 .coverage
 .husky/_
+# 通信ゴールデン（生成物。1 バイト単位で比べるので整形しない）
+src/lib/api/__tests__/fake-remote/__golden__
