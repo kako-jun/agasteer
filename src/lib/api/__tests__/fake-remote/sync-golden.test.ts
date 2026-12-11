@@ -8,7 +8,7 @@
  * 書き直し、差分をレビューで見せる。それ以外で差が出たら、GitHub の挙動が変わっている。
  */
 import 'fake-indexeddb/auto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {
   ;(window as unknown as { matchMedia: unknown }).matchMedia = (q: string) => ({
@@ -35,10 +35,17 @@ vi.mock('../../../i18n', async (importOriginal) => {
   return { ...actual, _: keyEchoI18n() }
 })
 
-import { REPO, createWorld, goldenText, installClock, installFixedRandom } from './scenario-kit'
+import {
+  REPO,
+  TOKENS,
+  createWorld,
+  goldenText,
+  installClock,
+  installFixedRandom,
+} from './scenario-kit'
 import { SCENARIOS } from './scenarios'
 import { uiRecorder } from './ui-recorder'
-import type { World } from './device'
+import { Device, type World } from './device'
 
 /**
  * `settings.repoName` に入れる保存値の形。どの形でも、GitHub への通信は同じ（ゴールデンは 1 つ）。
@@ -47,6 +54,23 @@ import type { World } from './device'
 const REPO_FORMS: { label: string; value: string }[] = [{ label: 'owner/repo', value: REPO }]
 
 let world: World
+
+/**
+ * 端末は作るたびに `vi.resetModules` でアプリ全体を読み込み直す。最初の 1 回は読み込みが冷えていて遅く、
+ * 他のプロセスが走っていると既定の 5 秒を超えうる（時間切れ後も本体が走り続け、共有のグローバルが次のテストに混ざる）。
+ * 先頭で 1 回前払いしておく
+ */
+const SCENARIO_TIMEOUT_MS = 60_000
+
+beforeAll(async () => {
+  installFixedRandom()
+  const warm = createWorld(installClock())
+  await Device.create(warm, 'warm-up', TOKENS.A)
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  uiRecorder.reset()
+}, SCENARIO_TIMEOUT_MS)
 
 beforeEach(() => {
   installFixedRandom()
@@ -59,11 +83,15 @@ afterEach(() => {
 })
 
 describe.each(REPO_FORMS)('通信ゴールデン（保存値: $label）', ({ value }) => {
-  it.each(SCENARIOS.map((s) => [s.id, s] as const))('%s', async (_id, scenario) => {
-    const golden = await scenario.run({ world, repoName: value })
-    await expect(goldenText(golden)).toMatchFileSnapshot(`./__golden__/${scenario.id}.json`)
-    expect(uiRecorder.pending()).toEqual({ choices: 0, confirms: 0 })
-  })
+  it.each(SCENARIOS.map((s) => [s.id, s] as const))(
+    '%s',
+    async (_id, scenario) => {
+      const golden = await scenario.run({ world, repoName: value })
+      await expect(goldenText(golden)).toMatchFileSnapshot(`./__golden__/${scenario.id}.json`)
+      expect(uiRecorder.pending()).toEqual({ choices: 0, confirms: 0 })
+    },
+    SCENARIO_TIMEOUT_MS
+  )
 })
 
 // 保存値が URL の形のときも同じゴールデンになること（1 バイトも違わない）を確かめる行。
