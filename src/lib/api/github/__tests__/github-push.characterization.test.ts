@@ -211,13 +211,13 @@ describe('pushAllWithTreeAPI: golden path (existing repo, changed leaf)', () => 
     })
   })
 
-  it('PATCH ref uses the new commit sha with force:true', async () => {
+  it('PATCH ref uses the new commit sha without force (#387: fast-forward only)', async () => {
     stageExistingRepo({ treeEntries: [] })
     stageWriteSequence({ newCommitSha: 'commit-NEW' })
     await pushAllWithTreeAPI([leaf], notes, makeSettings())
 
     const patchCall = mock.firstCall('PATCH', '/git/refs/heads/main')
-    expect(patchCall!.body).toEqual({ sha: 'commit-NEW', force: true })
+    expect(patchCall!.body).toEqual({ sha: 'commit-NEW' })
   })
 
   it('respects a non-default branch name across ref, commit-parent and patch', async () => {
@@ -420,7 +420,22 @@ describe('pushAllWithTreeAPI: rate-limit and error branches', () => {
     expect(res.message).toBe('github.commitCreateFailed')
   })
 
-  it('returns branchUpdateFailed E-1016 when PATCH ref fails (conflict / ref mismatch)', async () => {
+  it('returns branchUpdateFailed E-1016 when PATCH ref fails (not a race)', async () => {
+    stageExistingRepo({ treeEntries: [] })
+    mock
+      .on('POST', '/git/trees', { json: { sha: 'nt' } })
+      .on('POST', '/git/commits', { json: { sha: 'nc' } })
+      .on('PATCH', '/git/refs/heads/main', {
+        status: 422,
+        json: { message: 'Reference does not exist' },
+      })
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.errorCode).toBe('E-1016')
+    expect(res.message).toBe('github.branchUpdateFailed')
+    expect(res.raced).toBeUndefined()
+  })
+
+  it('treats a non-fast-forward 422 as a race (pushRaced, raced: true) (#387)', async () => {
     stageExistingRepo({ treeEntries: [] })
     mock
       .on('POST', '/git/trees', { json: { sha: 'nt' } })
@@ -430,8 +445,24 @@ describe('pushAllWithTreeAPI: rate-limit and error branches', () => {
         json: { message: 'Update is not a fast forward' },
       })
     const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
-    expect(res.errorCode).toBe('E-1016')
+    expect(res.success).toBe(false)
+    expect(res.message).toBe('github.pushRaced')
+    expect(res.raced).toBe(true)
+    expect(res.commitSha).toBeUndefined()
+  })
+
+  it.each([
+    ['an empty body', {}],
+    ['other wording', { message: 'Something else' }],
+  ])('falls back to branchUpdateFailed when the 422 has %s (#387)', async (_label, json) => {
+    stageExistingRepo({ treeEntries: [] })
+    mock
+      .on('POST', '/git/trees', { json: { sha: 'nt' } })
+      .on('POST', '/git/commits', { json: { sha: 'nc' } })
+      .on('PATCH', '/git/refs/heads/main', { status: 422, json })
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
     expect(res.message).toBe('github.branchUpdateFailed')
+    expect(res.raced).toBeUndefined()
   })
 
   it('returns networkError E-1017 when a fetch throws mid-sequence', async () => {

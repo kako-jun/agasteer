@@ -307,7 +307,8 @@ export const BASE_SCENARIOS: Scenario[] = [
   },
   {
     id: 'T31',
-    title: '同時 Push: 後着が勝ち、先着のコミットはブランチから外れる（オブジェクトは残る）',
+    title:
+      '同時 Push: 先着が着地し、後着の ref 更新は 422 で拒否される → 後着が取り込み直して再 Push（先着の編集が残る・#387）',
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31', 'S06・29・44')
@@ -328,28 +329,247 @@ export const BASE_SCENARIOS: Scenario[] = [
       const order = world.wire.calls.filter((c) => c.method === 'PATCH').map((c) => c.device)
       gate.releaseNext()
       await settle()
+      const aCommit = world.remote.headOf()!
+      // 先着（A）の ref 更新が通った。後着（B）の更新は非 fast-forward として 422 になり、
+      // B は取得し直して再マージ → 再 Push する（再 Push の ref 更新は門を開けて通す）
       gate.releaseNext()
+      gate.releaseAll()
       await Promise.all([pa, pb])
+      await settle()
+      await rec.mark('A・B が同じ親から同時に Push（A が先着・B は 422 → 取り込み直して再 Push）')
+      expect(order.length).toBe(2)
+      // 先着の A のコミットはブランチの履歴に残り、B の最終コミットはその子（#387 修正済み）
+      expect(world.remote.history()).toContain(aCommit)
+      expect(world.remote.getCommit(aCommit).parents).toEqual([base])
+      const head = world.remote.headOf()!
+      expect(world.remote.getCommit(head).parents).toContain(aCommit)
+      expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nFROM-A\na3\n')
+      expect(world.remote.fileText('.agasteer/notes/Work/b.md')).toBe('b1\nFROM-B\nb3\n')
+      expect(b.state().lastKnownCommitSha).toBe(head)
+      // 先着だった A は、次の Push で stale と判定され、リモートの内容（自分の編集も B の編集も含む）を取り込む
+      await a.push()
+      await rec.mark('先着だった A がもう一度 Push（編集は消えていない）')
+      expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nFROM-A\na3\n')
+      expect(a.state().leaves['Work/a'].content).toBe('a1\nFROM-A\na3\n')
+      expect(a.state().leaves['Work/b'].content).toBe('b1\nFROM-B\nb3\n')
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T31-3dev',
+    title:
+      '同時 Push（3 台）: 先着だけが着地し、残りは 422 → 取り込み直して再 Push を繰り返して全員の編集が残る（#387）',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T31-3dev', 'S06・29・44')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      const b = await Device.create(world, 'B', TOKENS.B, repoName)
+      const c = await Device.create(world, 'C', TOKENS.C, repoName)
+      await a.pull()
+      await b.pull()
+      await c.pull()
+      await rec.mark('A・B・C が Pull')
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      b.edit('b', 'b1\nFROM-B\nb3\n')
+      c.edit('c', 'c1\nFROM-C\nc3\n')
+      const gate = world.remote.hold('updateRef')
+      const pa = a.pushStart()
+      const pb = b.pushStart()
+      const pc = c.pushStart()
+      await gate.arrived(3)
+      // ref の更新を 1 件ずつ通して、順序を決める（待ち行列の順は A・B・C）
+      gate.releaseNext() // A が着地する
+      await settle()
+      gate.releaseNext() // B は 422 → 取り込み直して再 Push（待ち行列は C・B'）
+      await gate.arrived(2)
+      gate.releaseNext() // C も 422 → 取り込み直して再 Push（待ち行列は B'・C'）
+      await gate.arrived(2)
+      gate.releaseNext() // B' が着地する
+      await settle()
+      gate.releaseNext() // C' は B' の前の先端が親なので、もう一度 422（待ち行列は C''）
+      await gate.arrived(1)
+      gate.releaseAll() // C'' が着地して収束する
+      await Promise.all([pa, pb, pc])
+      await settle()
+      await rec.mark('3 台が同じ親から同時に Push（先着以外は 422 → 取り込み直して再 Push）')
+      const patches = world.wire.calls.filter((cl) => cl.method === 'PATCH')
+      expect(patches.filter((cl) => cl.status === 422).length).toBeGreaterThanOrEqual(2)
+      expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nFROM-A\na3\n')
+      expect(world.remote.fileText('.agasteer/notes/Work/b.md')).toBe('b1\nFROM-B\nb3\n')
+      expect(world.remote.fileText('.agasteer/notes/Home/c.md')).toBe('c1\nFROM-C\nc3\n')
+      // 全員のコミットがブランチの履歴に残る（誰の編集も履歴から外れない）
+      const history = world.remote.history()
+      for (const d of [a, b, c]) expect(history).toContain(d.state().lastKnownCommitSha)
+      expect(uiRecorder.pending()).toEqual({ choices: 0, confirms: 0 })
+      return rec.finish([a, b, c])
+    },
+  },
+  {
+    id: 'T31-conflict',
+    title:
+      '同時 Push で同じ行を編集: 後着は 422 → 取り込み直し → マージ不能で 3 択ダイアログ。「Push」を選ぶと fast-forward で通る（#387）',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T31-conflict', 'S06・C03')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      const b = await Device.create(world, 'B', TOKENS.B, repoName)
+      await a.pull()
+      await b.pull()
+      await rec.mark('A・B が Pull')
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      b.edit('a', 'a1\nFROM-B\na3\n')
+      const gate = world.remote.hold('updateRef')
+      const pa = a.pushStart()
+      const pb = b.pushStart()
+      await gate.arrived(2)
+      gate.releaseNext()
+      await settle()
+      const aCommit = world.remote.headOf()!
+      uiRecorder.answerChoice('push')
+      gate.releaseNext()
+      gate.releaseAll()
+      await Promise.all([pa, pb])
+      await settle()
+      await rec.mark('同じ行を同時に編集して Push（B は 422 → 競合 → ダイアログ「Push」）')
+      // 先着の A のコミットは履歴に残り、B の上書き（利用者が選んだ）はその子として fast-forward で着地する
+      const head = world.remote.headOf()!
+      expect(world.remote.history()).toContain(aCommit)
+      expect(world.remote.getCommit(head).parents).toEqual([aCommit])
+      expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nFROM-B\na3\n')
+      expect(
+        world.wire.calls.filter((cl) => cl.method === 'PATCH' && cl.status === 422).length
+      ).toBe(1)
+      expect(uiRecorder.pending()).toEqual({ choices: 0, confirms: 0 })
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T31-auto',
+    title:
+      '自動 Push（無人）の同時衝突: 別ファイルなら 422 → 黙って自動マージして再 Push。ダイアログは出ない（#387）',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T31-auto', 'S06・S12')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      const b = await Device.create(world, 'B', TOKENS.B, repoName)
+      await a.pull()
+      await b.pull()
+      await rec.mark('A・B が Pull')
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      b.edit('b', 'b1\nFROM-B\nb3\n')
+      const gate = world.remote.hold('updateRef')
+      const pa = a.pushStart({ unattended: true })
+      const pb = b.pushStart({ unattended: true })
+      await gate.arrived(2)
+      gate.releaseNext()
+      await settle()
+      const aCommit = world.remote.headOf()!
+      gate.releaseNext()
+      gate.releaseAll()
+      await Promise.all([pa, pb])
+      await settle()
+      await rec.mark('2 台の自動 Push が同時に着地（後着は 422 → 自動マージ → 再 Push）')
+      const head = world.remote.headOf()!
+      expect(world.remote.getCommit(head).parents).toContain(aCommit)
+      expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nFROM-A\na3\n')
+      expect(world.remote.fileText('.agasteer/notes/Work/b.md')).toBe('b1\nFROM-B\nb3\n')
+      expect(uiRecorder.pending()).toEqual({ choices: 0, confirms: 0 })
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T31-other422',
+    title:
+      'ref 更新の 422 が競合以外（本文が fast forward でない）: 取り込み直さず、従来どおり E-1016 の失敗（#387）',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T31-other422', 'F04・T56')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      await a.pull()
+      await rec.mark('A が Pull')
+      world.clock.advance(60_000)
+      const base = world.remote.headOf()!
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      world.remote.failNext('updateRef', 422, 'Reference does not exist')
+      await a.push()
+      await rec.mark('ref 更新が 422（Reference does not exist）で失敗する Push')
+      // 再試行しない（PATCH は 1 回）。リモートは動かず、手元は dirty のまま・基準は据え置き
+      expect(world.wire.calls.filter((cl) => cl.method === 'PATCH').length).toBe(1)
+      expect(world.remote.headOf()).toBe(base)
+      expect(a.state().isDirty).toBe(true)
+      expect(a.state().lastKnownCommitSha).toBe(base)
+      return rec.finish([a])
+    },
+  },
+  {
+    id: 'T31-cap',
+    title:
+      '422（fast forward）が止まらない場合: 再試行は MERGE_MAX_AUTO_ATTEMPTS 回で止まり、従来の E-1016 の失敗になる（無限ループしない・#387）',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T31-cap', 'S06')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      await a.pull()
+      await rec.mark('A が Pull')
+      world.clock.advance(60_000)
+      const base = world.remote.headOf()!
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      world.remote.failAlways('updateRef', 422, 'Update is not a fast forward')
+      await a.push()
+      await rec.mark('ref 更新が常に 422（fast forward）になる Push')
+      // 最初の 1 回 + 再試行 3 回 = 4 回で止まる
+      expect(world.wire.calls.filter((cl) => cl.method === 'PATCH').length).toBe(4)
+      expect(world.remote.headOf()).toBe(base)
+      expect(a.state().isDirty).toBe(true)
+      expect(a.state().lastKnownCommitSha).toBe(base)
+      return rec.finish([a])
+    },
+  },
+  {
+    id: 'T31-orphan',
+    title:
+      'orphan（タイムアウト後）の ref 更新が遅れて 422: 基準の SHA を動かさず、フラグだけ解除。先着の編集は残る（#387）',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T31-orphan', 'S06・R6・54')
+      const b = await Device.create(world, 'B', TOKENS.B, repoName)
+      await b.pull()
+      await rec.mark('B が Pull')
+      const base = world.remote.headOf()!
+      world.clock.advance(60_000)
+      b.edit('b', 'b1\nFROM-B\nb3\n')
+      // B の ref 更新を門で止めたまま、30 秒でタイムアウトさせる（B は orphan になる）
+      const gate = world.remote.hold('updateRef')
+      fakeTimeoutTimers()
+      const hung = b.pushStart()
+      await gate.arrived(1)
+      await vi.advanceTimersByTimeAsync(PUSH_TIMEOUT_MS + 1)
+      await pump(hung)
+      restoreTimeoutTimers()
+      await rec.mark('B が Push（ref 更新が門で止まったまま 30 秒でタイムアウト）')
+      // その間に、別の端末が先に着地する（アプリを通さず、リモートに直接コミットを足す）
+      const otherLeaves = BASE_LEAVES.map((l) =>
+        l.title === 'a' ? { ...l, content: 'a1\nFROM-A\na3\n' } : l
+      )
+      const [aCommit] = world.remote.seed([appFiles(BASE_NOTES, otherLeaves, 2)], 'other device')
+      expect(world.remote.getCommit(aCommit).parents).toEqual([base])
       gate.releaseAll()
       await settle()
-      await rec.mark('A・B が同じ親から同時に Push（ref の更新を 1 件ずつ通す）')
-      expect(order.length).toBe(2)
-      const head = world.remote.headOf()!
-      expect(world.remote.getCommit(head).parents).toEqual([base])
-      const aCommit = a.state().lastKnownCommitSha!
-      expect(aCommit).not.toBe(head)
-      await a.push()
-      await rec.mark('先着だった A がもう一度 Push（次の stale 判定）')
-      // 現状の挙動（直さない・特性化）: 先着の A のコミットはオブジェクトとして残るが、ブランチの履歴には無い。
-      // A は自分のコミットを「同期済みの基準」と信じているので、次の stale 判定の 3 方向比較は A の編集を
-      // 基準に含めてしまい、リモートの（A の編集を持たない）内容を採る。A の編集は黙って消える。
-      // 不具合は kako-jun/agasteer#387 で追跡中。直す PR が出たら、このゴールデンの差分が意図した変更になる
-      expect(world.remote.hasCommit(aCommit)).toBe(true)
-      expect(world.remote.history()).not.toContain(aCommit)
-      expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\na2\na3\n')
-      expect(a.state().leaves['Work/a'].content).toBe('a1\na2\na3\n')
+      await rec.mark('別の端末が先に着地したあと、止まっていた B の ref 更新が遅れて 422 になる')
+      // 遅れた 422 は失敗として扱うだけ: 基準は動かさず（先着のコミットを基準に誤信しない）、リモートも動かない
+      expect(world.remote.headOf()).toBe(aCommit)
+      expect(b.state().lastKnownCommitSha).toBe(base)
+      expect(b.state().isDirty).toBe(true)
+      await b.push()
+      await rec.mark('B がもう一度 Push（stale → 自動マージ → 再 Push。先着の編集が残る）')
+      expect(world.remote.history()).toContain(aCommit)
+      expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nFROM-A\na3\n')
       expect(world.remote.fileText('.agasteer/notes/Work/b.md')).toBe('b1\nFROM-B\nb3\n')
-      return rec.finish([a, b])
+      expect(b.state().lastKnownCommitSha).toBe(world.remote.headOf())
+      return rec.finish([b])
     },
   },
   {

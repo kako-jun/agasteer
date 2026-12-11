@@ -29,7 +29,7 @@ Explaining the internal mechanisms.
 - **Git Tree API** for batch Push
 - **SHA optimization**: Unchanged files are not transferred
 - **Delete/rename support**: Automatically reflected
-- **force: true**: Personal app prioritizes success
+- **Fast-forward-only branch update**: If another device pushes at the same moment, the later one is not allowed to overwrite it. It re-fetches, merges, and pushes again (a merge dialog appears if the same lines were edited)
 
 ---
 

@@ -72,7 +72,7 @@ Refs #360。kako-jun の決定（#360 のコメント、2026-12-10）で、「Gi
 - stale 判定は `actions/git-push.ts:254` の `executeStaleCheck`。中身は `api/sync.ts:208-236` の `checkStaleStatus` で、`api/github.ts:1108-1139` の `fetchRemoteHeadSha` が `settings_invalid`／`auth_error`（401・403）／`network_error`（その他の失敗・例外、リポの 404 もここ）を返すと `check_failed` になる。
 - `git-push.ts:256-260`: `check_failed` で中止するのは無人の自動 Push（`unattended`）だけ。手動 Push は進む（`git-push.ts:332` のコメント「手動 Push は『押した』意思を尊重する」）。
 - 手元が完全（`complete`）なら確認なしで `executePush` に入る。完全でなければ `git-push.ts:295-297` で確認に回り、3 方向比較は `remoteStateUnknown`（`conflict-merge.ts:242-244`）になってダイアログが出る。そこで「Push で上書き」を選ぶと続く（本文に `modal.pushNeedsNetwork` が添えられる、`docs/development/sync/push-pull.md:447`）。
-- 送信側（`api/github.ts` の `pushAllWithTreeAPI`）は、送る直前に ref を読み直してそれを親にし（392-447 行）、全ファイルを明示した tree を作り（677 行、`base_tree` なし）、ref を `force: true` で更新する（759 行）。親を読み直すので履歴は残るが、**中身は手元の全体で置き換わる**。stale 判定が一時的に失敗して送信だけ通ると、他の端末の変更が消える。
+- 送信側（`api/github.ts` の `pushAllWithTreeAPI`）は、送る直前に ref を読み直してそれを親にし（392-447 行）、全ファイルを明示した tree を作り（677 行、`base_tree` なし）、ref を更新する（759 行。当時は `force: true`。#387 で force なしの fast-forward のみに変更）。親を読み直すので履歴は残るが、**中身は手元の全体で置き換わる**。stale 判定が一時的に失敗して送信だけ通ると、他の端末の変更が消える。
 
 **続ける理由（記録）**:
 
