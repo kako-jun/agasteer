@@ -448,7 +448,7 @@
       ]
     },
     {
-      "step": "B が同じ行を編集して Pull（pull-dirty → 「Push」→ Push のあと Pull）",
+      "step": "B が同じ行を編集して Pull（pull-dirty → 「Push」→ Push 本体の stale-push → 「Push」→ Pull）",
       "calls": [
         {
           "n": 31,

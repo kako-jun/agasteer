@@ -48,7 +48,8 @@ export const RESUME_SCENARIOS: Scenario[] = [
   },
   {
     id: 'T25-pull-dirty',
-    title: 'pull-dirty の「Push」: Push のあとに Pull をやり直す。ダイアログの回数を記録する',
+    title:
+      'pull-dirty の「Push」: Push 本体の入口の stale-push ダイアログがもう 1 回出る（計 2 回）。Push のあとの Pull は noRemoteChanges のトーストだけ',
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T25-pull-dirty', 'S15（G18）・T101')
@@ -61,7 +62,17 @@ export const RESUME_SCENARIOS: Scenario[] = [
       b.edit('a', 'a1\nFROM-B\na3\n')
       uiRecorder.answerChoice('push', 'push')
       await b.pull()
-      await rec.mark('B が同じ行を編集して Pull（pull-dirty → 「Push」→ Push のあと Pull）')
+      await rec.mark(
+        'B が同じ行を編集して Pull（pull-dirty → 「Push」→ Push 本体の stale-push → 「Push」→ Pull）'
+      )
+      // 1 回目は pull-dirty（Pull・Push・キャンセル）。「Push」を選ぶと pushToGitHub を呼び、その入口の stale 判定が
+      // 同じ衝突をまた見つけて stale-push のダイアログ（modal.staleEdit）を出す＝2 回目。その「Push」で上書きし、
+      // そのあとの Pull のやり直しは「リモートに変更なし」のトーストだけ（Push を選んだのにもう一度聞かれる点は UX の疑問）
+      expect(dialogOptions()).toEqual([
+        ['pull', 'push', 'cancel'],
+        ['pull', 'push', 'cancel'],
+      ])
+      expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nFROM-B\na3\n')
       return rec.finish([a, b])
     },
   },
@@ -147,7 +158,7 @@ export const RESUME_SCENARIOS: Scenario[] = [
   {
     id: 'T32',
     title:
-      'ref の遅延（#316）: PATCH 直後の GET が古い値を返しても、次の Push は兄弟コミットを作らない',
+      'ref の遅延（#316）: PATCH 直後の GET が古い値を返すと stale と誤検出するが、押し切っても次の Push は兄弟コミットを作らない',
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T32', 'S07・#316')
@@ -165,6 +176,7 @@ export const RESUME_SCENARIOS: Scenario[] = [
       uiRecorder.answerChoice('push')
       await a.push()
       await rec.mark('A がもう一度 Push')
+      expect(dialogOptions()).toEqual([['pull', 'push', 'cancel']])
       expect(world.remote.getCommit(world.remote.headOf()!).parents).toEqual([first])
       expect(a.state().lastKnownCommitSha).toBe(world.remote.headOf())
       expect(a.state().isDirty).toBe(false)
@@ -173,7 +185,8 @@ export const RESUME_SCENARIOS: Scenario[] = [
   },
   {
     id: 'T33',
-    title: 'ref の遅延中の連続 Push（Ctrl+S 連打）: 各 Push の親は直前のコミット',
+    title:
+      'ref の遅延中の連続 Push（Ctrl+S 連打）: 古い ref を親にした Push は 422 で拒否され、再取得→自動マージ→再 Push で通る。各 Push の親は直前のコミット',
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T33', 'S07')
@@ -185,6 +198,8 @@ export const RESUME_SCENARIOS: Scenario[] = [
       for (const n of [1, 2, 3]) {
         world.clock.advance(60_000)
         a.edit('a', `a1\nA${n}\na3\n`)
+        // 兄弟コミットにならない根拠は #387（#396）の非 force の ref 更新。古い ref を親に作った Push は PATCH が 422 になり、
+        // 再取得 → 自動マージ → 再 Push で 200 になる（2・3 回目とも）。
         // 1 回目は遅延の前。2 回目以降は、古い ref を読んで stale と誤検出し、押し切るまでに 2 回聞かれる
         if (n >= 2) uiRecorder.answerChoice('push', 'push')
         await a.push()
@@ -201,11 +216,46 @@ export const RESUME_SCENARIOS: Scenario[] = [
   },
   {
     id: 'T34',
-    title: 'orphan: 30 秒超の遅延のあと成功 → SHA が追従し、次の Push の親は orphan のコミット',
+    title:
+      'orphan: 30 秒超の遅延のあと成功 → 飛行中フラグが自分の印のまま＝そのまま SHA が追従（成功トースト）。次の Push の親は orphan のコミット',
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T34', 'S08')
       const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      await a.pull()
+      await rec.mark('A が Pull')
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nA2\na3\n')
+      const gate = world.remote.hold('updateRef')
+      fakeTimeoutTimers()
+      const hung = a.pushStart()
+      await gate.arrived(1)
+      await vi.advanceTimersByTimeAsync(PUSH_TIMEOUT_MS + 1)
+      await pump(hung)
+      restoreTimeoutTimers()
+      await rec.mark('A が Push（ref 更新が 30 秒止まってタイムアウト）')
+      gate.releaseAll()
+      await settle()
+      const orphan = world.remote.headOf()!
+      await rec.mark('止まっていた ref 更新が遅れて成功する（orphan の追従）')
+      expect(a.state().lastKnownCommitSha).toBe(orphan)
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nA2\nA3\n')
+      await a.push()
+      await rec.mark('A がもう一度 Push')
+      expect(world.remote.getCommit(world.remote.headOf()!).parents).toEqual([orphan])
+      expect(dialogOptions()).toEqual([])
+      return rec.finish([a])
+    },
+  },
+  {
+    id: 'T34-verify',
+    title:
+      'orphan が遅れて成功: 飛行中フラグが保存されない端末（設定を保存しない）では「別の Push が挟まった」側に入り、リモート HEAD を確かめて SHA を揃える（verify-align。成功トーストは出ない）',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T34-verify', 'S08')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName, false)
       await a.pull()
       await rec.mark('A が Pull')
       world.clock.advance(60_000)
@@ -239,7 +289,6 @@ export const RESUME_SCENARIOS: Scenario[] = [
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T35', 'S08・#346')
       const a = await Device.create(world, 'A', TOKENS.A, repoName)
-      a.persistSettings()
       await a.pull()
       await rec.mark('A が Pull')
       fakeTimeoutTimers()
@@ -279,7 +328,8 @@ export const RESUME_SCENARIOS: Scenario[] = [
       const head = world.remote.headOf()!
       world.clock.advance(60_000)
       a.edit('a', 'a1\nOFFLINE\na3\n')
-      for (let i = 0; i < 5; i++) world.remote.dropResponse('getRef', 'reject')
+      // stale 判定の getRef が通信エラーになった時点で中止するので、故障は 1 回で足りる
+      world.remote.dropResponse('getRef', 'reject')
       await a.push({ unattended: true })
       await rec.mark('オフラインで自動 Push（stale 判定ができず中止）')
       expect(nonGet(a)).toEqual([])

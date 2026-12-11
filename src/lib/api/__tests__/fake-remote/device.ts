@@ -70,7 +70,13 @@ export class Device {
     world: World,
     name: string,
     token: string,
-    repoName: string = world.repo
+    repoName: string = world.repo,
+    /**
+     * 設定（リポ名）を localStorage にも保存するか（既定 true。本番は設定の変更が保存される）。
+     * false にすると、あとの保存（dirty フラグなど）で「現在リポ名の控え」が空になり、Push 飛行中フラグなどが
+     * 保存されない（本番と別の分岐に入る）。その分岐を特性化したいシナリオだけが false にする
+     */
+    persistSettings = true
   ): Promise<Device> {
     const d = new Device(name, token, world, repoName)
     d.enter()
@@ -101,6 +107,7 @@ export class Device {
     )
     await d.mods.data.setCurrentRepo(repoName)
     stores.settings.value = { ...stores.settings.value, token, repoName }
+    if (persistSettings) d.mods.data.saveSettings(stores.settings.value)
     d.leave()
     return d
   }
@@ -135,17 +142,9 @@ export class Device {
     await settle()
   }
 
-  /**
-   * 設定（リポ名）を localStorage にも保存する。本番は設定の変更が保存される。保存しないと、あとの保存
-   * （dirty フラグなど）で「現在リポ名の控え」が空になり、以降 Push 飛行中フラグなどが保存されない。
-   * 既存のシナリオ（ゴールデン）を変えないよう、必要なシナリオだけが呼ぶ（既定では保存しない）
-   */
-  persistSettings(): void {
-    this.enter()
-    this.mods.data.saveSettings(this.mods.stores.settings.value)
-  }
-
-  /** 起動時の Pull（`pullFromGitHub(true)`）。dirty な手元があれば startup-dirty になる。`onCancel` は起動時のキャンセル処理 */
+  /** 起動時の Pull（`pullFromGitHub(true)`）。dirty な手元があれば startup-dirty になる。`onCancel` は起動時のキャンセル処理。
+   * ストアに直接 dirty を作った端末で呼ぶので、本番の `initApp` が先にやる「事前のキャッシュ読み込み（`applyPersistedStartupCache`）」と、
+   * 先に計算した stale 結果（`precomputedStale`）の受け渡しは通らない（E 層・U 層） */
   async pullStartup(onCancel?: () => Promise<void>): Promise<void> {
     this.enter()
     await this.mods.pull.pullFromGitHub(true, onCancel)

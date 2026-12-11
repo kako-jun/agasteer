@@ -330,7 +330,20 @@
           },
           "cache": "no-store",
           "status": 200
-        },
+        }
+      ],
+      "ui": [
+        {
+          "kind": "toast",
+          "fn": "showPushCompletionToast",
+          "message": "toast.pushLateSuccess",
+          "variant": "success"
+        }
+      ]
+    },
+    {
+      "step": "A がもう一度 Push",
+      "calls": [
         {
           "n": 21,
           "device": "A",
@@ -352,20 +365,15 @@
           },
           "cache": "no-store",
           "status": 200
-        }
-      ],
-      "ui": []
-    },
-    {
-      "step": "A がもう一度 Push",
-      "calls": [
+        },
         {
           "n": 23,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo",
           "headers": {
-            "authorization": "Bearer tok-A"
+            "authorization": "Bearer tok-A",
+            "content-type": "application/json"
           },
           "cache": "no-store",
           "status": 200
@@ -376,37 +384,14 @@
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
           "headers": {
-            "authorization": "Bearer tok-A"
+            "authorization": "Bearer tok-A",
+            "content-type": "application/json"
           },
           "cache": "no-store",
           "status": 200
         },
         {
           "n": 25,
-          "device": "A",
-          "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo",
-          "headers": {
-            "authorization": "Bearer tok-A",
-            "content-type": "application/json"
-          },
-          "cache": "no-store",
-          "status": 200
-        },
-        {
-          "n": 26,
-          "device": "A",
-          "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
-          "headers": {
-            "authorization": "Bearer tok-A",
-            "content-type": "application/json"
-          },
-          "cache": "no-store",
-          "status": 200
-        },
-        {
-          "n": 27,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/commits/c3628523a16d937e99112efe2e0c8cc3d23a2550",
@@ -417,7 +402,7 @@
           "status": 200
         },
         {
-          "n": 28,
+          "n": 26,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/trees/ef1ea95b0316d717656e2d928a3280abb722ab4b?recursive=1",
@@ -428,7 +413,7 @@
           "status": 200
         },
         {
-          "n": 29,
+          "n": 27,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/blobs/9c07169baf8992f7d60ab4ee9c82e5d714d4fc08",
@@ -439,7 +424,7 @@
           "status": 200
         },
         {
-          "n": 30,
+          "n": 28,
           "device": "A",
           "method": "POST",
           "url": "https://api.github.com/repos/owner/repo/git/trees",
@@ -496,7 +481,7 @@
           "status": 201
         },
         {
-          "n": 31,
+          "n": 29,
           "device": "A",
           "method": "POST",
           "url": "https://api.github.com/repos/owner/repo/git/commits",
@@ -522,7 +507,7 @@
           "status": 201
         },
         {
-          "n": 32,
+          "n": 30,
           "device": "A",
           "method": "PATCH",
           "url": "https://api.github.com/repos/owner/repo/git/refs/heads/main",
@@ -536,7 +521,7 @@
           "status": 200
         },
         {
-          "n": 33,
+          "n": 31,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
@@ -547,7 +532,7 @@
           "status": 200
         },
         {
-          "n": 34,
+          "n": 32,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/metadata.json?t=1767225750001",
@@ -600,8 +585,8 @@
         "getBlob": 3,
         "getCommit": 2,
         "getContents": 4,
-        "getRef": 9,
-        "getRepo": 7,
+        "getRef": 8,
+        "getRepo": 6,
         "getTree": 3,
         "updateRef": 2
       }
