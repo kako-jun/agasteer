@@ -442,8 +442,7 @@
             "content-type": "application/json"
           },
           "body": {
-            "sha": "c912783519b4e93090f50d693cd003400eec087f",
-            "force": true
+            "sha": "c912783519b4e93090f50d693cd003400eec087f"
           },
           "status": 200
         },
@@ -845,8 +844,7 @@
             "content-type": "application/json"
           },
           "body": {
-            "sha": "a522ecd20677eddd3f13c736a3884cf12efe4432",
-            "force": true
+            "sha": "a522ecd20677eddd3f13c736a3884cf12efe4432"
           },
           "status": 200
         },
