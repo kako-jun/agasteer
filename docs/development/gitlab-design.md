@@ -237,8 +237,14 @@ GitLab.com の Free は**認証済みで 1 分 100 回**。今の Pull は「変
 
 ### 1.9 認証・指定・保存キー
 
-- **トークン**: Personal access token、スコープ `api`（`read_api` では書けない。`write_repository` は API に使えない）。ヘッダは `PRIVATE-TOKEN`（preflight の許可を実測済み）。URL には載せない。Project/Group access token も同じヘッダで動くが、GitLab.com では Premium 以上なので案内は Personal access token にする。
-- **期限**: 最長 1 年（既定）。接続テストのときに `GET /personal_access_tokens/self` で `expires_at` と `scopes` を読み、期限の日付と、`api` が無いことを表示する（C9: 全権限のトークンで 2026-12-11 に再実行したが、`/personal_access_tokens/self` は 403 `insufficient_granular_scope` のままで、応答の形（`expires_at`・`scopes`）は未確認。`Personal Access Token: Read` を付けたトークンでないと読めない。読めなければ表示しないだけ）。**トークンの権限（確認済み C-token）**: 実機プローブで使ったトークンは、コミット・ブランチ・プロジェクトの書き込みと一部の読み取りは通ったが、ツリー・ファイル・blob・アーカイブの読み取りが 403 `insufficient_granular_scope`（`Repository: Read` が要る）だった。2026-12-11 に `Repository: Read` を足した全権限のトークンで再実行し、ツリー・ファイル・blob・アーカイブは読めた（C3・C6・C7・C15・C17・C19）。ただし全権限で実施したので、**最小権限の組は 2 本目のトークンで確定する**（`api` スコープの従来型で足りるかも未確認）。細粒度のトークンを使う利用者のために、案内に必要な権限を載せる。接続テストは `GET /user`（細粒度では `User: Read` が要り 403）でなく、`GET /projects/:id` とツリーの 1 回の読み取りにし、`insufficient_granular_scope` は専用の文言で出し分ける。
+- **トークン**: Personal access token。**細粒度のトークンを案内する（実測で動作確認済み。必要な権限は次の「トークンの権限」）**。従来型のスコープ `api` で足りるかは未確認（`read_api` では書けない。`write_repository` は API に使えない）。ヘッダは `PRIVATE-TOKEN`（preflight の許可を実測済み）。URL には載せない。Project/Group access token も同じヘッダで動くが、GitLab.com では Premium 以上なので案内は Personal access token にする。
+- **期限**: 最長 1 年（既定）。接続テストのときに `GET /personal_access_tokens/self`（細粒度では `Personal Access Token: Read`＝user の `read_personal_access_token` が要る）で期限を読んで表示する。**応答の形（C9・最小権限のトークンで 2026-12-11 に確認済み）**: `expires_at`（文字列。`YYYY-MM-DD`。期限なしのトークンでは無いかもしれない＝無ければ表示しない）、`active`・`revoked`（真偽）、`granular`（真偽）、`scopes`（文字列の配列。細粒度は `["granular"]` だけで、`api` は出ない）、`granular_scopes`（配列。各要素は `access`・`permissions`（文字列の配列）・`project_id`・`group_id`）、`created_at`・`last_used_at`（文字列）、`id`・`user_id`（数値）、`name`・`description`（文字列）、`last_used_ips`（配列）。したがって「`api` が無い」の判定は細粒度では使えず、権限の過不足は 403 の `error_description`（下）で知る。読めなければ（403）表示しないだけ。
+- **トークンの権限（実測。最小権限のトークンで C3・C6・C7・C15・C17・C19・書き込みを確認済み）**: 細粒度の Personal access token で、対象を同期先のプロジェクト 1 つ（`selected_memberships`）に絞り、次を付ければ足りる。
+  - プロジェクト: **Commit: Create**（`create_commit`。書き込み。main への直接コミット）、**Commit: Read**（`read_commit`）、**Project: Read**（`read_project`。接続テスト・`empty_repo`・`default_branch`・`repository_object_format`）、**Branch: Read**（`read_branch`。ブランチ先端の読み取り）、**Repository: Read**（`read_repository`。ツリー・ファイル・blob・アーカイブ）。
+  - ユーザー: **Personal Access Token: Read**（`read_personal_access_token`。期限の表示用。無くても動く＝期限が出ないだけ）。
+  - **Branch: Create・Branch: Delete は要らない**（Agasteer は既存のブランチ `main` へ書くだけ。`POST /repository/commits` は `branch=main` の直接コミットで 201）。**User: Read も要らない**（接続テストに `GET /user` を使わない）。
+  - 権限が足りないとき、403 の本文は `{"error":"insufficient_granular_scope","error_description":"Access denied: This operation requires a fine-grained personal access token with the following project permissions: [Branch: Create]."}`。user 権限の場合は `…following user permissions: [User: Read].`。**必要な権限名は `error_description` の `[` `]` の中に入る**ので、「トークンの権限が足りません（必要: …）」と、その名前をそのまま出す。
+  - 注意（実測）: `POST /repository/commits` に新しい `branch` と `start_branch` を付けると、**`Branch: Create` が無くても 201 でブランチが作られる**（権限は Commit: Create だけで通る）。逆に `Branch: Delete` が無いと、そのブランチは API から消せない（403 `[Branch: Delete]`）。アプリは新しいブランチを作らないので影響しないが、ブランチを作るコードを足す時は、権限の外から作れてしまう点に注意する。
 - **保存**: トークンは今の GitHub トークンと同じ所（`localStorage` の `settings`）に同じ扱いで置く。安全度を変えない。
 - **ホスト**: v1 は gitlab.com だけ。同期先は入力した URL のホストで決める（§3.1）ので、それ以外のホストの URL は「対応していない同期先」として扱う。セルフホストは、インスタンスごとに CORS・版・レート制限が違い、体感を保証できないため。ただし保存キー・URL の判定・設定の形はホストを含めて作り、後から足すときに移行を要らなくする（§3.1 の「将来の自己ホスト型」）。
 - **プロジェクトの指定**: URL `https://gitlab.com/namespace/…/project`（2 階層以上。サブグループ可）で入れる。パスの各セグメントは `[A-Za-z0-9_.-]+`。API では `namespace/…/project` 全体を `encodeURIComponent` して `:id` に入れる（`/`→`%2F`）。数値 ID は受け付けない（URL の判定と保存キーに使えないため）。
@@ -649,7 +655,7 @@ T13・T37・T27・T38 の 4 PR は、修正と一緒に特性化テストを足�
 | 6   | C6  | アーカイブ zip の中のパスの形（先頭のディレクトリ名）、BOM・CRLF・不正な UTF-8 のファイルが blob SHA と一致するか、生成に時間がかかる場合の応答                         | 1.6 のまとめ取りが使えるか                        |
 | 7   | C7  | raw blob と `encoding: base64` の往復で、BOM・CRLF・不正な UTF-8 が 1 バイトも変わらないか                                                                              | 18・35                                            |
 | 8   | C8  | 書いた直後のブランチの読み直しが古い値を返すか                                                                                                                          | 47（#316 の比較材料）                             |
-| 9   | C9  | `GET /personal_access_tokens/self` の応答（`expires_at`・`scopes`）                                                                                                     | 期限・スコープの表示                              |
+| 9   | C9  | `GET /personal_access_tokens/self` の応答（`expires_at`・`scopes`・`granular_scopes`）                                                                                                     | 期限・スコープの表示                              |
 | 10  | C10 | `..` という名前のノートを GitHub と GitLab に Push したときの結果                                                                                                       | 57                                                |
 | 11  | C11 | メディア用プロジェクトの作成（同名 2 回目のステータス、グループの namespace に作る権限）                                                                                | 11                                                |
 | 12  | C12 | `statistics=true` の `repository_size` が Owner のトークンで読めるか、更新の遅れ                                                                                        | E-1 の容量表示                                    |
@@ -666,9 +672,9 @@ T13・T37・T27・T38 の 4 PR は、修正と一緒に特性化テストを足�
 **実施結果（2026-12-10・12-11、詳細は [gitlab-probe-results.md](./gitlab-probe-results.md)）**: 12-10 のトークンは `Repository: Read` が無く読み取り系の一部が 403 `insufficient_granular_scope` だった。12-11 に全権限のトークンで、ブロックされた項目を再実行した。
 
 - **確認済み**: C1（保護ブランチの force は 400 で拒否）、C2・C16（空リポの最初のコミット・`default_branch: "main"`）、C3（空 tree のルートは 200 `[]`）、C4・C20（actions の誤り・順序・`.gitkeep`）、C5（上限 100・429 に CORS あり）、C6（アーカイブ zip の全ファイルが blob SHA と一致）、C7（raw blob が 1 バイトも変わらない）、C8（直後の読み直しは古くならない）、C12・C18（統計・`repository_object_format`）、C14（同時は片方が 400）、C10（GitLab 側のみ。`..` は黙って解決される）、C15（keyset が `Link` で最後まで続く。`per_page=200` も通る）、C17（preflight 許可・認証つき raw が読めてバイト一致）、C19（新しい SHA のツリーが直後に 200）。
-- **未確定**: C9（`personal_access_tokens/self` が全権限のトークンでも 403。`Personal Access Token: Read` が要る）。
+- **C9 は確定**（最小権限のトークンで 12-11 に確認。応答の形は §1.9）。`Personal Access Token: Read` が要る。
 - **未実施**: C11（一時プロジェクトの作成は今回の条件の外）、C21（手作業）、C10 の GitHub 側（トークンなし）。
-- **トークンの権限**: 12-11 の再実行は全権限のトークンで行った。最小権限は 2 本目で確定する。
+- **最小権限（確定）**: 2 本目の最小権限の細粒度トークンで全項目を再実行し、全権限のときと同じ結果だった。必要な権限は §1.9。Branch の Create・Delete は不要。
 
 ### 5.2 リスクの一覧
 

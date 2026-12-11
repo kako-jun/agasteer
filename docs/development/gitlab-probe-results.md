@@ -37,7 +37,7 @@
 | C6  | 一致（再実行 12-11）    | アーカイブ zip の全ファイル（BOM・CRLF・不正 UTF-8・日本語名・絵文字名・空）が blob SHA と一致。zip の先頭ディレクトリ名は path に依存（下の C6）                                                  |
 | C7  | 一致（再実行 12-11）    | raw blob と `files/…/raw` が送ったバイトと 1 バイトも違わない（6 種）                                                                                                                              |
 | C8  | 一致                    | 書いた直後のブランチの読み直しで、古い値は 24 回中 0 回                                                                                                                                            |
-| C9  | **未確定（再実行しても 403）** | 全権限のトークンでも `/personal_access_tokens/self` は 403 `insufficient_granular_scope`。`expires_at`・`scopes` の形は確認できず                                                          |
+| C9  | 一致（再実行 12-11 最小権限） | `/personal_access_tokens/self` が 200。`expires_at`・`active`・`revoked`・`scopes: ["granular"]`・`granular_scopes` を確認（下の「最小権限での再実行」）                                          |
 | C10 | 一部実施                | GitLab 側だけ実施。`..` を含むパスは**黙って正規化**される（不一致の可能性）。GitHub 側は未実施（トークンなし）                                                                                    |
 | C11 | **未実施**              | 一時プロジェクトの作成が、今回の「`agasteer-test` 以外に触らない」条件に反する                                                                                                                     |
 | C12 | 一致                    | `?statistics=true` で `repository_size` が読めた。ただし更新は遅い（コミット 1 件の実際は 100 件超なのに `commit_count: 1`）                                                                       |
@@ -218,3 +218,51 @@
 
 - 開始時・終了時とも `main` 先端は `0372fc4362e7529da0f161ba861d85ea38a83216`（`.gitkeep` と `.agasteer/notes/x.md` のみ）。既定ブランチ `main`、`empty_repo: false`、保護ブランチの設定なし。
 - 一時ブランチ `probe-20261211…-r2`・`-r2b` は削除済み。ブランチ一覧は `main` のみ。保護設定は触っていない。一時プロジェクトは作っていない。
+
+## 最小権限での再実行（2026-12-11）
+
+- 2 本目の細粒度トークン。対象は `agasteer-test`（project_id 90124723）だけ。付与は project: `create_commit`・`read_commit`・`read_project`・`read_branch`・`read_repository`、user: `read_personal_access_token`。**Branch の Create・Delete は無し**。Origin 付き。値は記録していない。
+- 書き込みは `main` への直接コミット（`start_sha`・`force` なし）。一時ブランチを使わない（アプリの実際の動きと同じ）。
+
+### 必要最小権限（確定）
+
+| 権限（細粒度の名前）        | 使う経路                                                                                      |
+| --------------------------- | --------------------------------------------------------------------------------------------- |
+| Commit: Create              | `POST /repository/commits`（main への Push）                                                  |
+| Commit: Read                | `GET /repository/commits/:sha`（コミットの読み取り）                                          |
+| Project: Read               | `GET /projects/:id`（接続テスト・`default_branch`・`empty_repo`・`repository_object_format`） |
+| Branch: Read               | `GET /repository/branches[/:b]`（ブランチ先端）                                               |
+| Repository: Read            | ツリー・blob・ファイルの raw・`archive.zip`                                                   |
+| Personal Access Token: Read | `GET /personal_access_tokens/self`（期限の表示。無くても動く）                                 |
+
+- **Branch の Create・Delete・User: Read は不要と確定**（アプリが使わない経路。付けなくても全項目が動いた）。各権限が「個別に必須」かは、付与を 1 つずつ外す試験はしていない（403 の本文が必要権限名を教える経路：ツリー等=Repository: Read、ブランチ作成=Branch: Create、`GET /user`=User: Read）。
+
+### 項目ごとの結果（全権限のときと同じ）
+
+- **書き込み**: `main` へ 201（6 ファイル、BOM・CRLF・不正 UTF-8・日本語名・絵文字名・空・PNG）。`start_sha` 無しで通る。
+- **C19**: 返ったコミット `id` を `ref` にしたツリーが 1 回目から 200（11 件）。ブランチ先端も同じ SHA。
+- **C7**: blob raw と `files/…/raw` が 6 件すべて送ったバイトと一致。
+- **C6**: `archive.zip?sha=<SHA>` が 200・`application/zip`・ACAO `*`。zip 内の全 blob の SHA がツリーの `id` と一致。
+- **C17**: `OPTIONS` 200（ACAO `*`・`access-control-allow-headers: private-token`）。認証つき GET は 200・`image/png`・ACAO `*`・バイト一致。
+- **C15**: 250 件を keyset で、`per_page=100` は 3 ページ、`200` は 2 ページで合計 250。
+- **C3**: 全 258 ファイルを `delete` するコミットは 201。ルートのツリーは SHA・`main`・recursive・keyset のすべてで 200 `[]`。その後 `.gitkeep` と `x.md` を復元。
+
+### C9 トークン自身の情報（200）
+
+キー名と型だけ（値は記録しない）: `id` 数値、`name` 文字列、`description` 文字列、`revoked` 真偽、`active` 真偽、`granular` 真偽、`created_at` 文字列、`last_used_at` 文字列、`expires_at` 文字列（日付）、`user_id` 数値、`last_used_ips` 文字列の配列、`scopes` 文字列の配列（**`["granular"]` のみ**）、`granular_scopes` 配列（各要素 `access` 文字列・`permissions` 文字列の配列・`project_id` 数値か null・`group_id` null）。`access` は `selected_memberships`（project）と `user`。`api` は出ないので、細粒度では「`api` が無い」警告は使えない。
+
+### 403 の出し分け（逐語）
+
+- ブランチ作成（`POST /repository/branches`）: `{"error":"insufficient_granular_scope","error_description":"Access denied: This operation requires a fine-grained personal access token with the following project permissions: [Branch: Create]."}`
+- ブランチ削除（`DELETE /repository/branches/:b`）: 同じ形で `[Branch: Delete].`
+- `GET /user`: `{"error":"insufficient_granular_scope","error_description":"Access denied: This operation requires a fine-grained personal access token with the following user permissions: [User: Read]."}`
+- 必要な権限名は `error_description` の `[` `]` の中に入る。user 権限のときは `project permissions` が `user permissions` になる。
+
+### 新しい発見: Commits API はブランチを作れてしまう
+
+`POST /repository/commits` に新しい `branch` と `start_branch=main` を付けると、**Branch: Create が無くても 201 でブランチが作られた**（必要なのは Commit: Create だけ）。作ったブランチは `Branch: Delete` が無いので API から消せなかった（403）。アプリは新しいブランチを作らないので影響しないが、権限の絞りで防げない経路として設計に残す。
+
+### 後始末
+
+- `main` の tree は開始時と同じ（`.gitkeep`＝`e69de29b…`（空）、`.agasteer/notes/x.md`＝`ce013625…`（6 バイト、元と同一））。ただし**コミット SHA は変わった**: 先端は `e49358b99185d82803ed0e520a31b317baaf3480`（0372fc43 の上に、書き込み・250 件・全削除・復元のコミットが積まれている）。
+- **ブランチ一覧は `main` と `probe3-nb`（`29fd750b`、`t/a.md` 1 ファイルだけ）の 2 本**。`probe3-nb` はこのトークンに Branch: Delete が無く、消せなかった。全権限のトークンで `DELETE /repository/branches/probe3-nb` を 1 回実行して消す必要がある。
