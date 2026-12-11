@@ -46,6 +46,10 @@ export interface Scenario {
   run(env: ScenarioEnv): Promise<Golden>
 }
 
+/** ref 更新（PATCH）が止め門に着いた端末の順。入れ替わったら、あとの待ちがハングする前にここで落とす */
+const arrivalOrder = (world: World): string[] =>
+  world.wire.calls.filter((c) => c.method === 'PATCH').map((c) => c.device)
+
 export const BASE_SCENARIOS: Scenario[] = [
   {
     id: 'T01',
@@ -333,7 +337,8 @@ export const BASE_SCENARIOS: Scenario[] = [
       await gate.arrived(1)
       const pb = b.pushStart()
       await gate.arrived(2)
-      const order = world.wire.calls.filter((c) => c.method === 'PATCH').map((c) => c.device)
+      const order = arrivalOrder(world)
+      expect(order).toEqual(['A', 'B'])
       gate.releaseNext()
       await settle()
       const aCommit = world.remote.headOf()!
@@ -389,6 +394,7 @@ export const BASE_SCENARIOS: Scenario[] = [
       await gate.arrived(2)
       const pc = c.pushStart()
       await gate.arrived(3)
+      expect(arrivalOrder(world)).toEqual(['A', 'B', 'C'])
       // ref の更新を 1 件ずつ通して、順序を決める（待ち行列の順は A・B・C）
       gate.releaseNext() // A が着地する
       await settle()
@@ -438,6 +444,7 @@ export const BASE_SCENARIOS: Scenario[] = [
       await gate.arrived(1)
       const pb = b.pushStart()
       await gate.arrived(2)
+      expect(arrivalOrder(world)).toEqual(['A', 'B'])
       gate.releaseNext()
       await settle()
       const aCommit = world.remote.headOf()!
@@ -481,6 +488,7 @@ export const BASE_SCENARIOS: Scenario[] = [
       await gate.arrived(1)
       const pb = b.pushStart({ unattended: true })
       await gate.arrived(2)
+      expect(arrivalOrder(world)).toEqual(['A', 'B'])
       gate.releaseNext()
       await settle()
       const aCommit = world.remote.headOf()!
