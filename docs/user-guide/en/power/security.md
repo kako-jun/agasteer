@@ -6,11 +6,11 @@ Data storage locations and security considerations.
 
 ## Data Storage Locations
 
-| Data         | Storage                              |
-| ------------ | ------------------------------------ |
-| GitHub Token | LocalStorage (AES-GCM encrypted)     |
-| Note Content | IndexedDB + GitHub (HTTPS encrypted) |
-| Settings     | LocalStorage                         |
+| Data         | Storage                                        |
+| ------------ | ---------------------------------------------- |
+| GitHub Token | LocalStorage (AES-GCM encrypted)               |
+| Note Content | IndexedDB + sync destination (HTTPS encrypted) |
+| Settings     | LocalStorage                                   |
 
 ---
 

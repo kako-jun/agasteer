@@ -20,6 +20,8 @@
     "dbError": "A database error occurred."
   },
   "header": {
+    "pullIconLabel": "Pull from {provider}",
+    "pushIconLabel": "Push to {provider}",
     "settings": "Open settings",
     "help": "How to use",
     "pull": "Pull",
@@ -120,20 +122,22 @@
       "credentialsInUrl": "Do not include credentials in the URL. Enter the token in the token field."
     },
     "github": {
-      "title": "GitHub Integration",
+      "title": "{provider} Integration",
+      "setupGuideTitle": "How to setup {provider}",
+      "openRepoTitle": "Open repository on {provider}",
       "repoName": "Repository URL",
       "repoPlaceholder": "https://github.com/owner/repo",
       "repoHelp": {
         "title": "How to Find the Repository URL",
         "description": "Open your repository on GitHub and paste the URL from the browser's address bar."
       },
-      "token": "GitHub Token",
+      "token": "{provider} Token",
       "tokenPlaceholder": "ghp_...",
       "showToken": "Show token",
       "hideToken": "Hide token",
       "tokenHelp": {
-        "title": "How to Get GitHub Personal Access Token",
-        "description": "Follow the steps shown above to obtain your GitHub Personal Access Token. Please keep your token secure."
+        "title": "How to Get {provider} Personal Access Token",
+        "description": "Follow the steps shown above to obtain your {provider} Personal Access Token. Please keep your token secure."
       },
       "username": "Commit Username",
       "usernamePlaceholder": "your-name",
@@ -312,7 +316,7 @@
     "queuedOffline": "Offline: {name} is queued and will upload when back online",
     "queuedRetry": "Failed to upload {name} (kept in queue, will retry automatically)",
     "errors": {
-      "not_configured": "Set up GitHub integration to attach files",
+      "not_configured": "Set up {provider} integration to attach files",
       "format_not_allowed": "This file type cannot be attached: {name}",
       "size_exceeded": "Files over 100MB cannot be attached: {name}",
       "storage_failed": "Could not attach {name} (local storage failed)",
@@ -335,7 +339,7 @@
       "orphan": "Unreferenced",
       "orphanHint": "Not referenced by any note (including the archive). Deleting it will not break anything",
       "orphanUnavailable": "Unreferenced detection is on hold (open the Archive screen once, and media not referenced by any note will be labeled \"Unreferenced\")",
-      "notConfigured": "GitHub integration isn't set up. Open Settings to configure your token and repository.",
+      "notConfigured": "{provider} integration isn't set up. Open Settings to configure your token and repository.",
       "loadFailed": "Failed to load the media list",
       "retry": "Retry",
       "delete": "Delete",
@@ -369,7 +373,7 @@
     "pushNeedsNetwork": "The remote state could not be checked. \"Pull from remote\" also needs a network connection.",
     "staleEditDiagnostic": "\n\nLocal: {localSha} (push #{localCount})\nRemote: {remoteSha} (push #{remoteCount})",
     "unsavedChanges": "You have unsaved changes. Pull will overwrite them. Continue?",
-    "unsavedChangesOnStartup": "Your previous edits were not saved to GitHub.\nPulling will lose them. Pull anyway?\n\nSelect 'Cancel' to keep local changes.",
+    "unsavedChangesOnStartup": "Your previous edits were not saved to {provider}.\nPulling will lose them. Pull anyway?\n\nSelect 'Cancel' to keep local changes.",
     "unsavedChangesChoice": "You have unsaved changes.\nPulling will overwrite them.",
     "pushHangRecovery": "Push response was lost; state is uncertain.\nChoose to fetch remote or overwrite with local.",
     "conflictBugReportHint": "See Settings > Bug report for details.",
@@ -386,7 +390,7 @@
       "remoteUnavailable": "Could not get the latest remote content.",
       "untracked": "The common base has files without a recorded ID (for example, files added outside the app).",
       "tooLarge": "The repository is too large to compare.",
-      "rateLimited": "The GitHub API rate limit has been reached.",
+      "rateLimited": "The {provider} API rate limit has been reached.",
       "failed": "An error occurred while comparing.",
       "keepsChanging": "The content kept changing during comparison. Choose Cancel to compare again on the next sync.",
       "metadataInvalid": "metadata.json is broken, so the comparison is not possible.",

@@ -6,11 +6,11 @@ List of keyboard shortcuts.
 
 ## Basic Shortcuts
 
-| Shortcut               | Action                |
-| ---------------------- | --------------------- |
-| **Ctrl+S** / **Cmd+S** | Push to GitHub (save) |
-| **Ctrl+click**         | Open link in new tab  |
-| **Middle-click**       | Open link in new tab  |
+| Shortcut               | Action                              |
+| ---------------------- | ----------------------------------- |
+| **Ctrl+S** / **Cmd+S** | Push to the sync destination (save) |
+| **Ctrl+click**         | Open link in new tab                |
+| **Middle-click**       | Open link in new tab                |
 
 > **Note**: Browser's "Save Page" dialog is overridden by Ctrl+S.
 
@@ -35,11 +35,11 @@ When Vim mode is enabled, the following shortcuts are available.
 
 ### Agasteer-Specific Commands
 
-| Command | Action                          |
-| ------- | ------------------------------- |
-| `:w`    | Push to GitHub (save)           |
-| `:q`    | Navigate to parent note (close) |
-| `:wq`   | Save and close                  |
+| Command | Action                              |
+| ------- | ----------------------------------- |
+| `:w`    | Push to the sync destination (save) |
+| `:q`    | Navigate to parent note (close)     |
+| `:wq`   | Save and close                      |
 
 ---
 

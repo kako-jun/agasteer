@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { _ } from 'svelte-i18n'
+  import { _ } from '../../lib/i18n'
   import type { Note, Leaf, WorldType } from '../../lib/types'
   import type { Pane } from '../../lib/navigation'
   import MoveIcon from '../icons/MoveIcon.svelte'

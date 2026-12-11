@@ -18,7 +18,7 @@
 
 - **[Navigation](./basics/navigation.md)** - Breadcrumbs, open in new tab
 
-## GitHub Sync
+## Syncing with Your Sync Destination
 
 - **[Push/Pull](./basics/sync.md)** - Save and retrieve, statistics
 

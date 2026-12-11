@@ -43,5 +43,5 @@ Use the "Clear" button to remove.
 ## Notes
 
 - Images are stored in browser's IndexedDB
-- Not saved to GitHub
+- Not saved to the sync destination
 - Different images can be set for left and right panes

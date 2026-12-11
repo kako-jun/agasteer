@@ -1,10 +1,14 @@
+<script lang="ts">
+  import { _ } from '../../lib/i18n'
+</script>
+
 <!-- License: MIT. Made by Ionicons: https://github.com/ionic-team/ionicons -->
 <svg
   xmlns="http://www.w3.org/2000/svg"
   viewBox="0 0 900 512"
   fill="currentColor"
   role="img"
-  aria-label="Push to GitHub"
+  aria-label={$_('header.pushIconLabel')}
 >
   <!-- Push arrow (left, thin outline with 90° + 45° lines, upward) -->
   <g

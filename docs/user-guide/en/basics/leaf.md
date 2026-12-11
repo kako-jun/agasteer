@@ -29,7 +29,7 @@ Edits are automatically saved to the browser (IndexedDB).
 
 #### Save Before Push
 
-When you Push to GitHub (save button, Ctrl+S, or `:w`), any pending auto-saves are **immediately executed** before the Push.
+When you Push to the sync destination (save button, Ctrl+S, or `:w`), any pending auto-saves are **immediately executed** before the Push.
 
 - Even if you Push right after typing, the latest content is guaranteed to be saved
 - You can Push without worrying about timing

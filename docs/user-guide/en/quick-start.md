@@ -64,7 +64,7 @@ Write your memo in Markdown format in the editor.
 - [x] Try Agasteer
 ```
 
-Your content is **automatically saved to your browser**. To save to GitHub, tap the **save button** in the top right corner.
+Your content is **automatically saved to your browser**. To save to your sync destination, tap the **save button** in the top right corner.
 
 ---
 
@@ -94,7 +94,7 @@ PWA support lets you use it like a native app.
 
 ## Need Help?
 
-On your first time using certain features, **tooltip guides** will appear near buttons. They'll guide you through basic operations like creating notes and leaves, and saving to GitHub.
+On your first time using certain features, **tooltip guides** will appear near buttons. They'll guide you through basic operations like creating notes and leaves, and saving to your sync destination.
 
 If you still have questions:
 

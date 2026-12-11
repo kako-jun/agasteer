@@ -43,9 +43,9 @@
 
 - **[Shortcut List](./features/shortcuts.md)** - View all shortcuts at a glance
 
-| Shortcut               | Action                |
-| ---------------------- | --------------------- |
-| **Ctrl+S** / **Cmd+S** | Push to GitHub (save) |
+| Shortcut               | Action                              |
+| ---------------------- | ----------------------------------- |
+| **Ctrl+S** / **Cmd+S** | Push to the sync destination (save) |
 
 > The browser's "Save Page" dialog is blocked.
 

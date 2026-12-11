@@ -28,11 +28,11 @@ Use CodeMirror's Vim key bindings.
 
 ### Agasteer-Specific Commands
 
-| Command | Action                          |
-| ------- | ------------------------------- |
-| `:w`    | Push to GitHub (save)           |
-| `:q`    | Navigate to parent note (close) |
-| `:wq`   | Save and close                  |
+| Command | Action                              |
+| ------- | ----------------------------------- |
+| `:w`    | Push to the sync destination (save) |
+| `:q`    | Navigate to parent note (close)     |
+| `:wq`   | Save and close                      |
 
 After `:w` or `Ctrl+S`, focus stays in the current editor so you can continue typing without clicking the pane again.
 

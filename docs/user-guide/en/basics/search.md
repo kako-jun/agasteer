@@ -37,4 +37,4 @@ In single-pane view (portrait phones, etc.) the split is hidden and clicking any
 - **Offline leaf** (local-only memo) is also included in search
 - **Notes and leaves in Archive** (only when Archive is loaded)
 
-> **Tip**: To search within the Archive, you need to load it from GitHub first. Search results from the Archive are displayed with an "Archive/" prefix. When the Archive is not loaded, a notice appears at the bottom of the search results.
+> **Tip**: To search within the Archive, you need to load it from the sync destination first. Search results from the Archive are displayed with an "Archive/" prefix. When the Archive is not loaded, a notice appears at the bottom of the search results.
