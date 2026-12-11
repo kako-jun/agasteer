@@ -293,8 +293,7 @@
             "content-type": "application/json"
           },
           "body": {
-            "sha": "c3628523a16d937e99112efe2e0c8cc3d23a2550",
-            "force": true
+            "sha": "c3628523a16d937e99112efe2e0c8cc3d23a2550"
           },
           "status": null,
           "fault": "drop hang"

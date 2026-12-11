@@ -88,6 +88,11 @@ export interface SaveResult {
   commitSha?: string
   /** Push開始時に読んだ親コミット SHA（診断ログ用、#317） */
   parentSha?: string
+  /**
+   * #387: ref の更新が非 fast-forward（422）で拒否された＝同時 Push で他の端末が先に着地した。
+   * 競合として扱い、呼び出し側が取得し直して再マージする（失敗扱いで止めない）
+   */
+  raced?: boolean
 }
 
 export interface TestResult {
@@ -301,6 +306,16 @@ export interface PushOptions {
   onProgress?: PushProgressCallback
 }
 
+/** #387: ref 更新の 422 が「Update is not a fast forward」か（本文の message に fast forward を含むか） */
+async function isNotFastForwardBody(res: Response): Promise<boolean> {
+  try {
+    const body = await res.json()
+    return typeof body?.message === 'string' && /fast[\s-]?forward/i.test(body.message)
+  } catch {
+    return false
+  }
+}
+
 /**
  * Git Tree APIを使って全リーフを1コミットでPush
  *
@@ -390,7 +405,7 @@ export async function pushAllWithTreeAPI(
 
     // 2. 現在のブランチのHEADを取得
     // cache: 'no-store' は必須。キャッシュされたref値で push すると stale な parent の上に
-    // 新 commit を作り、force push で実 HEAD を上書きして履歴を失う（兄弟コミット量産）。
+    // 新 commit を作り、ref 更新が 422（非 fast-forward）で失敗し続ける（兄弟コミット量産）。
     const refReq = provider.getRef(settings.repoName, branch, { ...pushExtras, cache: 'no-store' })
     const refRes = await fetch(refReq.url, refReq.init)
     // レート制限チェック
@@ -751,14 +766,16 @@ export async function pushAllWithTreeAPI(
     // ステージ1: ref 更新（着地）
     notifyStage(PUSH_STAGE_FINALIZE)
 
-    // 8. ブランチのリファレンスを更新（強制更新）
+    // 8. ブランチのリファレンスを更新（fast-forward のみ。#387）
+    // force を使わない: 読んでから送るまでの間に他の端末が先に着地していたら 422 で拒否され、
+    // 先着の編集を黙って消さずに済む（呼び出し側が取得し直して再マージする）。
+    // Push は毎回 ref の現在の先端を親にするので、通常は fast-forward になる。
     // Contents APIで初期化した場合もブランチは既に存在するのでPATCHで更新
     const updateRefReq = provider.updateRef(
       settings.repoName,
       branch,
       JSON.stringify({
         sha: newCommitSha,
-        force: true, // 強制更新（他デバイスとの同時編集は非対応）
       })
     )
     const updateRefRes = await fetch(updateRefReq.url, updateRefReq.init)
@@ -774,6 +791,18 @@ export async function pushAllWithTreeAPI(
       }
     }
     if (!updateRefRes.ok) {
+      // #387: 非 fast-forward の 422 は「同時 Push で負けた」競合。本文の文言で判別し、
+      // 判別できなければ（文言が変わった・本文が読めない）従来の一般エラーに倒す（データは消えない）
+      if (updateRefRes.status === 422 && (await isNotFastForwardBody(updateRefRes))) {
+        return {
+          success: false,
+          message: 'github.pushRaced',
+          errorCode: 'E-1016',
+          httpStatus: 422,
+          raced: true,
+          parentSha: currentCommitSha ?? undefined,
+        }
+      }
       return {
         success: false,
         message: 'github.branchUpdateFailed',

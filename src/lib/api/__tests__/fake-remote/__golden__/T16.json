@@ -442,8 +442,7 @@
             "content-type": "application/json"
           },
           "body": {
-            "sha": "c912783519b4e93090f50d693cd003400eec087f",
-            "force": true
+            "sha": "c912783519b4e93090f50d693cd003400eec087f"
           },
           "status": 200
         },
@@ -806,8 +805,7 @@
             "content-type": "application/json"
           },
           "body": {
-            "sha": "63d34638d4e8591cc5bd0b677135b36fa87ab5fc",
-            "force": true
+            "sha": "63d34638d4e8591cc5bd0b677135b36fa87ab5fc"
           },
           "status": 200
         },
@@ -1240,8 +1238,7 @@
             "content-type": "application/json"
           },
           "body": {
-            "sha": "97763e739149a56b1d79dea18efdf00bf636bafa",
-            "force": true
+            "sha": "97763e739149a56b1d79dea18efdf00bf636bafa"
           },
           "status": 200
         },

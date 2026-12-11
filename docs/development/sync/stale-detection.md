@@ -270,14 +270,14 @@ Staleチェックがup_to_dateを返した場合（PushがGitHubに届かなか�
 
 ### タイムアウト後の orphan Push 観測（#235）
 
-Phase A のタイムアウト後も `executePush` の fetch チェーンは生きており、遅れて完走するとリモート ref を force 更新する（orphan Push）。従来はこの結果を誰も観測せず「次回 stale check での救済」だけに頼っていたため、
+Phase A のタイムアウト後も `executePush` の fetch チェーンは生きており、遅れて完走するとリモート ref を更新する（orphan Push）。遅れて 422（#387。先に他の端末が着地していた）を受けた場合は、失敗として扱うだけで `lastKnownCommitSha` は動かさない（フラグだけ解除。次の Push の stale 判定が先着を取り込む）。従来はこの結果を誰も観測せず「次回 stale check での救済」だけに頼っていたため、
 
 - **遅延成功**: リモート HEAD が orphan のコミットになったのに `lastKnownCommitSha` は更新されず、`pushInFlightAt` も後続 Push の応答時に消されるため、以降の stale check が毎回 stale になり衝突ダイアログが出続けた（#235 の主症状）
 - **遅延失敗**: 誰も catch せず unhandledrejection
 
 という2つの穴があった。現在は race に負けた `executePush` の Promise に `observeOrphanPush(pushPromise, stamp)`（`src/lib/actions/git.ts`）で continuation を接続し、settle した瞬間に結果を反映する:
 
-- **遅延成功（スロット一致）**: `pushInFlightAt` スロットが自分の stamp のまま（= 後続 Push は挟まっていない通常ケース）なら、`lastKnownCommitSha` を戻り値の commitSha に追従・`isStale = false`・成功トースト（`toast.pushLateSuccess`、ja/en）でタイムアウト通知を上書き。この場合に追従してよいのは、settle した瞬間のリモート HEAD がこのコミットで確定しているから（force push で上書き済み。ローカルは全リーフを保持しており Push は毎回全ツリーを送るため、次の Push でリモートの内容も復元される）。ただし別 Push が進行中（`isPushing || isPushingBackground`）ならトーストは出さない（進行中 Push の sticky トースト `toast.pushInProgress` を消さないため。SHA 反映は行う）
+- **遅延成功（スロット一致）**: `pushInFlightAt` スロットが自分の stamp のまま（= 後続 Push は挟まっていない通常ケース）なら、`lastKnownCommitSha` を戻り値の commitSha に追従・`isStale = false`・成功トースト（`toast.pushLateSuccess`、ja/en）でタイムアウト通知を上書き。この場合に追従してよいのは、settle した瞬間のリモート HEAD がこのコミットで確定しているから（fast-forward で着地済み。遅れて届いた場合に他の端末が先に進んでいれば 422 になり、この分岐ではなく失敗側に入る。ローカルは全リーフを保持しており Push は毎回全ツリーを送るため、次の Push でリモートの内容も復元される）。ただし別 Push が進行中（`isPushing || isPushingBackground`）ならトーストは出さない（進行中 Push の sticky トースト `toast.pushInProgress` を消さないため。SHA 反映は行う）
 - **遅延成功（スロット不一致）**: 後続 Push が挟まった兆候。settle 順 ≠ ref 更新順があり得る（orphan の ref 更新 → 後続 Push B 成功 → orphan のレスポンス到着、の順だと盲目追従で `lastKnownCommitSha` が shaB → shaA に逆流し偽 stale が出る）ため盲目追従せず、`executeStaleCheck` を 1 回走らせて実リモート HEAD を確認する。stale かつ remoteCommitSha が orphan の commitSha と一致する（= リモート HEAD が自分の送ったコミットと確認できた）場合のみ `lastKnownCommitSha` を揃える。一致しない stale（第三者のコミットがリモート HEAD）は、揃えると真正な divergence を隠して次の Push が無警告上書きになるため何もせず、通常の stale フロー（次回チェック → ダイアログ）に委ねる。up_to_date なら何もしない。check_failed / 例外なら何もせず次回の定期チェックに委ねる
 - **遅延失敗 / reject**: warn ログのみ（reject 経路は unhandledrejection の解消も兼ねる）
 - いずれの場合も `pushInFlightAt` は「自分が設定した stamp と一致する場合のみ」クリアする（**guarded clear**。後続 Push が設定した救済マーカーを壊さないため）
@@ -300,7 +300,7 @@ Phase A のタイムアウト後も `executePush` の fetch チェーンは生�
 - **個人用アプリ**: 複数ユーザーの同時編集は想定しない
 - **警告のみ**: ブロックせず、ユーザーの判断で上書き可能
 - **ネットワークエラー時**: チェック失敗時はPushを続行（使い勝手優先）
-- **force: true**: Git Tree APIでの強制更新は維持（常に成功を優先）
+- **fast-forward のみ（#387）**: ブランチ更新は `force` を使わない（#237 の force 維持を、先着の編集が黙って消えるため 2026-12-11 に覆した）。stale 判定と ref 更新の間に他の端末が着地した場合（ref 読み取りより後に着地したものに限る。それ以前の窓は残る。github-api.md）は、422 で拒否され、取得し直して stale と同じ流れ（自動マージ → 再 Push、できなければ 3 択ダイアログ）に回る
 - **定期チェック**: 5分間隔でサイレントにチェック、stale時のみUI通知
 - **Push飛行中検出**: スリープによるレスポンス消失を検出し、誤staleを防止
 - **Pushハング復旧**: 30 秒タイムアウト + visibility 復帰時の強制解除 + 共通 3 択 (push-hang) で UI ロックを永続化させない
