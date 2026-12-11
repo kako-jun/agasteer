@@ -32,6 +32,7 @@ import {
 import { uiRecorder } from './ui-recorder'
 import { CONFLICT_SCENARIOS } from './scenarios-conflict'
 import { RESUME_SCENARIOS } from './scenarios-resume'
+import { EDGE_SCENARIOS } from './scenarios-edge'
 
 export interface ScenarioEnv {
   world: World
@@ -648,4 +649,9 @@ export const BASE_SCENARIOS: Scenario[] = [
 ]
 
 /** 通信ゴールデンの全シナリオ（基盤の 10 本＋競合 P0。競合 P0 は `scenarios-conflict.ts`） */
-export const SCENARIOS: Scenario[] = [...BASE_SCENARIOS, ...CONFLICT_SCENARIOS, ...RESUME_SCENARIOS]
+export const SCENARIOS: Scenario[] = [
+  ...BASE_SCENARIOS,
+  ...CONFLICT_SCENARIOS,
+  ...RESUME_SCENARIOS,
+  ...EDGE_SCENARIOS,
+]

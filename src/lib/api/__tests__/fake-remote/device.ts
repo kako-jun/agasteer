@@ -33,6 +33,8 @@ type Mods = {
   completeness: typeof import('../../../stores/local-completeness')
   crud: typeof import('../../../actions/crud')
   move: typeof import('../../../actions/move')
+  registry: typeof import('../../../stores/editor-registry')
+  resolve: typeof import('../../../actions/conflict-resolve')
 }
 
 export interface World {
@@ -91,6 +93,8 @@ export class Device {
       completeness: await import('../../../stores/local-completeness'),
       crud: await import('../../../actions/crud'),
       move: await import('../../../actions/move'),
+      registry: await import('../../../stores/editor-registry'),
+      resolve: await import('../../../actions/conflict-resolve'),
     }
     const { appState, push, pull, stores } = d.mods
     appState.registerAppActions(
@@ -163,6 +167,67 @@ export class Device {
   pushStart(options?: Parameters<Mods['push']['pushToGitHub']>[0]): Promise<void> {
     this.enter()
     return this.mods.push.pushToGitHub(options)
+  }
+
+  /** そのリーフを IME 変換中のエディタが開いている状態にする（実物の `editor-registry` に登録する） */
+  startComposing(title: string): void {
+    this.enter()
+    const l = this.leaf(title)
+    this.mods.registry.registerLeafEditorSync(l.id, 'left', {
+      applyExternalContent: () => {},
+      isComposing: () => true,
+    })
+  }
+
+  /** IndexedDB へのリーフの保存を失敗させる／戻す（`saveLeaves` を差し替える。戻すのは `vi.restoreAllMocks` でも） */
+  failLeafSaves(on: boolean): void {
+    this.enter()
+    if (on) {
+      vi.spyOn(this.mods.data, 'saveLeaves').mockRejectedValue(new Error('quota exceeded (fake)'))
+    } else {
+      vi.mocked(this.mods.data.saveLeaves).mockRestore()
+    }
+  }
+
+  /**
+   * push-hang の復旧（`app-state.svelte.ts` の `promptPushHangRecovery` の中身）。復帰時の stale 判定が
+   * 「救済できない stale・dirty」になったとき、`resolveConflict('push-hang')` で解決し、
+   * 自動マージできたら無人で再 Push する。呼び出し側（visibilitychange → `initApp` の閉じた関数）は
+   * ここでは通さない（E 層）。ロックの扱い・分岐は本物と同じ
+   */
+  async recoverPushHang(): Promise<string> {
+    this.enter()
+    const { stores, resolve, push, pull } = this.mods
+    const staleResult = await stores.executeStaleCheck(
+      stores.settings.value,
+      stores.lastKnownCommitSha.value
+    )
+    const outcome = stores.applyStaleResult(staleResult, 'Push hang resume')
+    if (outcome !== 'stale-dirty') {
+      await settle()
+      return outcome
+    }
+    stores.isPushing.value = true
+    let resolution
+    const attempts = { used: 0 }
+    try {
+      resolution = await resolve.resolveConflict({
+        kind: 'push-hang',
+        staleResult,
+        localPushCount: stores.metadata.value.pushCount,
+        settings: stores.settings.value,
+        attempts,
+      })
+    } finally {
+      stores.isPushing.value = false
+    }
+    if (resolution === 'pull') await pull.pullFromGitHub(false)
+    else if (resolution === 'push') await push.pushToGitHub()
+    else if (resolution === 'merged') {
+      await push.pushToGitHub({ unattended: true, autoMergeCount: attempts.used })
+    }
+    await settle()
+    return `${outcome}:${resolution}`
   }
 
   /** 保留中の自動保存（IndexedDB への書き込み）を流す */

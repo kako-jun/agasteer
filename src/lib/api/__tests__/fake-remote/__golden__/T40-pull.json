@@ -1,0 +1,104 @@
+{
+  "scenario": "T40-pull",
+  "covers": "U07",
+  "steps": [
+    {
+      "step": "A が Pull（tree が打ち切られる）",
+      "calls": [
+        {
+          "n": 1,
+          "device": "A",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
+            "authorization": "Bearer tok-A"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 2,
+          "device": "A",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-A"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 3,
+          "device": "A",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
+            "authorization": "Bearer tok-A"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 4,
+          "device": "A",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-A"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 5,
+          "device": "A",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/trees/fce8a84d2fc2ab7964877905996fac07b078b485?recursive=1",
+          "headers": {
+            "authorization": "Bearer tok-A"
+          },
+          "cache": "no-store",
+          "status": 200
+        }
+      ],
+      "ui": [
+        {
+          "kind": "toast",
+          "fn": "showPullToast",
+          "message": "toast.pullStart"
+        },
+        {
+          "kind": "toast",
+          "fn": "showPullToast",
+          "message": "github.treeTruncated (E-2007)",
+          "variant": "error"
+        }
+      ]
+    }
+  ],
+  "final": {
+    "remote": {
+      "head": "fce8a84d2fc2ab7964877905996fac07b078b485",
+      "history": [
+        "fce8a84d2fc2ab7964877905996fac07b078b485"
+      ],
+      "files": {},
+      "opCounts": {
+        "getRef": 2,
+        "getRepo": 2,
+        "getTree": 1
+      }
+    },
+    "devices": {
+      "A": {
+        "lastKnownCommitSha": null,
+        "isDirty": false,
+        "isStale": false,
+        "completeness": "incomplete",
+        "pushCount": 0,
+        "notes": [],
+        "leaves": {}
+      }
+    }
+  }
+}
