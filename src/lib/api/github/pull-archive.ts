@@ -11,7 +11,7 @@
 
 import type { Leaf, Metadata, Note } from '../../types'
 import { ARCHIVE_PATH, ARCHIVE_METADATA_PATH } from './paths'
-import type { HostingProvider } from '../hosting'
+import type { SyncRemote } from '../remote'
 import { runWithConcurrency } from './http'
 import { buildLeafFromTarget, buildWorldStructure, type LeafTarget } from './pull-map'
 import { carryOverLocalMetadata, type LocalStructure } from './pull-carry'
@@ -74,14 +74,13 @@ export function emptyArchiveContent(): ArchiveContent {
  * 本文はコミットに固定して読むので、読んでいる間にブランチが進んでも別のコミットの本文は混ざらない。
  */
 export async function prepareArchiveRead(params: {
-  repoName: string
-  provider: HostingProvider
+  remote: SyncRemote
   entries: PullTreeEntry[]
   commitSha: string
   codes: PullErrorCodes
   options?: ArchiveReadOptions
 }): Promise<ArchivePlan> {
-  const { repoName, provider, entries, commitSha, codes, options } = params
+  const { remote, entries, commitSha, codes, options } = params
 
   // アーカイブのパスのエントリが無ければ空
   if (!entries.some((e) => e.path.startsWith(`${ARCHIVE_PATH}/`))) {
@@ -99,7 +98,7 @@ export async function prepareArchiveRead(params: {
   let repaired = false
   const metadataEntry = entries.find((e) => e.type === 'blob' && e.path === ARCHIVE_METADATA_PATH)
   if (metadataEntry) {
-    const read = await readPulledMetadata(repoName, provider, metadataEntry, codes)
+    const read = await readPulledMetadata(remote, metadataEntry, codes)
     if ('failure' in read) return { ok: false, failure: read.failure }
     metadata = read.repaired ? carryOverLocalMetadata(options?.local, 'archive') : read.metadata
     repaired = read.repaired === true
@@ -127,20 +126,20 @@ export async function prepareArchiveRead(params: {
           return leaf
         }
 
-        const contentReq = provider.getContents(repoName, target.entry.path, {
-          cacheBust: true,
-          raw: true,
-          ref: commitSha,
+        const content = await remote.readFileAtCommit(commitSha, {
+          path: target.entry.path,
+          sha: target.entry.sha,
         })
-        const contentRes = await fetch(contentReq.url, contentReq.init)
-        if (!contentRes.ok) {
+        if (content.kind === 'failed') {
           failedLeafPaths.push(target.relativePath)
           console.error(
-            `Failed to fetch archive leaf: ${target.relativePath} (status: ${contentRes.status})`
+            `Failed to fetch archive leaf: ${target.relativePath} (status: ${
+              'httpStatus' in content.failure ? content.failure.httpStatus : undefined
+            })`
           )
           return null
         }
-        const leaf = buildLeafFromTarget(target, await contentRes.text(), target.entry.sha)
+        const leaf = buildLeafFromTarget(target, content.text, target.entry.sha)
         options?.onLeafFetched?.(leaf)
         return leaf
       }

@@ -30,11 +30,15 @@ import {
 import { parseRateLimitResponse, type RateLimitInfo } from './github/rate-limit'
 import { calculateGitBlobSha, calculateGitBlobShaFromBytes } from './github/sha'
 import { recordRefVerification } from '../diagnostics/ref-verify'
-import { postTreeWithRetry } from './github/create-tree'
-import { encodeContent, decodeBase64ToString, decodeBase64ToBytes } from './github/encoding'
-import { fetchGitHubContents, runWithConcurrency, validateGitHubSettings } from './github/http'
-import { createHostingProvider } from './hosting'
-import { getSyncBranch } from './github/sync-target'
+import { encodeContent } from './github/encoding'
+import { runWithConcurrency, validateGitHubSettings } from './github/http'
+import {
+  GithubRemote,
+  createSyncRemote,
+  isRateLimitedFailure,
+  type CommitStage,
+  type RemoteFailure,
+} from './remote'
 import { normalizeMetadata, normalizePulledMetadata, detectChanges } from './github/metadata'
 import { buildPushMetadata, buildTreeItems } from './github/push-tree'
 import { buildLeafFromTarget, buildWorldStructure, getLeafPriority } from './github/pull-map'
@@ -45,12 +49,7 @@ import {
   type ArchiveContent,
   type ArchiveReadOptions,
 } from './github/pull-archive'
-import {
-  EMPTY_TREE_SHA,
-  readPulledMetadata,
-  resolvePullBase,
-  type PullErrorCodes,
-} from './github/pull-base'
+import { readPulledMetadata, resolvePullBase, type PullErrorCodes } from './github/pull-base'
 import {
   PUSH_STAGE_REFS,
   PUSH_STAGE_BASE_TREE,
@@ -213,18 +212,7 @@ const CONTENT_FETCH_CONCURRENCY = 10
  * ファイルが存在しない場合はnullを返す
  */
 export async function fetchCurrentSha(path: string, settings: Settings): Promise<string | null> {
-  try {
-    const response = await fetchGitHubContents(path, settings.repoName, settings.token)
-
-    if (response.ok) {
-      const data = await response.json()
-      return data.sha
-    }
-    return null // ファイルが存在しない
-  } catch (error) {
-    console.error('SHA fetch error:', error)
-    return null
-  }
+  return new GithubRemote(settings).getFileSha(path)
 }
 
 /**
@@ -262,32 +250,11 @@ export async function saveToGitHub(
     body.sha = sha
   }
 
-  const req = createHostingProvider(settings).putContents(
-    settings.repoName,
-    path,
-    JSON.stringify(body)
-  )
-
-  try {
-    const response = await fetch(req.url, req.init)
-
-    if (response.ok) {
-      return {
-        success: true,
-        message: 'github.pushOk',
-      }
-    } else {
-      return {
-        success: false,
-        message: 'github.networkError',
-      }
-    }
-  } catch {
-    return {
-      success: false,
-      message: 'github.networkError',
-    }
-  }
+  // 成功か失敗か（例外も失敗）だけを見る。旧実装なので GitHub 専用の操作を直接使う
+  const ok = await new GithubRemote(settings).putFile(path, JSON.stringify(body))
+  return ok
+    ? { success: true, message: 'github.pushOk' }
+    : { success: false, message: 'github.networkError' }
 }
 
 /**
@@ -317,14 +284,34 @@ export interface PushOptions {
   onProgress?: PushProgressCallback
 }
 
-/** #387: ref 更新の 422 が「Update is not a fast forward」か（本文の message に fast forward を含むか） */
-async function isNotFastForwardBody(res: Response): Promise<boolean> {
-  try {
-    const body = await res.json()
-    return typeof body?.message === 'string' && /fast[\s-]?forward/i.test(body.message)
-  } catch {
-    return false
+/**
+ * HTTP の失敗（`remote` が正規化したもの）を、Push の失敗結果にする。
+ * レート制限なら rateLimited、そうでなければ message・errorCode。HTTP 以外の失敗
+ * （応答の本文が壊れていて値を取り出せない）は、従来どおり例外として扱う（呼び出し側の catch が networkError にする）
+ */
+function pushFailure(
+  failure: RemoteFailure,
+  message: string,
+  errorCode: string,
+  rateLimitedCode: string
+): SaveResult {
+  if (failure.kind !== 'http') throw new Error(`Unexpected remote failure: ${failure.kind}`)
+  if (isRateLimitedFailure(failure)) {
+    return {
+      success: false,
+      message: 'github.rateLimited',
+      rateLimitInfo: failure.rateLimitInfo,
+      errorCode: rateLimitedCode,
+      httpStatus: failure.httpStatus,
+    }
   }
+  return { success: false, message, errorCode, httpStatus: failure.httpStatus }
+}
+
+const COMMIT_STAGE_TO_PUSH_STAGE: Record<CommitStage, number> = {
+  upload: PUSH_STAGE_UPLOAD,
+  commit: PUSH_STAGE_COMMIT,
+  finalize: PUSH_STAGE_FINALIZE,
 }
 
 /**
@@ -378,7 +365,7 @@ export async function pushAllWithTreeAPI(
     }
   }
 
-  const provider = createHostingProvider(settings)
+  const remote = createSyncRemote(settings)
   // Push は従来、全リクエストで Content-Type 付きの共有ヘッダを使っていた（GET にも付く）
   const pushExtras = { contentType: true }
 
@@ -390,163 +377,78 @@ export async function pushAllWithTreeAPI(
     notifyStage(PUSH_STAGE_REFS)
 
     // 1. デフォルトブランチを取得
-    const repoReq = provider.getRepo(settings.repoName, { ...pushExtras, cache: 'no-store' })
-    const repoRes = await fetch(repoReq.url, repoReq.init)
-    // レート制限チェック
-    const repoRateLimit = parseRateLimitResponse(repoRes)
-    if (repoRateLimit.isRateLimited) {
-      return {
-        success: false,
-        message: 'github.rateLimited',
-        rateLimitInfo: repoRateLimit,
-        errorCode: 'E-1001',
-        httpStatus: repoRes.status,
-      }
+    const repoInfo = await remote.getRepoInfo({ ...pushExtras, cache: 'no-store' })
+    if (repoInfo.kind === 'failed') {
+      return pushFailure(repoInfo.failure, 'github.repoFetchFailed', 'E-1002', 'E-1001')
     }
-    if (!repoRes.ok) {
-      return {
-        success: false,
-        message: 'github.repoFetchFailed',
-        errorCode: 'E-1002',
-        httpStatus: repoRes.status,
-      }
-    }
-    const repoData = await repoRes.json()
-    const branch = getSyncBranch(repoData.default_branch)
+    const branch = repoInfo.branch
 
     // 2. 現在のブランチのHEADを取得
     // cache: 'no-store' は必須。キャッシュされたref値で push すると stale な parent の上に
     // 新 commit を作り、ref 更新が 422（非 fast-forward）で失敗し続ける（兄弟コミット量産）。
-    const refReq = provider.getRef(settings.repoName, branch, { ...pushExtras, cache: 'no-store' })
-    const refRes = await fetch(refReq.url, refReq.init)
-    // レート制限チェック
-    const refRateLimit = parseRateLimitResponse(refRes)
-    if (refRateLimit.isRateLimited) {
-      return {
-        success: false,
-        message: 'github.rateLimited',
-        rateLimitInfo: refRateLimit,
-        errorCode: 'E-1003',
-        httpStatus: refRes.status,
-      }
+    const head = await remote.getHead(branch, { ...pushExtras, cache: 'no-store' })
+    if (head.kind === 'failed') {
+      return pushFailure(head.failure, 'github.branchFetchFailed', 'E-1005', 'E-1003')
     }
 
-    // 空のリポジトリかどうか（ブランチがまだない場合）
-    // 404: ブランチが存在しない
-    // 409: Conflict - Git Repository is empty（GitHub APIの仕様）
-    const wasEmptyRepo = refRes.status === 404 || refRes.status === 409
     let currentCommitSha: string | null = null
-    let baseTreeSha: string | null = null
-
-    // 空のリポジトリの場合、Contents APIで最初のファイルを作成
-    // Git Data API（Blob/Tree/Commit）は空リポジトリでは動作しないため
-    if (wasEmptyRepo) {
-      const initReq = provider.putContents(
-        settings.repoName,
-        '.gitkeep',
-        JSON.stringify({
-          message: 'Initialize repository',
-          content: '', // 空ファイル（Base64）
-        })
-      )
-      const initRes = await fetch(initReq.url, initReq.init)
-      if (!initRes.ok) {
+    // 空のリポジトリ（ブランチがまだない場合）は、最初のファイルを作って Git オブジェクトの API が使える状態にする
+    let initTreeSha: string | undefined
+    if (head.kind === 'empty') {
+      const init = await remote.initEmptyRepo()
+      if (init.kind === 'failed') {
+        if (init.failure.kind !== 'http') throw new Error(`Unexpected remote failure`)
         return {
           success: false,
           message: 'github.treeCreateFailed',
           errorCode: 'E-1004',
-          httpStatus: initRes.status,
+          httpStatus: init.failure.httpStatus,
         }
       }
-      const initData = await initRes.json()
-      currentCommitSha = initData.commit.sha
-      baseTreeSha = initData.commit.tree.sha
+      currentCommitSha = init.commitSha
+      initTreeSha = init.treeSha
     } else {
-      if (!refRes.ok) {
-        return {
-          success: false,
-          message: 'github.branchFetchFailed',
-          errorCode: 'E-1005',
-          httpStatus: refRes.status,
-        }
-      }
-      const refData = await refRes.json()
-      currentCommitSha = refData.object.sha
-
+      currentCommitSha = head.commitSha
       // ステージ4: base commit / 現行 tree 取得
       // （空リポジトリ経路は初期化込みで「5」に含めるため、ここでのみ通知）
       notifyStage(PUSH_STAGE_BASE_TREE)
-
-      // 3. 現在のコミットを取得してTreeのSHAを取得
-      const commitReq = provider.getCommit(settings.repoName, currentCommitSha!, pushExtras)
-      const commitRes = await fetch(commitReq.url, commitReq.init)
-      // レート制限チェック
-      const commitRateLimit = parseRateLimitResponse(commitRes)
-      if (commitRateLimit.isRateLimited) {
-        return {
-          success: false,
-          message: 'github.rateLimited',
-          rateLimitInfo: commitRateLimit,
-          errorCode: 'E-1006',
-          httpStatus: commitRes.status,
-        }
-      }
-      if (!commitRes.ok) {
-        return {
-          success: false,
-          message: 'github.commitFetchFailed',
-          errorCode: 'E-1007',
-          httpStatus: commitRes.status,
-        }
-      }
-      const commitData = await commitRes.json()
-      baseTreeSha = commitData.tree.sha
     }
 
-    // 4. 既存ツリーを取得（空リポジトリの場合はスキップ）
+    // 3〜4. 現在のコミットの tree を全件読む（空リポジトリの初期化直後は、初期コミットの tree）
     const preserveItems: Array<{ path: string; mode: string; type: string; sha: string }> = []
     const existingNotesFiles = new Map<string, string>() // path -> sha (for .agasteer/notes/)
     const existingArchiveFiles = new Map<string, string>() // path -> sha (for .agasteer/archive/)
 
     // 空 tree の取得は 404 になり得る。保持するファイルは無いので、取得せず続行する（#326）
-    if (baseTreeSha && baseTreeSha !== EMPTY_TREE_SHA) {
-      const existingTreeReq = provider.getTree(
-        settings.repoName,
-        baseTreeSha,
-        { recursive: true },
-        pushExtras
-      )
-      const existingTreeRes = await fetch(existingTreeReq.url, existingTreeReq.init)
-      // レート制限チェック
-      const existingTreeRateLimit = parseRateLimitResponse(existingTreeRes)
-      if (existingTreeRateLimit.isRateLimited) {
-        return {
-          success: false,
-          message: 'github.rateLimited',
-          rateLimitInfo: existingTreeRateLimit,
-          errorCode: 'E-1008',
-          httpStatus: existingTreeRes.status,
-        }
+    const baseTree = await remote.readTree(currentCommitSha!, {
+      ...pushExtras,
+      route: 'via-commit',
+      emptyTree: 'skip',
+      knownTreeSha: initTreeSha,
+    })
+    if (baseTree.kind === 'failed') {
+      if (baseTree.stage === 'commit') {
+        return pushFailure(baseTree.failure, 'github.commitFetchFailed', 'E-1007', 'E-1006')
       }
       // #326: 既存ツリーが読めないまま続行すると、保持対象が空の tree になり
       // .agasteer/ 以外のファイルや未ロードのアーカイブが消えるので、ここで中止する
-      const treeFetchFailed: SaveResult = {
-        success: false,
-        message: 'github.treeFetchFailed',
-        errorCode: 'E-1019',
-        httpStatus: existingTreeRes.status,
-      }
-      if (!existingTreeRes.ok) return treeFetchFailed
-      const existingTreeData = await existingTreeRes.json()
-      if (existingTreeData.truncated) {
+      if (baseTree.failure.kind === 'truncated') {
         throw new Error(
           'Repository tree is too large (truncated). Push aborted to prevent data loss.'
         )
       }
-      if (!Array.isArray(existingTreeData.tree)) return treeFetchFailed
-      const entries: { path: string; mode: string; type: string; sha: string }[] =
-        existingTreeData.tree
-      for (const entry of entries) {
+      return pushFailure(baseTree.failure, 'github.treeFetchFailed', 'E-1019', 'E-1008')
+    }
+    if (baseTree.kind === 'ready') {
+      if (!baseTree.entries) {
+        return {
+          success: false,
+          message: 'github.treeFetchFailed',
+          errorCode: 'E-1019',
+          httpStatus: baseTree.httpStatus,
+        }
+      }
+      for (const entry of baseTree.entries) {
         if (entry.type === 'blob') {
           if (entry.path.startsWith(`${NOTES_PATH}/`)) {
             // .agasteer/notes/以下のファイルのSHAを記録
@@ -577,20 +479,20 @@ export async function pushAllWithTreeAPI(
     const metadataJsonSha = existingNotesFiles.get(NOTES_METADATA_PATH)
     if (metadataJsonSha) {
       // metadata.jsonが既存treeに存在する → Blob APIで取得（同一commitから読み取り）
-      const blobReq = provider.getBlob(settings.repoName, metadataJsonSha, pushExtras)
-      const blobRes = await fetch(blobReq.url, blobReq.init)
-      if (!blobRes.ok) {
+      const metadataBlob = await remote.readBlob(metadataJsonSha, pushExtras)
+      if (metadataBlob.kind === 'failed' && metadataBlob.failure.kind === 'http') {
         return {
           success: false,
           message: 'github.metadataFetchFailed',
           errorCode: 'E-1009',
-          httpStatus: blobRes.status,
+          httpStatus: metadataBlob.failure.httpStatus,
         }
       }
+      // 応答の本文が読めない（元のバイト列が無い）場合は、下の catch で中止になる
       let metadataBytes: Uint8Array | undefined
       try {
-        const blobData = await blobRes.json()
-        metadataBytes = decodeBase64ToBytes(blobData.content)
+        if (metadataBlob.kind === 'failed') throw new Error('metadata.json blob is unreadable')
+        metadataBytes = metadataBlob.bytes
         existingMetadata = JSON.parse(new TextDecoder().decode(metadataBytes))
         currentPushCount = existingMetadata.pushCount || 0
       } catch (e) {
@@ -616,11 +518,9 @@ export async function pushAllWithTreeAPI(
     const archiveMetadataJsonSha = existingArchiveFiles.get(ARCHIVE_METADATA_PATH)
     if (archiveMetadataJsonSha) {
       try {
-        const blobReq = provider.getBlob(settings.repoName, archiveMetadataJsonSha, pushExtras)
-        const blobRes = await fetch(blobReq.url, blobReq.init)
-        if (blobRes.ok) {
-          const blobData = await blobRes.json()
-          const decoded = decodeBase64ToString(blobData.content)
+        const archiveBlob = await remote.readBlob(archiveMetadataJsonSha, pushExtras)
+        if (archiveBlob.kind === 'ok') {
+          const decoded = new TextDecoder().decode(archiveBlob.bytes)
           existingArchiveMetadata = JSON.parse(decoded)
         }
       } catch (e) {
@@ -713,128 +613,36 @@ export async function pushAllWithTreeAPI(
       content: metadataContent,
     })
 
-    // ステージ3: 新 tree 作成 = 本文アップロード（支配的に重い）
-    notifyStage(PUSH_STAGE_UPLOAD)
-
-    // 6. 新しいTreeを作成（base_treeなし、全ファイルを明示的に指定）
-    // 422 は同じ内容で 1 回だけ送り直す（#326）
-    const newTreeRes = await postTreeWithRetry(
-      provider.createTree(settings.repoName, JSON.stringify({ tree: treeItems })),
-      pushStartedAt
-    )
-    // レート制限チェック
-    const newTreeRateLimit = parseRateLimitResponse(newTreeRes)
-    if (newTreeRateLimit.isRateLimited) {
-      return {
-        success: false,
-        message: 'github.rateLimited',
-        rateLimitInfo: newTreeRateLimit,
-        errorCode: 'E-1011',
-        httpStatus: newTreeRes.status,
-      }
-    }
-    if (!newTreeRes.ok) {
-      return {
-        success: false,
-        message: 'github.treeCreateFailed',
-        errorCode: 'E-1012',
-        httpStatus: newTreeRes.status,
-      }
-    }
-    const newTreeData = await newTreeRes.json()
-    const newTreeSha = newTreeData.sha
-
-    // ステージ2: commit 作成
-    notifyStage(PUSH_STAGE_COMMIT)
-
-    // 7. 新しいコミットを作成
-    // 空リポジトリの場合はparentsを空配列にする（初回コミット）
-    const newCommitReq = provider.createCommit(
-      settings.repoName,
-      JSON.stringify({
-        message: 'Agasteer pushed notes',
-        tree: newTreeSha,
-        parents: currentCommitSha ? [currentCommitSha] : [],
-        committer: {
-          name: 'agasteer',
-          email: 'agasteer@users.noreply.github.com',
-        },
-        author: {
-          name: 'agasteer',
-          email: 'agasteer@users.noreply.github.com',
-        },
-      })
-    )
-    const newCommitRes = await fetch(newCommitReq.url, newCommitReq.init)
-    // レート制限チェック
-    const newCommitRateLimit = parseRateLimitResponse(newCommitRes)
-    if (newCommitRateLimit.isRateLimited) {
-      return {
-        success: false,
-        message: 'github.rateLimited',
-        rateLimitInfo: newCommitRateLimit,
-        errorCode: 'E-1013',
-        httpStatus: newCommitRes.status,
-      }
-    }
-    if (!newCommitRes.ok) {
-      return {
-        success: false,
-        message: 'github.commitCreateFailed',
-        errorCode: 'E-1014',
-        httpStatus: newCommitRes.status,
-      }
-    }
-    const newCommitData = await newCommitRes.json()
-    const newCommitSha = newCommitData.sha
-
-    // ステージ1: ref 更新（着地）
-    notifyStage(PUSH_STAGE_FINALIZE)
-
-    // 8. ブランチのリファレンスを更新（fast-forward のみ。#387）
-    // force を使わない: 読んでから送るまでの間に他の端末が先に着地していたら 422 で拒否され、
-    // 先着の編集を黙って消さずに済む（呼び出し側が取得し直して再マージする）。
-    // Push は毎回 ref の現在の先端を親にするので、通常は fast-forward になる。
-    // Contents APIで初期化した場合もブランチは既に存在するのでPATCHで更新
-    const updateRefReq = provider.updateRef(
-      settings.repoName,
+    // 新 tree 作成（= 本文アップロード、支配的に重い）→ commit 作成 → ref 更新（着地）。
+    // 各段階の開始時に進捗を通知する（ステージ3→2→1）
+    const committed = await remote.commitTree({
       branch,
-      JSON.stringify({
-        sha: newCommitSha,
-      })
-    )
-    const updateRefRes = await fetch(updateRefReq.url, updateRefReq.init)
-    // レート制限チェック
-    const updateRefRateLimit = parseRateLimitResponse(updateRefRes)
-    if (updateRefRateLimit.isRateLimited) {
-      return {
-        success: false,
-        message: 'github.rateLimited',
-        rateLimitInfo: updateRefRateLimit,
-        errorCode: 'E-1015',
-        httpStatus: updateRefRes.status,
+      baseCommitSha: currentCommitSha,
+      entries: treeItems,
+      startedAt: pushStartedAt,
+      onStage: (stage) => notifyStage(COMMIT_STAGE_TO_PUSH_STAGE[stage]),
+    })
+    if (committed.kind === 'failed') {
+      if (committed.stage === 'tree') {
+        return pushFailure(committed.failure, 'github.treeCreateFailed', 'E-1012', 'E-1011')
       }
-    }
-    if (!updateRefRes.ok) {
-      // #387: 非 fast-forward の 422 は「同時 Push で負けた」競合。本文の文言で判別し、
-      // 判別できなければ（文言が変わった・本文が読めない）従来の一般エラーに倒す（データは消えない）
-      if (updateRefRes.status === 422 && (await isNotFastForwardBody(updateRefRes))) {
+      if (committed.stage === 'commit') {
+        return pushFailure(committed.failure, 'github.commitCreateFailed', 'E-1014', 'E-1013')
+      }
+      // #387: 非 fast-forward の 422 は「同時 Push で負けた」競合
+      if (committed.raced && committed.failure.kind === 'http') {
         return {
           success: false,
           message: 'github.pushRaced',
           errorCode: 'E-1016',
-          httpStatus: 422,
+          httpStatus: committed.failure.httpStatus,
           raced: true,
           parentSha: currentCommitSha ?? undefined,
         }
       }
-      return {
-        success: false,
-        message: 'github.branchUpdateFailed',
-        errorCode: 'E-1016',
-        httpStatus: updateRefRes.status,
-      }
+      return pushFailure(committed.failure, 'github.branchUpdateFailed', 'E-1016', 'E-1015')
     }
+    const newCommitSha = committed.commitSha
 
     // #317: 診断ログ用に ref を読み直して PATCH した SHA と照合（記録専用・await しない）
     void recordRefVerification(settings.repoName, settings.token, branch, newCommitSha)
@@ -884,64 +692,34 @@ export async function pullFromGitHub(
     }
   }
 
-  const provider = createHostingProvider(settings)
+  const remote = createSyncRemote(settings)
 
   try {
-    const repoReq = provider.getRepo(settings.repoName, { cache: 'no-store' })
-    const repoRes = await fetch(repoReq.url, repoReq.init)
-    if (repoRes.status === 404) {
-      return {
-        success: false,
-        message: 'github.repoNotFound',
+    const repoInfo = await remote.getRepoInfo({ cache: 'no-store' })
+    if (repoInfo.kind === 'failed') {
+      const f = repoInfo.failure
+      if (f.kind !== 'http') throw new Error(`Unexpected remote failure: ${f.kind}`)
+      const fail = (message: string, errorCode: string) => ({
+        success: false as const,
+        message,
         notes: [],
         leaves: [],
         metadata: defaultMetadata,
-        errorCode: 'E-2001',
-        httpStatus: repoRes.status,
+        errorCode,
+        httpStatus: f.httpStatus,
+      })
+      if (f.httpStatus === 404) return fail('github.repoNotFound', 'E-2001')
+      // レート制限チェック
+      if (isRateLimitedFailure(f)) {
+        return { ...fail('github.rateLimited', 'E-2002'), rateLimitInfo: f.rateLimitInfo }
       }
+      if (f.httpStatus === 401) return fail('github.noPermission', 'E-2003')
+      return fail('github.repoFetchFailed', 'E-2004')
     }
-    // レート制限チェック
-    const repoRateLimit = parseRateLimitResponse(repoRes)
-    if (repoRateLimit.isRateLimited) {
-      return {
-        success: false,
-        message: 'github.rateLimited',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        rateLimitInfo: repoRateLimit,
-        errorCode: 'E-2002',
-        httpStatus: repoRes.status,
-      }
-    }
-    if (repoRes.status === 401) {
-      return {
-        success: false,
-        message: 'github.noPermission',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode: 'E-2003',
-        httpStatus: repoRes.status,
-      }
-    }
-    if (!repoRes.ok) {
-      return {
-        success: false,
-        message: 'github.repoFetchFailed',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode: 'E-2004',
-        httpStatus: repoRes.status,
-      }
-    }
-
-    const repoData = await repoRes.json()
-    const defaultBranch = getSyncBranch(repoData.default_branch)
+    const defaultBranch = repoInfo.branch
 
     // ref → コミット → tree を読み、Pull の基準コミットを確定する（#332 A: 1 つのコミットに固定）
-    const base = await resolvePullBase(settings.repoName, defaultBranch, provider, HOME_PULL_CODES)
+    const base = await resolvePullBase(remote, defaultBranch, HOME_PULL_CODES)
     if (base.kind === 'failed') {
       return { ...base.failure, notes: [], leaves: [], metadata: defaultMetadata }
     }
@@ -970,12 +748,7 @@ export async function pullFromGitHub(
     let metadataRepaired = false
     const metadataEntry = entries.find((e) => e.type === 'blob' && e.path === NOTES_METADATA_PATH)
     if (metadataEntry) {
-      const read = await readPulledMetadata(
-        settings.repoName,
-        provider,
-        metadataEntry,
-        HOME_PULL_CODES
-      )
+      const read = await readPulledMetadata(remote, metadataEntry, HOME_PULL_CODES)
       if ('failure' in read)
         return { ...read.failure, notes: [], leaves: [], metadata: defaultMetadata }
       // 壊れているときは、本文だけリモートから取り込み、構造は手元を引き継ぐ（#394）
@@ -988,8 +761,7 @@ export async function pullFromGitHub(
     let archivePlan: Awaited<ReturnType<typeof prepareArchiveRead>> | undefined
     if (options?.archive) {
       archivePlan = await prepareArchiveRead({
-        repoName: settings.repoName,
-        provider,
+        remote,
         entries,
         commitSha: pullCommitSha,
         codes: ARCHIVE_PULL_CODES,
@@ -1069,23 +841,22 @@ export async function pullFromGitHub(
           return leaf
         }
 
-        const contentRes = await fetchGitHubContents(
-          target.entry.path,
-          settings.repoName,
-          settings.token,
-          { raw: true, ref: pullCommitSha }
-        )
-        if (!contentRes.ok) {
+        const contentRes = await remote.readFileAtCommit(pullCommitSha, {
+          path: target.entry.path,
+          sha: target.entry.sha,
+        })
+        if (contentRes.kind === 'failed') {
           // 失敗を記録
           failedLeafPaths.push(target.relativePath)
           console.error(
-            `Failed to fetch leaf: ${target.relativePath} (status: ${contentRes.status})`
+            `Failed to fetch leaf: ${target.relativePath} (status: ${
+              'httpStatus' in contentRes.failure ? contentRes.failure.httpStatus : undefined
+            })`
           )
           return null
         }
-        const content = await contentRes.text()
 
-        const leaf = buildLeafFromTarget(target, content, target.entry.sha)
+        const leaf = buildLeafFromTarget(target, contentRes.text, target.entry.sha)
 
         // 各リーフ取得完了時のコールバック
         options?.onLeaf?.(leaf)
@@ -1157,19 +928,27 @@ export async function pullFromGitHub(
   }
 }
 
-/** #360 T37: fetchRemoteHeadSha の失敗結果に添える HTTP ステータスとレート制限情報 */
-function headShaFailureExtra(
-  res: Response,
-  stage: HeadShaStage
-): {
-  httpStatus: number
-  stage: HeadShaStage
-  rateLimitInfo?: RateLimitInfo
-} {
-  const rateLimitInfo = parseRateLimitResponse(res)
-  return rateLimitInfo.isRateLimited
-    ? { httpStatus: res.status, stage, rateLimitInfo }
-    : { httpStatus: res.status, stage }
+/**
+ * #360 T37: fetchRemoteHeadSha の失敗結果。HTTP ステータスとレート制限を添える。
+ * 401・403 は認証エラー、それ以外は通信エラー。HTTP の失敗でないもの（応答の本文が壊れている）は
+ * 従来どおり例外として扱い、通信エラーにする
+ */
+function headShaFailure(failure: RemoteFailure, stage: HeadShaStage): FetchHeadShaResult {
+  if (failure.kind !== 'http') {
+    return {
+      status: 'network_error',
+      error: new Error(`Unexpected remote failure: ${failure.kind}`),
+    }
+  }
+  const extra: { httpStatus: number; stage: HeadShaStage; rateLimitInfo?: RateLimitInfo } = {
+    httpStatus: failure.httpStatus,
+    stage,
+  }
+  if (failure.rateLimitInfo) extra.rateLimitInfo = failure.rateLimitInfo
+  if (failure.httpStatus === 401 || failure.httpStatus === 403) {
+    return { status: 'auth_error', ...extra }
+  }
+  return { status: 'network_error', ...extra }
 }
 
 /**
@@ -1191,29 +970,15 @@ export async function fetchRemoteHeadSha(
   const abort = signal ? { signal } : {}
 
   try {
-    const provider = createHostingProvider(settings)
-    const repoReq = provider.getRepo(settings.repoName, { cache: 'no-store', ...abort })
-    const repoRes = await fetch(repoReq.url, repoReq.init)
-    if (!repoRes.ok) {
-      // #360 T37: 中止時の文言の出し分け用に、HTTP ステータスとレート制限を添える
-      const extra = headShaFailureExtra(repoRes, 'repo')
-      if (repoRes.status === 401 || repoRes.status === 403)
-        return { status: 'auth_error', ...extra }
-      return { status: 'network_error', ...extra }
-    }
-    const repoData = await repoRes.json()
-    const branch = getSyncBranch(repoData.default_branch)
+    const remote = createSyncRemote(settings)
+    const repoInfo = await remote.getRepoInfo({ cache: 'no-store', ...abort })
+    // #360 T37: 中止時の文言の出し分け用に、HTTP ステータスとレート制限を添える
+    if (repoInfo.kind === 'failed') return headShaFailure(repoInfo.failure, 'repo')
 
-    const refReq = provider.getRef(settings.repoName, branch, { cache: 'no-store', ...abort })
-    const refRes = await fetch(refReq.url, refReq.init)
-    if (refRes.status === 404 || refRes.status === 409) return { status: 'empty_repository' }
-    if (refRes.status === 401 || refRes.status === 403) {
-      return { status: 'auth_error', ...headShaFailureExtra(refRes, 'ref') }
-    }
-    if (!refRes.ok) return { status: 'network_error', ...headShaFailureExtra(refRes, 'ref') }
-
-    const refData = await refRes.json()
-    return { status: 'success', commitSha: refData.object.sha }
+    const head = await remote.getHead(repoInfo.branch, { cache: 'no-store', ...abort })
+    if (head.kind === 'empty') return { status: 'empty_repository' }
+    if (head.kind === 'failed') return headShaFailure(head.failure, 'ref')
+    return { status: 'success', commitSha: head.commitSha }
   } catch (e) {
     return { status: 'network_error', error: e }
   }
@@ -1247,30 +1012,25 @@ export async function fetchRemotePushCount(settings: Settings): Promise<FetchPus
 
   // Phase 2: metadata.json取得
   try {
-    const metadataRes = await fetchGitHubContents(
-      NOTES_METADATA_PATH,
-      settings.repoName,
-      settings.token
-    )
+    const metadata = await createSyncRemote(settings).readFileAtHead(NOTES_METADATA_PATH)
 
     // Phase 3: レスポンス解析・結果判定
-    if (metadataRes.ok) {
-      const metadataData = await metadataRes.json()
-      if (metadataData.content) {
-        const jsonText = decodeBase64ToString(metadataData.content)
-        const parsed = JSON.parse(jsonText)
-        return { status: 'success', pushCount: parsed.pushCount || 0 }
-      }
+    if (metadata.kind === 'ok') {
+      const parsed = JSON.parse(metadata.text)
+      return { status: 'success', pushCount: parsed.pushCount || 0 }
     }
 
     // 404/409: 空リポジトリ、またはmetadata.jsonがまだない
-    if (metadataRes.status === 404 || metadataRes.status === 409) {
-      return { status: 'empty_repository' }
-    }
+    const failure = metadata.failure
+    if (failure.kind === 'http') {
+      if (failure.httpStatus === 404 || failure.httpStatus === 409) {
+        return { status: 'empty_repository' }
+      }
 
-    // 401/403: 認証エラー
-    if (metadataRes.status === 401 || metadataRes.status === 403) {
-      return { status: 'auth_error' }
+      // 401/403: 認証エラー
+      if (failure.httpStatus === 401 || failure.httpStatus === 403) {
+        return { status: 'auth_error' }
+      }
     }
 
     // その他のエラー（500等）はネットワークエラーとして扱う
@@ -1294,80 +1054,33 @@ export async function testGitHubConnection(settings: Settings): Promise<TestResu
     }
   }
 
-  const provider = createHostingProvider(settings)
-
   try {
-    // 認証確認
-    const userReq = provider.getUser({ cache: 'no-store' })
-    const userRes = await fetch(userReq.url, userReq.init)
-    if (userRes.status === 401) {
-      return {
-        success: false,
-        message: 'github.invalidToken',
-        errorCode: 'E-3002',
-        httpStatus: userRes.status,
-      }
-    }
-    // レート制限チェック
-    const userRateLimit = parseRateLimitResponse(userRes)
-    if (userRateLimit.isRateLimited) {
-      return {
-        success: false,
-        message: 'github.rateLimited',
-        rateLimitInfo: userRateLimit,
-        errorCode: 'E-3003',
-        httpStatus: userRes.status,
-      }
-    }
-    if (!userRes.ok) {
-      return {
-        success: false,
-        message: 'github.userFetchFailed',
-        errorCode: 'E-3004',
-        httpStatus: userRes.status,
-      }
-    }
+    const result = await createSyncRemote(settings).checkConnection({ cache: 'no-store' })
+    if (result.kind === 'ok') return { success: true, message: 'github.connectionOk' }
 
+    const f = result.failure
+    if (f.kind !== 'http') throw new Error(`Unexpected remote failure: ${f.kind}`)
+    const fail = (message: string, errorCode: string): TestResult => ({
+      success: false,
+      message,
+      errorCode,
+      httpStatus: f.httpStatus,
+    })
+    const rateLimited = (errorCode: string): TestResult => ({
+      ...fail('github.rateLimited', errorCode),
+      rateLimitInfo: f.rateLimitInfo,
+    })
+    if (result.stage === 'user') {
+      // 認証確認
+      if (f.httpStatus === 401) return fail('github.invalidToken', 'E-3002')
+      if (isRateLimitedFailure(f)) return rateLimited('E-3003')
+      return fail('github.userFetchFailed', 'E-3004')
+    }
     // リポジトリ参照確認
-    const repoReq = provider.getRepo(settings.repoName, { cache: 'no-store' })
-    const repoRes = await fetch(repoReq.url, repoReq.init)
-    if (repoRes.status === 404) {
-      return {
-        success: false,
-        message: 'github.repoNotFound',
-        errorCode: 'E-3005',
-        httpStatus: repoRes.status,
-      }
-    }
-    // レート制限チェック
-    const repoRateLimit = parseRateLimitResponse(repoRes)
-    if (repoRateLimit.isRateLimited) {
-      return {
-        success: false,
-        message: 'github.rateLimited',
-        rateLimitInfo: repoRateLimit,
-        errorCode: 'E-3006',
-        httpStatus: repoRes.status,
-      }
-    }
-    if (repoRes.status === 401) {
-      return {
-        success: false,
-        message: 'github.noPermission',
-        errorCode: 'E-3007',
-        httpStatus: repoRes.status,
-      }
-    }
-    if (!repoRes.ok) {
-      return {
-        success: false,
-        message: 'github.repoFetchFailed',
-        errorCode: 'E-3008',
-        httpStatus: repoRes.status,
-      }
-    }
-
-    return { success: true, message: 'github.connectionOk' }
+    if (f.httpStatus === 404) return fail('github.repoNotFound', 'E-3005')
+    if (isRateLimitedFailure(f)) return rateLimited('E-3006')
+    if (f.httpStatus === 401) return fail('github.noPermission', 'E-3007')
+    return fail('github.repoFetchFailed', 'E-3008')
   } catch (error) {
     console.error('GitHub test error:', error)
     return { success: false, message: 'github.networkError', errorCode: 'E-3009' }
@@ -1436,59 +1149,33 @@ export async function pullArchive(
     }
   }
 
-  const provider = createHostingProvider(settings)
+  const remote = createSyncRemote(settings)
 
   try {
     // リポジトリ情報を取得
-    const repoReq = provider.getRepo(settings.repoName, { cache: 'no-store' })
-    const repoRes = await fetch(repoReq.url, repoReq.init)
-    if (repoRes.status === 404) {
-      return {
-        success: false,
-        message: 'github.repoNotFound',
+    const repoInfo = await remote.getRepoInfo({ cache: 'no-store' })
+    if (repoInfo.kind === 'failed') {
+      const f = repoInfo.failure
+      if (f.kind !== 'http') throw new Error(`Unexpected remote failure: ${f.kind}`)
+      const fail = (message: string, errorCode: string) => ({
+        success: false as const,
+        message,
         notes: [],
         leaves: [],
         metadata: defaultMetadata,
-        errorCode: 'E-4002',
-        httpStatus: repoRes.status,
+        errorCode,
+        httpStatus: f.httpStatus,
+      })
+      if (f.httpStatus === 404) return fail('github.repoNotFound', 'E-4002')
+      if (isRateLimitedFailure(f)) {
+        return { ...fail('github.rateLimited', 'E-4003'), rateLimitInfo: f.rateLimitInfo }
       }
+      return fail('github.repoFetchFailed', 'E-4004')
     }
-    const repoRateLimit = parseRateLimitResponse(repoRes)
-    if (repoRateLimit.isRateLimited) {
-      return {
-        success: false,
-        message: 'github.rateLimited',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        rateLimitInfo: repoRateLimit,
-        errorCode: 'E-4003',
-        httpStatus: repoRes.status,
-      }
-    }
-    if (!repoRes.ok) {
-      return {
-        success: false,
-        message: 'github.repoFetchFailed',
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode: 'E-4004',
-        httpStatus: repoRes.status,
-      }
-    }
-
-    const repoData = await repoRes.json()
-    const defaultBranch = getSyncBranch(repoData.default_branch)
+    const defaultBranch = repoInfo.branch
 
     // ref → コミット → tree を読み、基準コミットを確定する（#332 A: 1 つのコミットに固定）
-    const base = await resolvePullBase(
-      settings.repoName,
-      defaultBranch,
-      provider,
-      ARCHIVE_PULL_CODES,
-      options.commitSha
-    )
+    const base = await resolvePullBase(remote, defaultBranch, ARCHIVE_PULL_CODES, options.commitSha)
     if (base.kind === 'failed') {
       return { ...base.failure, notes: [], leaves: [], metadata: defaultMetadata }
     }
@@ -1506,8 +1193,7 @@ export async function pullArchive(
 
     // Home の Pull と同じ読み出し（コミット固定・metadata 失敗は失敗・本文取得の失敗は失敗）
     const plan = await prepareArchiveRead({
-      repoName: settings.repoName,
-      provider,
+      remote,
       entries: base.entries,
       commitSha: archiveCommitSha,
       codes: ARCHIVE_PULL_CODES,

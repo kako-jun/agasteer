@@ -12,10 +12,8 @@
 
 import type { Leaf, Metadata, Note, Settings } from '../../types'
 import { NOTES_PATH, NOTES_METADATA_PATH, ARCHIVE_PATH, ARCHIVE_METADATA_PATH } from './paths'
-import { parseRateLimitResponse } from './rate-limit'
-import { decodeBase64ToString } from './encoding'
 import { normalizePulledMetadata } from './metadata'
-import { createHostingProvider, type HostingRequest } from '../hosting'
+import { createSyncRemote, isRateLimitedFailure, type RemoteFailure } from '../remote'
 import { runWithConcurrency, validateGitHubSettings } from './http'
 import { buildLeafFromTarget, buildWorldStructure, type TreeEntry } from './pull-map'
 
@@ -76,16 +74,18 @@ class SnapshotFetchError extends Error {
   }
 }
 
-async function getJson(req: HostingRequest): Promise<Record<string, unknown>> {
-  const res = await fetch(req.url, req.init)
-  if (parseRateLimitResponse(res).isRateLimited) {
-    throw new SnapshotFetchError('rateLimited', res.status)
+/** 読み出しの失敗を、比較の失敗の理由にして投げる（レート制限 → 404/422 → その他の HTTP エラーの順） */
+function throwFor(failure: RemoteFailure): never {
+  if (failure.kind === 'http') {
+    if (isRateLimitedFailure(failure))
+      throw new SnapshotFetchError('rateLimited', failure.httpStatus)
+    if (failure.httpStatus === 404 || failure.httpStatus === 422) {
+      throw new SnapshotFetchError('notFound', failure.httpStatus)
+    }
+    throw new SnapshotFetchError('network', failure.httpStatus)
   }
-  if (res.status === 404 || res.status === 422) {
-    throw new SnapshotFetchError('notFound', res.status)
-  }
-  if (!res.ok) throw new SnapshotFetchError('network', res.status)
-  return (await res.json()) as Record<string, unknown>
+  if (failure.kind === 'truncated') throw new SnapshotFetchError('truncated')
+  throw new SnapshotFetchError('notFound')
 }
 
 /**
@@ -99,27 +99,33 @@ export async function fetchCommitSnapshot(
   if (!validateGitHubSettings(settings).valid) {
     return { status: 'error', reason: 'network' }
   }
-  const provider = createHostingProvider(settings)
-  const repo = settings.repoName
+  const remote = createSyncRemote(settings)
   const extras = { signal: options.signal }
   const cache = options.contentCache
 
   const fetchBlobText = async (sha: string): Promise<string> => {
     const cached = cache.get(sha)
     if (cached !== undefined) return cached
-    const data = await getJson(provider.getBlob(repo, sha, extras))
-    const text = decodeBase64ToString(String(data.content ?? ''))
+    const blob = await remote.readBlob(sha, extras)
+    // 応答の本文が読めない（malformed）は、比較の失敗の理由を持たない一般の例外にする
+    // （metadata.json なら metadataInvalid、本文なら network になる）
+    if (blob.kind === 'failed') {
+      if (blob.failure.kind === 'malformed') throw new Error('blob response is malformed')
+      throwFor(blob.failure)
+    }
+    const text = new TextDecoder().decode(blob.bytes)
     cache.set(sha, text)
     return text
   }
 
   try {
-    const commit = await getJson(provider.getCommit(repo, commitSha, extras))
-    const treeSha = (commit.tree as { sha?: string } | undefined)?.sha
-    if (!treeSha) throw new SnapshotFetchError('notFound')
-    const tree = await getJson(provider.getTree(repo, treeSha, { recursive: true }, extras))
-    if (tree.truncated) throw new SnapshotFetchError('truncated')
-    const entries = (tree.tree as TreeEntry[] | undefined) ?? []
+    const tree = await remote.readTree(commitSha, {
+      ...extras,
+      route: 'via-commit',
+      emptyTree: 'read',
+    })
+    if (tree.kind === 'failed') throwFor(tree.failure)
+    const entries = (tree.kind === 'ready' ? (tree.entries as TreeEntry[] | null) : null) ?? []
 
     let hasUntrackedEntries = false
     const markUntracked = () => {

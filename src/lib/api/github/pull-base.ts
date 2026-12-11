@@ -13,14 +13,10 @@
  */
 
 import type { Metadata } from '../../types'
-import type { HostingProvider } from '../hosting'
-import { parseRateLimitResponse, type RateLimitInfo } from './rate-limit'
-import { decodeBase64ToBytes } from './encoding'
+import { isRateLimitedFailure, type RemoteFailure, type SyncRemote } from '../remote'
+import type { RateLimitInfo } from './rate-limit'
 import { normalizePulledMetadata } from './metadata'
 import { calculateGitBlobShaFromBytes } from './sha'
-
-// ファイルが 1 つも無い tree の SHA（git で固定）。全ファイルを削除した HEAD が指す
-export const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 export interface PullTreeEntry {
   path: string
@@ -61,6 +57,25 @@ function failed(failure: PullFailure): PullBase {
   return { kind: 'failed', failure }
 }
 
+/** レート制限なら rateLimited、そうでなければ message・errorCode で、HTTP ステータスを添えた失敗にする */
+function httpPullFailure(
+  failure: Extract<RemoteFailure, { kind: 'http' }>,
+  message: string,
+  errorCode: string,
+  rateLimitedCode: string
+): PullFailure {
+  if (isRateLimitedFailure(failure)) {
+    return {
+      success: false,
+      message: 'github.rateLimited',
+      errorCode: rateLimitedCode,
+      httpStatus: failure.httpStatus,
+      rateLimitInfo: failure.rateLimitInfo,
+    }
+  }
+  return { success: false, message, errorCode, httpStatus: failure.httpStatus }
+}
+
 /**
  * ブランチの ref → コミット → tree を読み、Pull の基準となるコミットと tree を確定する。
  *
@@ -68,9 +83,8 @@ function failed(failure: PullFailure): PullBase {
  * 最後に同期したコミットで読む）。tree の 404/409 の扱いは ref から辿る場合と同じ
  */
 export async function resolvePullBase(
-  repoName: string,
+  remote: SyncRemote,
   branch: string,
-  provider: HostingProvider,
   codes: PullErrorCodes,
   fixedCommitSha?: string
 ): Promise<PullBase> {
@@ -78,124 +92,88 @@ export async function resolvePullBase(
   if (fixedCommitSha) {
     commitSha = fixedCommitSha
   } else {
-    const head = await resolveBranchHead(repoName, branch, provider, codes)
+    const head = await resolveBranchHead(remote, branch, codes)
     if (typeof head !== 'string') return head
     commitSha = head
   }
-  return readCommitTree(repoName, commitSha, provider, codes)
+  return readCommitTree(remote, commitSha, codes)
 }
 
 /** ref を読んでブランチ先頭のコミット SHA を返す。読めなければ空リポジトリ / 失敗 */
 async function resolveBranchHead(
-  repoName: string,
+  remote: SyncRemote,
   branch: string,
-  provider: HostingProvider,
   codes: PullErrorCodes
 ): Promise<string | PullBase> {
   // cache: 'no-store' は必須。キャッシュで古い SHA を拾うと stale 検出が狂う。
-  const refReq = provider.getRef(repoName, branch, { cache: 'no-store' })
-  const refRes = await fetch(refReq.url, refReq.init)
-  const refRate = parseRateLimitResponse(refRes)
-  if (refRate.isRateLimited) {
-    return failed({
-      success: false,
-      message: 'github.rateLimited',
-      errorCode: codes.refRateLimited,
-      httpStatus: refRes.status,
-      rateLimitInfo: refRate,
-    })
-  }
-  // 404: ブランチが無い / 409: Git Repository is empty（GitHub APIの仕様）→ 空リポジトリ
-  if (refRes.status === 404 || refRes.status === 409) return { kind: 'empty' }
-  if (!refRes.ok) {
-    return failed({
-      success: false,
-      message: 'github.branchFetchFailed',
-      errorCode: codes.refFailed,
-      httpStatus: refRes.status,
-    })
-  }
-  const refData = await refRes.json()
-  const commitSha: unknown = refData?.object?.sha
-  if (typeof commitSha !== 'string' || !commitSha) {
+  const head = await remote.getHead(branch, { cache: 'no-store' })
+  // ブランチが無い・空リポジトリ → 空
+  if (head.kind === 'empty') return { kind: 'empty' }
+  if (head.kind === 'failed') {
+    const f = head.failure
+    if (f.kind === 'http') {
+      return failed(
+        httpPullFailure(f, 'github.branchFetchFailed', codes.refFailed, codes.refRateLimited)
+      )
+    }
     return failed({
       success: false,
       message: 'github.branchFetchFailed',
       errorCode: codes.refFailed,
     })
   }
-  return commitSha
+  return head.commitSha
 }
 
 /** コミットの tree を読む（コミット SHA は不変なので、tree は常にコミットで読む） */
 async function readCommitTree(
-  repoName: string,
+  remote: SyncRemote,
   commitSha: string,
-  provider: HostingProvider,
   codes: PullErrorCodes
 ): Promise<PullBase> {
-  const treeReq = provider.getTree(repoName, commitSha, { recursive: true }, { cache: 'no-store' })
-  const treeRes = await fetch(treeReq.url, treeReq.init)
-  const treeRate = parseRateLimitResponse(treeRes)
-  if (treeRate.isRateLimited) {
+  const tree = await remote.readTree(commitSha, { route: 'direct', cache: 'no-store' })
+  if (tree.kind === 'empty') return { kind: 'empty', commitSha }
+  if (tree.kind === 'ready') {
+    return { kind: 'ready', commitSha, entries: (tree.entries as PullTreeEntry[] | null) || [] }
+  }
+  const f = tree.failure
+  if (tree.stage === 'commit') {
+    if (f.kind === 'http') {
+      return failed(
+        httpPullFailure(f, 'github.commitFetchFailed', codes.commitFailed, codes.commitRateLimited)
+      )
+    }
     return failed({
       success: false,
-      message: 'github.rateLimited',
-      errorCode: codes.treeRateLimited,
-      httpStatus: treeRes.status,
-      rateLimitInfo: treeRate,
+      message: 'github.commitFetchFailed',
+      errorCode: codes.commitFailed,
     })
   }
-
-  if (treeRes.status === 404 || treeRes.status === 409) {
-    // 空 tree は取得すると 404 になり得る。そのコミットの tree が空 tree のときだけ空の成功にする
-    const commitReq = provider.getCommit(repoName, commitSha, { cache: 'no-store' })
-    const commitRes = await fetch(commitReq.url, commitReq.init)
-    const commitRate = parseRateLimitResponse(commitRes)
-    if (commitRate.isRateLimited) {
+  switch (f.kind) {
+    case 'http':
+      return failed(
+        httpPullFailure(f, 'github.treeFetchFailed', codes.treeFailed, codes.treeRateLimited)
+      )
+    case 'truncated':
       return failed({
         success: false,
-        message: 'github.rateLimited',
-        errorCode: codes.commitRateLimited,
-        httpStatus: commitRes.status,
-        rateLimitInfo: commitRate,
+        message: 'github.treeTruncated',
+        errorCode: codes.treeTruncated,
       })
-    }
-    if (!commitRes.ok) {
+    case 'treeMissing':
       return failed({
         success: false,
-        message: 'github.commitFetchFailed',
-        errorCode: codes.commitFailed,
-        httpStatus: commitRes.status,
+        message: 'github.treeFetchFailed',
+        errorCode: codes.treeMissing,
+        httpStatus: f.httpStatus,
       })
-    }
-    const commitData = await commitRes.json()
-    if (commitData?.tree?.sha === EMPTY_TREE_SHA) return { kind: 'empty', commitSha }
-    return failed({
-      success: false,
-      message: 'github.treeFetchFailed',
-      errorCode: codes.treeMissing,
-      httpStatus: treeRes.status,
-    })
+    case 'malformed':
+      return failed({
+        success: false,
+        message: 'github.treeFetchFailed',
+        errorCode: codes.treeFailed,
+      })
   }
-  if (!treeRes.ok) {
-    return failed({
-      success: false,
-      message: 'github.treeFetchFailed',
-      errorCode: codes.treeFailed,
-      httpStatus: treeRes.status,
-    })
-  }
-
-  const treeData = await treeRes.json()
-  if (treeData.truncated) {
-    return failed({
-      success: false,
-      message: 'github.treeTruncated',
-      errorCode: codes.treeTruncated,
-    })
-  }
-  return { kind: 'ready', commitSha, entries: (treeData.tree as PullTreeEntry[]) || [] }
 }
 
 export type MetadataReadResult =
@@ -216,38 +194,11 @@ export type MetadataReadResult =
  * （blob の SHA が tree のエントリと一致するのに JSON として読めない）ときだけ、初期値に `repaired: true` を付けて返す。
  */
 export async function readPulledMetadata(
-  repoName: string,
-  provider: HostingProvider,
+  remote: SyncRemote,
   entry: PullTreeEntry,
   codes: PullErrorCodes
 ): Promise<MetadataReadResult> {
-  const blobReq = provider.getBlob(repoName, entry.sha)
-  const blobRes = await fetch(blobReq.url, blobReq.init)
-  const rate = parseRateLimitResponse(blobRes)
-  if (rate.isRateLimited) {
-    return {
-      ok: false,
-      failure: {
-        success: false,
-        message: 'github.rateLimited',
-        errorCode: codes.metadataFetchFailed,
-        httpStatus: blobRes.status,
-        rateLimitInfo: rate,
-      },
-    }
-  }
-  if (!blobRes.ok) {
-    return {
-      ok: false,
-      failure: {
-        success: false,
-        message: 'github.metadataFetchFailed',
-        errorCode: codes.metadataFetchFailed,
-        httpStatus: blobRes.status,
-      },
-    }
-  }
-
+  const blob = await remote.readBlob(entry.sha)
   const unreadable: MetadataReadResult = {
     ok: false,
     failure: {
@@ -256,18 +207,24 @@ export async function readPulledMetadata(
       errorCode: codes.metadataUnreadable,
     },
   }
+  if (blob.kind === 'failed') {
+    // 応答が壊れている（ファイルの問題かどうか分からない）→ 失敗
+    if (blob.failure.kind !== 'http') return unreadable
+    return {
+      ok: false,
+      failure: httpPullFailure(
+        blob.failure,
+        'github.metadataFetchFailed',
+        codes.metadataFetchFailed,
+        codes.metadataFetchFailed
+      ),
+    }
+  }
+
   // 元のバイト列を保つ。文字列に直すと BOM の除去や不正な UTF-8 の置換で内容が変わり、
   // blob SHA の照合が一致しなくなる
-  let bytes: Uint8Array
-  let jsonText: string
-  try {
-    const blobData = await blobRes.json()
-    bytes = decodeBase64ToBytes(blobData.content)
-    jsonText = new TextDecoder().decode(bytes)
-  } catch {
-    // 応答が壊れている（ファイルの問題かどうか分からない）→ 失敗
-    return unreadable
-  }
+  const bytes = blob.bytes
+  const jsonText = new TextDecoder().decode(bytes)
   try {
     return { ok: true, metadata: normalizePulledMetadata(JSON.parse(jsonText)) }
   } catch {
