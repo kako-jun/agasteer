@@ -101,6 +101,7 @@ export function createGitHubWire(options: GitHubWireOptions): GitHubWire {
       const headers = normalizeHeaders(
         init?.headers ?? (input instanceof Request ? input.headers : undefined)
       )
+      // 本文は `init.body` が文字列のときだけ読む（`Request` の本文の非同期な取り出しは非対応。アプリは文字列しか渡さない）
       const rawBody = typeof init?.body === 'string' ? init.body : undefined
       const token = headers.authorization?.replace(/^Bearer /i, '')
       const call: WireCall = {

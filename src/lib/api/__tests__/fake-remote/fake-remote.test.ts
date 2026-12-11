@@ -213,6 +213,16 @@ describe('GitHubWire: 応答の形（アプリ本体が読むもの）', () => {
     expect(viaRequest.status).toBe(200)
   })
 
+  it("failNext('getRepo') は別リポジトリ宛て（otherRepo）には効かない", async () => {
+    const { remote, wire } = setup()
+    remote.putFile('a.md', new Uint8Array(), 'init')
+    remote.failNext('getRepo', 500)
+    const other = await wire.fetch('https://api.github.com/repos/someone/else', { headers: AUTH })
+    expect(other.status).toBe(404)
+    // 故障は消費されず、自分のリポジトリへの次の getRepo で効く
+    expect((await wire.fetch(API, { headers: AUTH })).status).toBe(500)
+  })
+
   it('存在しない ref の PATCH は 422（実 GitHub の記憶。アプリは呼ばない）', async () => {
     const { remote, send } = setup()
     remote.putFile('a.md', new Uint8Array(), 'init')
