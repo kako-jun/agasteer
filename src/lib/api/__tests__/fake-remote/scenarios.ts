@@ -1,6 +1,7 @@
 /**
  * 通信ゴールデンのシナリオ（#374 / #360 PR 2）
  *
+ * （競合 P0 の T02・T04〜T12・T14 は `scenarios-conflict.ts`。#375）
  * test-matrix §4 の F 層・P0 から、T01・T03・T13・T23・T24・T27・T29・T31・T37・T38 の 10 本
  * （T38 は空のリモートの分を足して 11 本の流れ）。それぞれが 2 端末の流れを、実物のストア・
  * 実物の Push/Pull/競合解決で通し、全リクエスト（メソッド・URL・ヘッダ・本文・順序）と
@@ -29,6 +30,7 @@ import {
   type Golden,
 } from './scenario-kit'
 import { uiRecorder } from './ui-recorder'
+import { CONFLICT_SCENARIOS } from './scenarios-conflict'
 
 export interface ScenarioEnv {
   world: World
@@ -43,7 +45,7 @@ export interface Scenario {
   run(env: ScenarioEnv): Promise<Golden>
 }
 
-export const SCENARIOS: Scenario[] = [
+export const BASE_SCENARIOS: Scenario[] = [
   {
     id: 'T01',
     title: '別ファイルを双方が編集 → 自動マージ（聞かずに反映・再 Push）',
@@ -420,3 +422,6 @@ export const SCENARIOS: Scenario[] = [
     },
   },
 ]
+
+/** 通信ゴールデンの全シナリオ（基盤の 10 本＋競合 P0。競合 P0 は `scenarios-conflict.ts`） */
+export const SCENARIOS: Scenario[] = [...BASE_SCENARIOS, ...CONFLICT_SCENARIOS]
