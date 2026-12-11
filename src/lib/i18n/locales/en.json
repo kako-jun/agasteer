@@ -463,6 +463,7 @@
     "networkError": "Network error",
     "connectionOk": "Connection OK (auth and repo access successful)",
     "pullOk": "Pulled successfully",
+    "pullMetadataRepaired": "metadata.json in the remote was broken, so the order and badges from this device were kept. The next Push will repair it",
     "pullIncomplete": "Pull incomplete (some leaves failed to fetch)",
     "pushOk": "Pushed successfully",
     "pushOkWithCount": "Pushed {count} leaves",

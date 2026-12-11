@@ -579,9 +579,9 @@ export const CONFLICT_SCENARIOS: Scenario[] = [
   {
     id: 'T19-pull-broken',
     title:
-      'リモートの metadata.json が（ファイルとして）壊れている → Pull は初期値で続行する（現状）',
+      'リモートの metadata.json が（ファイルとして）壊れている → Pull は本文だけ取り込み、構造は手元を引き継いで警告し、次の Push が直す（#394）',
     async run({ world, repoName }) {
-      // Priority のバッジを持つ基準（壊れた Pull でバッジが消えることを見るため）
+      // Priority のバッジを持つ基準（壊れた Pull でもバッジが残ることを見るため）
       const files = appFiles(BASE_NOTES, BASE_LEAVES, 1)
       const m = JSON.parse(files['.agasteer/notes/metadata.json'])
       m.leaves['__priority__'] = {
@@ -593,30 +593,67 @@ export const CONFLICT_SCENARIOS: Scenario[] = [
       }
       files['.agasteer/notes/metadata.json'] = JSON.stringify(m, null, 2)
       world.remote.seed([files], 'seed: priority badge')
-      const rec = new GoldenRecorder(world, 'T19-pull-broken', 'U05・#332')
+      const rec = new GoldenRecorder(world, 'T19-pull-broken', 'U05・#332・#394')
       const a = await Device.create(world, 'A', TOKENS.A, repoName)
       await a.pull()
       await rec.mark('A が Pull')
       const before = a.state()
+      const idsBefore = {
+        notes: Object.fromEntries(a.stores.notes.value.map((n) => [n.name, n.id])),
+        leaves: Object.fromEntries(a.stores.leaves.value.map((l) => [l.title, l.id])),
+      }
       expect(a.stores.metadata.value.leaves['__priority__']?.badgeIcon).toBe('star')
-      advanceRemote(world, { '.agasteer/notes/metadata.json': 'not json' }, 'broken metadata')
+      // リモートの本文も動かす（壊れた metadata.json でも、本文はリモートから取り込まれる）
+      advanceRemote(
+        world,
+        {
+          '.agasteer/notes/metadata.json': 'not json',
+          '.agasteer/notes/Home/c.md': 'c1\nC-REMOTE\nc3\n',
+        },
+        'broken metadata'
+      )
       await a.pull()
+      const pullEvents = [...uiRecorder.peek()]
       await rec.mark('A が Pull（リモートの metadata.json が JSON でない）')
-      // 現状の挙動（直さない・特性化）: blob の SHA が tree と一致するのに JSON として読めないときだけ、
-      // 初期値（空の metadata）で成功にする（pull-base.ts の `readPulledMetadata`）
-      // 不具合候補（kako-jun/agasteer#394 で扱う）: 構造が警告なしで静かに初期化される。
-      // 成功トーストだけが出て、ID の付け直し・Priority バッジの消失・order の振り直しが起きる。
-      // ここでは現状を固定する（直す PR が出たら、このゴールデンと expect の差分が意図した変更になる）
+      // #394: blob の SHA が tree と一致するのに JSON として読めないとき（ファイル自体が壊れている）、
+      // Pull は止めずに成功にする。本文だけをリモートから取り込み、ノート・リーフの ID・order・バッジは
+      // 手元のものを引き継ぐ（パスで対応づける）。構造が静かに初期化されることはない
       expect(a.state().lastKnownCommitSha).toBe(world.remote.headOf())
-      expect(a.stores.metadata.value.leaves['__priority__']).toBeUndefined()
-      expect(before.leaves['Work/a'].order).toBe(0)
-      expect(before.leaves['Work/b'].order).toBe(1)
-      expect(a.state().leaves['Work/a'].order).toBe(1)
-      expect(a.state().leaves['Work/b'].order).toBe(2)
+      expect(a.stores.metadata.value.leaves['__priority__']?.badgeIcon).toBe('star')
+      expect(a.stores.metadata.value.leaves['__priority__']?.badgeColor).toBe('#ff0000')
+      expect(a.state().notes).toEqual(before.notes)
+      expect(a.state().leaves['Work/a'].order).toBe(0)
+      expect(a.state().leaves['Work/b'].order).toBe(1)
       expect(a.state().leaves['Home/c'].order).toBe(0)
-      expect(a.state().notes.find((n) => n.name === 'Work')?.order).toBe(1)
-      expect(a.state().notes.find((n) => n.name === 'Home')?.order).toBe(0)
+      expect(a.state().leaves['Home/c'].content).toBe('c1\nC-REMOTE\nc3\n')
       expect(Object.keys(a.state().leaves).sort()).toEqual(['Home/c', 'Work/a', 'Work/b'])
+      expect({
+        notes: Object.fromEntries(a.stores.notes.value.map((n) => [n.name, n.id])),
+        leaves: Object.fromEntries(a.stores.leaves.value.map((l) => [l.title, l.id])),
+      }).toEqual(idsBefore)
+      // 成功トーストの代わりに警告トースト（ダイアログは出さない）
+      expect(pullEvents.filter((e) => e.kind === 'toast').map((e) => e.message)).toEqual([
+        'toast.pullStart',
+        'github.pullMetadataRepaired',
+      ])
+      expect(pullEvents.some((e) => e.kind === 'toast' && e.variant === 'warning')).toBe(true)
+      expect(dialogOptions()).toEqual([])
+      // 次の Push が metadata.json を、手元の構造で正しい内容に書き直す
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      await a.push()
+      await rec.mark('A が a を編集して Push（metadata.json が手元の構造で書き直される）')
+      const repaired = meta(world)
+      expect(repaired.leaves['__priority__']).toMatchObject({
+        badgeIcon: 'star',
+        badgeColor: '#ff0000',
+      })
+      expect(repaired.notes.Work).toMatchObject({ id: idsBefore.notes.Work, order: 0 })
+      expect(repaired.notes.Home).toMatchObject({ id: idsBefore.notes.Home, order: 1 })
+      expect(repaired.leaves['Work/a.md']).toMatchObject({ id: idsBefore.leaves.a, order: 0 })
+      expect(repaired.leaves['Work/b.md']).toMatchObject({ id: idsBefore.leaves.b, order: 1 })
+      expect(repaired.leaves['Home/c.md']).toMatchObject({ id: idsBefore.leaves.c, order: 0 })
+      expect(read(world, 'Work/a.md')).toBe('a1\nFROM-A\na3\n')
       return rec.finish([a])
     },
   },

@@ -14,6 +14,7 @@ import { ARCHIVE_PATH, ARCHIVE_METADATA_PATH } from './paths'
 import type { HostingProvider } from '../hosting'
 import { runWithConcurrency } from './http'
 import { buildLeafFromTarget, buildWorldStructure, type LeafTarget } from './pull-map'
+import { carryOverLocalMetadata, type LocalStructure } from './pull-carry'
 import {
   readPulledMetadata,
   type PullErrorCodes,
@@ -35,6 +36,8 @@ export interface ArchiveReadOptions {
   cachedLeaves?: Map<string, Leaf>
   /** リーフ 1 件の取得が終わるたびに呼ばれる（統計の更新用） */
   onLeafFetched?: (leaf: Leaf) => void
+  /** 手元のアーカイブのノート・リーフ。リモートの metadata.json が壊れているときに、ID・order・バッジを引き継ぐ（#394） */
+  local?: LocalStructure
 }
 
 /** 本文の取得に失敗したリーフがある。コミットの完全な状態が読めていないので失敗 */
@@ -49,6 +52,8 @@ export type ArchivePlan =
       /** 構造（ノート・metadata）。本文はまだ読んでいない */
       notes: Note[]
       metadata: Metadata
+      /** リモートの metadata.json が壊れていて、手元の構造を引き継いだ（#394） */
+      repaired: boolean
       /** 本文を全部読む。1 つでも失敗したら失敗 */
       fetchLeaves: () => Promise<{ ok: true; content: ArchiveContent } | ArchiveReadFailure>
     }
@@ -85,16 +90,19 @@ export async function prepareArchiveRead(params: {
       ok: true,
       notes: empty.notes,
       metadata: empty.metadata,
+      repaired: false,
       fetchLeaves: async () => ({ ok: true, content: empty }),
     }
   }
 
   let metadata = emptyMetadata()
+  let repaired = false
   const metadataEntry = entries.find((e) => e.type === 'blob' && e.path === ARCHIVE_METADATA_PATH)
   if (metadataEntry) {
     const read = await readPulledMetadata(repoName, provider, metadataEntry, codes)
     if ('failure' in read) return { ok: false, failure: read.failure }
-    metadata = read.metadata
+    metadata = read.repaired ? carryOverLocalMetadata(options?.local, 'archive') : read.metadata
+    repaired = read.repaired === true
   }
 
   const { notes, leafTargets } = buildWorldStructure({
@@ -158,5 +166,5 @@ export async function prepareArchiveRead(params: {
     }
   }
 
-  return { ok: true, notes, metadata, fetchLeaves }
+  return { ok: true, notes, metadata, repaired, fetchLeaves }
 }

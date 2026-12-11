@@ -280,6 +280,7 @@ export async function pullFromGitHub(
     const archiveCurrentLeaves = archiveInMemory
       ? archiveLeaves.value
       : (archiveCache?.leaves ?? [])
+    const archiveCurrentNotes = archiveInMemory ? archiveNotes.value : (archiveCache?.notes ?? [])
 
     // Pull開始準備
     appState.isLoadingUI = true
@@ -320,6 +321,12 @@ export async function pullFromGitHub(
     setPersistedCacheBroken(pullRepoName, true)
     setLocalCacheBroken(true)
 
+    // #394: リモートの metadata.json が壊れていたときに、ID・order・バッジを引き継ぐための手元の構造。
+    // ストアを空にする前に、手元のノート・リーフを控える（metadata の組み立ては Pull の側で、壊れていたときだけ行う）。
+    // 手元が空（初回 Pull）なら空の metadata になり、従来どおり初期値になる
+    const localHome = { notes: notes.value, leaves: leaves.value, metadata: metadata.value }
+    const localArchive = { notes: archiveCurrentNotes, leaves: archiveCurrentLeaves }
+
     // 重要: GitHubが唯一の真実の情報源（Single Source of Truth）
     await clearAllData()
     notes.value = []
@@ -342,8 +349,12 @@ export async function pullFromGitHub(
 
     const options: PullOptions = {
       cachedLeaves: cachedLeafMap.size > 0 ? cachedLeafMap : undefined,
+      local: localHome,
       archive: archiveInUse
-        ? { cachedLeaves: archiveCachedLeafMap.size > 0 ? archiveCachedLeafMap : undefined }
+        ? {
+            cachedLeaves: archiveCachedLeafMap.size > 0 ? archiveCachedLeafMap : undefined,
+            local: localArchive,
+          }
         : undefined,
       // ノート構造確定時
       onStructure: (notesFromGitHub, metadataFromGitHub, leafSkeletons) => {
@@ -403,6 +414,7 @@ export async function pullFromGitHub(
       errorCode: result.errorCode,
       httpStatus: result.httpStatus,
       rateLimited: result.rateLimitInfo?.isRateLimited === true,
+      ...(result.metadataRepaired ? { metadataRepaired: true } : {}),
       noteCount: result.notes?.length ?? 0,
       leafCount: result.leaves?.length ?? 0,
       staleStatus: staleResult.status,
@@ -577,7 +589,13 @@ export async function pullFromGitHub(
       result.errorCode,
       result.httpStatus
     )
-    showPullToast(translatedMessage, result.variant)
+    if (result.success && result.metadataRepaired) {
+      // #394: リモートの metadata.json が壊れていた。構造は手元のものを残して成功にしたことを、
+      // 成功トーストの代わりに警告で知らせる（ダイアログで止めると復旧の道が閉じる）
+      showPullToast($_('github.pullMetadataRepaired'), 'warning', 6000)
+    } else {
+      showPullToast(translatedMessage, result.variant)
+    }
     appState.isLoadingUI = false
     pullProgressStore.reset()
   } finally {

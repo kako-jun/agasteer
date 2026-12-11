@@ -476,6 +476,7 @@
     "networkError": "ネットワークエラー",
     "connectionOk": "接続OK（認証・リポジトリ参照に成功）",
     "pullOk": "Pullしました",
+    "pullMetadataRepaired": "リモートの metadata.json が壊れていたため、並び順とバッジは手元のものを残しました。次の Push で修復されます",
     "pullIncomplete": "Pullが不完全です（一部のリーフを取得できませんでした）",
     "pushOk": "Pushしました",
     "pushOkWithCount": "{count}件のリーフをPushしました",

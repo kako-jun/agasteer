@@ -596,6 +596,62 @@ describe('pullFromGitHub: error branches', () => {
     // 不正 metadata は default（pushCount 0・新規 UUID）にフォールバック
     expect(res.metadata.pushCount).toBe(0)
     expect(res.leaves[0].content).toBe('body')
+    // #394: 壊れていたことを呼び出し元に伝える（警告トーストの元）
+    expect(res.metadataRepaired).toBe(true)
+  })
+
+  it('carries over local ids/order/badges when the metadata blob is invalid JSON (#394)', async () => {
+    const metaSha = await calculateGitBlobSha('not json{{{')
+    stageRepoRefTree({
+      treeEntries: [
+        { path: `${NOTES}/metadata.json`, sha: metaSha },
+        { path: `${NOTES}/N/L.md`, sha: 's' },
+      ],
+    })
+    mock.on('GET', `/git/blobs/${metaSha}`, { json: { content: b64('not json{{{') } })
+    stageLeafContent(`${NOTES}/N/L.md`, 'body')
+
+    const res = await pullFromGitHub(makeSettings(), {
+      local: {
+        notes: [{ id: 'local-note', name: 'N', order: 7, badgeIcon: 'star' }],
+        leaves: [
+          {
+            id: 'local-leaf',
+            title: 'L',
+            noteId: 'local-note',
+            content: 'old',
+            updatedAt: 5,
+            order: 9,
+            badgeColor: '#f00',
+          },
+        ],
+      },
+    })
+    expect(res.success).toBe(true)
+    expect(res.metadataRepaired).toBe(true)
+    // 本文はリモート、構造は手元
+    expect(res.leaves[0]).toMatchObject({ id: 'local-leaf', order: 9, badgeColor: '#f00' })
+    expect(res.leaves[0].content).toBe('body')
+    expect(res.notes[0]).toMatchObject({ id: 'local-note', order: 7, badgeIcon: 'star' })
+  })
+
+  it('does not flag metadataRepaired for a normal metadata.json', async () => {
+    const text = JSON.stringify({ version: 1, notes: {}, leaves: {}, pushCount: 2 })
+    const metaSha = await calculateGitBlobSha(text)
+    stageRepoRefTree({
+      treeEntries: [
+        { path: `${NOTES}/metadata.json`, sha: metaSha },
+        { path: `${NOTES}/N/L.md`, sha: 's' },
+      ],
+    })
+    mock.on('GET', `/git/blobs/${metaSha}`, { json: { content: b64(text) } })
+    stageLeafContent(`${NOTES}/N/L.md`, 'body')
+    const res = await pullFromGitHub(makeSettings(), {
+      local: { notes: [{ id: 'x', name: 'N', order: 7 }], leaves: [] },
+    })
+    expect(res.success).toBe(true)
+    expect('metadataRepaired' in res).toBe(false)
+    expect(res.notes[0].id).not.toBe('x')
   })
 })
 

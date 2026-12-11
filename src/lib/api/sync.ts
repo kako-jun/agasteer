@@ -39,6 +39,8 @@ export interface PullResult {
   success: boolean
   message: string
   variant: 'success' | 'error'
+  /** リモートの metadata.json が壊れていて、手元の構造を引き継いだ（#394）。起きたときだけ付く */
+  metadataRepaired?: true
   notes: Note[]
   leaves: Leaf[]
   metadata: Metadata
@@ -171,6 +173,7 @@ export async function executePull(settings: Settings, options?: PullOptions): Pr
       metadata: result.metadata,
       commitSha: result.commitSha,
       archive: result.archive,
+      ...(result.metadataRepaired ? { metadataRepaired: true as const } : {}),
     }
   } else {
     return {

@@ -8,6 +8,12 @@ export interface ToastState {
   variant: 'success' | 'error' | ''
 }
 
+/** Pull のトースト。成功したが気づいてほしいこと（#394）を知らせる 'warning' がある */
+export interface PullToastState {
+  message: string
+  variant: ToastState['variant'] | 'warning'
+}
+
 /**
  * モーダルの位置
  */
@@ -62,7 +68,7 @@ export {
 /**
  * Pullトーストの状態
  */
-let _pullToastState = $state<ToastState>({
+let _pullToastState = $state<PullToastState>({
   message: '',
   variant: '',
 })
@@ -70,7 +76,7 @@ export const pullToastState = {
   get value() {
     return _pullToastState
   },
-  set value(v: ToastState) {
+  set value(v: PullToastState) {
     _pullToastState = v
   },
 }
@@ -100,7 +106,11 @@ let pullToastTimer: ReturnType<typeof setTimeout> | null = null
 /**
  * Pullトーストを表示
  */
-export function showPullToast(message: string, variant: 'success' | 'error' | '' = '') {
+export function showPullToast(
+  message: string,
+  variant: PullToastState['variant'] = '',
+  durationMs = 2000
+) {
   if (pullToastTimer !== null) {
     clearTimeout(pullToastTimer)
   }
@@ -108,7 +118,7 @@ export function showPullToast(message: string, variant: 'success' | 'error' | ''
   pullToastTimer = setTimeout(() => {
     pullToastTimer = null
     pullToastState.value = { message: '', variant: '' }
-  }, 2000)
+  }, durationMs)
 }
 
 /**
