@@ -74,7 +74,7 @@ export class Device {
     /**
      * 設定（リポ名）を localStorage にも保存するか（既定 true。本番は設定の変更が保存される）。
      * false にすると、あとの保存（dirty フラグなど）で「現在リポ名の控え」が空になり、Push 飛行中フラグなどが
-     * 保存されない（本番と別の分岐に入る）。その分岐を特性化したいシナリオだけが false にする
+     * 保存されない（本番と別の分岐に入る）。その分岐を特性化したいシナリオと、2 端末が同時に動く T31 系（限界①: 保存すると端末間で localStorage の読み書きが混ざり、まれに結果が揺れる）が false にする
      */
     persistSettings = true
   ): Promise<Device> {
