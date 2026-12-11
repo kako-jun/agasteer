@@ -458,6 +458,7 @@
     "treeCreateFailed": "Failed to create tree",
     "commitCreateFailed": "Failed to create commit",
     "branchUpdateFailed": "Failed to update branch",
+    "pushRaced": "Another device pushed at the same time. Merging and retrying",
     "metadataFetchFailed": "Failed to fetch metadata (please retry)",
     "metadataUnreadable": "Could not read metadata.json correctly. If retrying does not fix it, check the contents of metadata.json under .agasteer/ in the repository",
     "networkError": "Network error",

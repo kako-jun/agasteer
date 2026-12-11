@@ -1,0 +1,772 @@
+{
+  "scenario": "T31-orphan",
+  "covers": "S06・R6・54",
+  "steps": [
+    {
+      "step": "B が Pull",
+      "calls": [
+        {
+          "n": 1,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 2,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 3,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 4,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 5,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/trees/fce8a84d2fc2ab7964877905996fac07b078b485?recursive=1",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 6,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/c57888c6f435cbe64cdd44eff8ead436c862dcfc",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        },
+        {
+          "n": 7,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/Home/c.md?t=1767225600000&ref=fce8a84d2fc2ab7964877905996fac07b078b485",
+          "headers": {
+            "accept": "application/vnd.github.raw",
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        },
+        {
+          "n": 8,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/Work/a.md?t=1767225600000&ref=fce8a84d2fc2ab7964877905996fac07b078b485",
+          "headers": {
+            "accept": "application/vnd.github.raw",
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        },
+        {
+          "n": 9,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/Work/b.md?t=1767225600000&ref=fce8a84d2fc2ab7964877905996fac07b078b485",
+          "headers": {
+            "accept": "application/vnd.github.raw",
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        }
+      ],
+      "ui": [
+        {
+          "kind": "toast",
+          "fn": "showPullToast",
+          "message": "toast.pullStart"
+        },
+        {
+          "kind": "toast",
+          "fn": "showPullToast",
+          "message": "github.pullOk",
+          "variant": "success"
+        }
+      ]
+    },
+    {
+      "step": "B が Push（ref 更新が門で止まったまま 30 秒でタイムアウト）",
+      "calls": [
+        {
+          "n": 10,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 11,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 12,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 13,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 14,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/commits/fce8a84d2fc2ab7964877905996fac07b078b485",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "status": 200
+        },
+        {
+          "n": 15,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/trees/43a5973875e5f17b6e69313c3a9003b26c05aa41?recursive=1",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "status": 200
+        },
+        {
+          "n": 16,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/c57888c6f435cbe64cdd44eff8ead436c862dcfc",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "status": 200
+        },
+        {
+          "n": 17,
+          "device": "B",
+          "method": "POST",
+          "url": "https://api.github.com/repos/owner/repo/git/trees",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "body": {
+            "tree": [
+              {
+                "path": ".agasteer/notes/.gitkeep",
+                "mode": "100644",
+                "type": "blob",
+                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+              },
+              {
+                "path": ".agasteer/notes/Work/.gitkeep",
+                "mode": "100644",
+                "type": "blob",
+                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+              },
+              {
+                "path": ".agasteer/notes/Home/.gitkeep",
+                "mode": "100644",
+                "type": "blob",
+                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+              },
+              {
+                "path": ".agasteer/notes/Home/c.md",
+                "mode": "100644",
+                "type": "blob",
+                "sha": "fd585bc75e57c45dc4fea268458bf86c67e6d070"
+              },
+              {
+                "path": ".agasteer/notes/Work/a.md",
+                "mode": "100644",
+                "type": "blob",
+                "sha": "2cdcdb0cb0170be576e43fd27c48d1f64f800df7"
+              },
+              {
+                "path": ".agasteer/notes/Work/b.md",
+                "mode": "100644",
+                "type": "blob",
+                "content": "b1\nFROM-B\nb3\n"
+              },
+              {
+                "path": ".agasteer/notes/metadata.json",
+                "mode": "100644",
+                "type": "blob",
+                "content": "{\n  \"version\": 1,\n  \"pushCount\": 2,\n  \"notes\": {\n    \"Home\": {\n      \"id\": \"note-home\",\n      \"order\": 1\n    },\n    \"Work\": {\n      \"id\": \"note-work\",\n      \"order\": 0\n    }\n  },\n  \"leaves\": {\n    \"Home/c.md\": {\n      \"id\": \"leaf-c\",\n      \"updatedAt\": 1767139200000,\n      \"order\": 0\n    },\n    \"Work/a.md\": {\n      \"id\": \"leaf-a\",\n      \"updatedAt\": 1767139200000,\n      \"order\": 0\n    },\n    \"Work/b.md\": {\n      \"id\": \"leaf-b\",\n      \"updatedAt\": 1767225660000,\n      \"order\": 1\n    }\n  }\n}"
+              }
+            ]
+          },
+          "status": 201
+        },
+        {
+          "n": 18,
+          "device": "B",
+          "method": "POST",
+          "url": "https://api.github.com/repos/owner/repo/git/commits",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "body": {
+            "message": "Agasteer pushed notes",
+            "tree": "dc9b6c1fcfb1b54916052db7854e2868001cbe89",
+            "parents": [
+              "fce8a84d2fc2ab7964877905996fac07b078b485"
+            ],
+            "committer": {
+              "name": "agasteer",
+              "email": "agasteer@users.noreply.github.com"
+            },
+            "author": {
+              "name": "agasteer",
+              "email": "agasteer@users.noreply.github.com"
+            }
+          },
+          "status": 201
+        },
+        {
+          "n": 19,
+          "device": "B",
+          "method": "PATCH",
+          "url": "https://api.github.com/repos/owner/repo/git/refs/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "body": {
+            "sha": "88b24b426501ab707e0ba8a5b05a9d5ee2e50276"
+          },
+          "status": null
+        }
+      ],
+      "ui": [
+        {
+          "kind": "toast",
+          "fn": "showPushToast",
+          "message": "loading.pushing"
+        },
+        {
+          "kind": "toast",
+          "fn": "showStickyPushToast",
+          "message": "toast.pushInProgress"
+        },
+        {
+          "kind": "toast",
+          "fn": "showPushCompletionToast",
+          "message": "toast.pushTimeout (E-5101)",
+          "variant": "error"
+        }
+      ]
+    },
+    {
+      "step": "別の端末が先に着地したあと、止まっていた B の ref 更新が遅れて 422 になる",
+      "calls": [],
+      "ui": []
+    },
+    {
+      "step": "B がもう一度 Push（stale → 自動マージ → 再 Push。先着の編集が残る）",
+      "calls": [
+        {
+          "n": 20,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 21,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 22,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 23,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 24,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/commits/92b5bea7d6c1805617111e6f0847e4fcabc014db",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 25,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/commits/fce8a84d2fc2ab7964877905996fac07b078b485",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        },
+        {
+          "n": 26,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/trees/43a5973875e5f17b6e69313c3a9003b26c05aa41?recursive=1",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        },
+        {
+          "n": 27,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/c57888c6f435cbe64cdd44eff8ead436c862dcfc",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        },
+        {
+          "n": 28,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/5b27bfa54130684f97c34bc415eee34d8ec3a448",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        },
+        {
+          "n": 29,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/commits/92b5bea7d6c1805617111e6f0847e4fcabc014db",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        },
+        {
+          "n": 30,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/trees/731f283b9d6f3371a8d9e6799cb621dd5962e39c?recursive=1",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        },
+        {
+          "n": 31,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/597519af975f4129aee2413605e042c1544860ae",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        },
+        {
+          "n": 32,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/c59e21668276cc992e40a67e8869dacda5948f10",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        },
+        {
+          "n": 33,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 34,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 35,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 36,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 37,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 38,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 39,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/commits/92b5bea7d6c1805617111e6f0847e4fcabc014db",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "status": 200
+        },
+        {
+          "n": 40,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/trees/731f283b9d6f3371a8d9e6799cb621dd5962e39c?recursive=1",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "status": 200
+        },
+        {
+          "n": 41,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/597519af975f4129aee2413605e042c1544860ae",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "status": 200
+        },
+        {
+          "n": 42,
+          "device": "B",
+          "method": "POST",
+          "url": "https://api.github.com/repos/owner/repo/git/trees",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "body": {
+            "tree": [
+              {
+                "path": ".agasteer/notes/.gitkeep",
+                "mode": "100644",
+                "type": "blob",
+                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+              },
+              {
+                "path": ".agasteer/notes/Work/.gitkeep",
+                "mode": "100644",
+                "type": "blob",
+                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+              },
+              {
+                "path": ".agasteer/notes/Home/.gitkeep",
+                "mode": "100644",
+                "type": "blob",
+                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+              },
+              {
+                "path": ".agasteer/notes/Home/c.md",
+                "mode": "100644",
+                "type": "blob",
+                "sha": "fd585bc75e57c45dc4fea268458bf86c67e6d070"
+              },
+              {
+                "path": ".agasteer/notes/Work/a.md",
+                "mode": "100644",
+                "type": "blob",
+                "sha": "c59e21668276cc992e40a67e8869dacda5948f10"
+              },
+              {
+                "path": ".agasteer/notes/Work/b.md",
+                "mode": "100644",
+                "type": "blob",
+                "content": "b1\nFROM-B\nb3\n"
+              },
+              {
+                "path": ".agasteer/notes/metadata.json",
+                "mode": "100644",
+                "type": "blob",
+                "content": "{\n  \"version\": 1,\n  \"pushCount\": 3,\n  \"notes\": {\n    \"Home\": {\n      \"id\": \"note-home\",\n      \"order\": 1\n    },\n    \"Work\": {\n      \"id\": \"note-work\",\n      \"order\": 0\n    }\n  },\n  \"leaves\": {\n    \"Home/c.md\": {\n      \"id\": \"leaf-c\",\n      \"updatedAt\": 1767139200000,\n      \"order\": 0\n    },\n    \"Work/a.md\": {\n      \"id\": \"leaf-a\",\n      \"updatedAt\": 1767139200000,\n      \"order\": 0\n    },\n    \"Work/b.md\": {\n      \"id\": \"leaf-b\",\n      \"updatedAt\": 1767225660000,\n      \"order\": 1\n    }\n  }\n}"
+              }
+            ]
+          },
+          "status": 201
+        },
+        {
+          "n": 43,
+          "device": "B",
+          "method": "POST",
+          "url": "https://api.github.com/repos/owner/repo/git/commits",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "body": {
+            "message": "Agasteer pushed notes",
+            "tree": "4c793df6154441788a1774c4f2bbe83e6dab15af",
+            "parents": [
+              "92b5bea7d6c1805617111e6f0847e4fcabc014db"
+            ],
+            "committer": {
+              "name": "agasteer",
+              "email": "agasteer@users.noreply.github.com"
+            },
+            "author": {
+              "name": "agasteer",
+              "email": "agasteer@users.noreply.github.com"
+            }
+          },
+          "status": 201
+        },
+        {
+          "n": 44,
+          "device": "B",
+          "method": "PATCH",
+          "url": "https://api.github.com/repos/owner/repo/git/refs/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B",
+            "content-type": "application/json"
+          },
+          "body": {
+            "sha": "c6d309dafdec39c2709c08f8975d2657c8ee5510"
+          },
+          "status": 200
+        },
+        {
+          "n": 45,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 46,
+          "device": "B",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/metadata.json?t=1767225690001",
+          "headers": {
+            "authorization": "Bearer tok-B"
+          },
+          "status": 200
+        }
+      ],
+      "ui": [
+        {
+          "kind": "toast",
+          "fn": "showPullToast",
+          "message": "modal.mergeDone",
+          "variant": "success"
+        },
+        {
+          "kind": "toast",
+          "fn": "showPushToast",
+          "message": "loading.pushing"
+        },
+        {
+          "kind": "toast",
+          "fn": "showStickyPushToast",
+          "message": "toast.pushInProgress"
+        },
+        {
+          "kind": "toast",
+          "fn": "showPushCompletionToast",
+          "message": "github.pushOkWithCount {\"count\":1}",
+          "variant": "success"
+        }
+      ]
+    }
+  ],
+  "final": {
+    "remote": {
+      "head": "c6d309dafdec39c2709c08f8975d2657c8ee5510",
+      "history": [
+        "c6d309dafdec39c2709c08f8975d2657c8ee5510",
+        "92b5bea7d6c1805617111e6f0847e4fcabc014db",
+        "fce8a84d2fc2ab7964877905996fac07b078b485"
+      ],
+      "files": {
+        ".agasteer/notes/.gitkeep": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+        ".agasteer/notes/Home/.gitkeep": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+        ".agasteer/notes/Home/c.md": "fd585bc75e57c45dc4fea268458bf86c67e6d070",
+        ".agasteer/notes/Work/.gitkeep": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+        ".agasteer/notes/Work/a.md": "c59e21668276cc992e40a67e8869dacda5948f10",
+        ".agasteer/notes/Work/b.md": "c9d9d88c25e4c0595f0c15d795c0635d3cec7623",
+        ".agasteer/notes/metadata.json": "032bf94b2fd33c2f7ef023694acf41bb852dea4b"
+      },
+      "opCounts": {
+        "createCommit": 2,
+        "createTree": 2,
+        "getBlob": 7,
+        "getCommit": 5,
+        "getContents": 4,
+        "getRef": 10,
+        "getRepo": 9,
+        "getTree": 5,
+        "updateRef": 2
+      }
+    },
+    "devices": {
+      "B": {
+        "lastKnownCommitSha": "c6d309dafdec39c2709c08f8975d2657c8ee5510",
+        "isDirty": false,
+        "isStale": false,
+        "completeness": "complete",
+        "pushCount": 3,
+        "notes": [
+          {
+            "name": "Work",
+            "order": 0
+          },
+          {
+            "name": "Home",
+            "order": 1
+          }
+        ],
+        "leaves": {
+          "Home/c": {
+            "order": 0,
+            "content": "c1\nc2\nc3\n"
+          },
+          "Work/a": {
+            "order": 0,
+            "content": "a1\nFROM-A\na3\n"
+          },
+          "Work/b": {
+            "order": 1,
+            "content": "b1\nFROM-B\nb3\n"
+          }
+        }
+      }
+    }
+  }
+}

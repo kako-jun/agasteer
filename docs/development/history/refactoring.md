@@ -251,9 +251,9 @@ GitHub APIは改行付きのBase64を返すため、改行を削除（`.replace(
 
 `isPushing`フラグでダブルクリック等による並行実行を防止。関数開始時にtrueに設定し、finally句でfalseに戻す。
 
-### 強制更新（force: true）
+### 強制更新（force: true）（当時の設計。#387 で廃止）
 
-個人用アプリなので、ブランチ更新時に`force: true`を使用。
+個人用アプリなので、ブランチ更新時に`force: true`を使用していた。**現在は fast-forward のみ**（同時 Push で先着の編集が消えるため、2026-12-11 に変更。[github-api.md](../sync/github-api.md) の「ブランチ更新（fast-forward のみ）」を参照）。
 
 **設計思想:**
 

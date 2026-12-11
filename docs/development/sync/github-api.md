@@ -65,7 +65,7 @@ Push時は`.agasteer/notes/`と`.agasteer/archive/`の両方を処理します�
 6. 新しいTreeを構築（全ファイルを明示的に指定）
 7. 新しいTreeを作成（422 は同じ内容で1回だけ再試行。[後述](#tree-作成の-422-再試行)）
 8. 新しいコミットを作成
-9. ブランチのリファレンスを更新（`force: true`）
+9. ブランチのリファレンスを更新（fast-forward のみ。`force` は送らない。非 fast-forward の 422 は「同時 Push の競合」として再マージ。[後述](#ブランチ更新fast-forward-のみ387)）
 
 ### Push中の読み取り失敗
 
@@ -118,15 +118,24 @@ archive の metadata の読み取りに失敗した場合、アーカイブが�
 - 完全に再構築
 - treeItemsに含めないファイルは自動的に削除される
 
-### 強制更新（force: true）
+### ブランチ更新（fast-forward のみ・#387）
 
-個人用アプリなので、ブランチ更新時に`force: true`を使用します。
+ブランチ更新（`PATCH /git/refs/heads/{branch}`）は `force` を送らない（fast-forward のみ）。以前は `force: true`（#237 で維持と決定）だったが、**同時に Push すると先着の端末の編集がリモートからも手元からも黙って消える**ため、kako-jun の決定（2026-12-11）で覆した（#387）。
 
-**設計思想:**
+**同時 Push の流れ:**
 
-- Pushボタンを押した時点で、ユーザーは「今の状態が正しい」と判断している
-- 常に成功させることが重要
-- Pullしていない方が悪い（ユーザーの責任）
+1. 2 台が同じ親（X）から Push する。先に ref を更新した端末（A）が通り、ref は A のコミットになる
+2. 後着の端末（B）の更新は、非 fast-forward（親が X のコミットで、ref は A のコミット）なので GitHub が 422（本文に `Update is not a fast forward`）で拒否する。ref も tree も動かない
+3. B は 422 を失敗として止めず、取得し直して stale と同じ流れ（比較 → 自動マージ → 再 Push。マージ不能なら既存の 3 択ダイアログ）に回す。B の `lastKnownCommitSha` は更新しない（先着のコミットを基準に誤信しない）
+4. 再 Push のコミットの親は A のコミットになり、A の編集は残る
+
+**競合の判別:** 422 の応答本文の `message` に `fast forward`（大文字小文字・空白/ハイフンの揺れを許す）を含むときだけ競合（`github.pushRaced`。エラーコードは同じ E-1016 のまま、結果に `raced: true`）として扱う。競合以外の 422、本文が読めない・文言が変わったときは従来の `github.branchUpdateFailed`（E-1016）に倒す（安全側。データは手元に残り dirty のまま）。
+
+**上限:** 再 Push は `MERGE_MAX_AUTO_ATTEMPTS`（3 回）まで。超えたら E-1016 の失敗として通知する。stale 判定を通るので、自動マージの回数の上限（超えたらダイアログ）も効く。
+
+**force が不要な理由:** Push は毎回、送る直前に ref を `no-store` で読み直して**その時点の HEAD を親にする**ので、外部で履歴を書き換えたあとでも、利用者が衝突ダイアログで「Push」（手元で上書き）を選んだときでも、通常は fast-forward になる（上書きの意図は tree の中身で決まり、ref の force とは関係ない）。空リポの初期化と `.gitkeep` の commit を親にする経路も同じ。force が残るのは `media/history.ts` の履歴の畳み込み（別経路・別仕様）だけ。
+
+**保護ブランチ:** force push を禁止しているブランチでは、以前の `force: true` は拒否されて失敗していた。fast-forward のみになったので、その設定のリポでも通る。
 
 ### 並行実行の防止
 
@@ -466,7 +475,7 @@ Contents API だけでなく **Git Data API のブランチ参照系 GET にも�
 
 1. 連続push時に **古いHEAD SHA** を取得
 2. その古い commit を親として新 commit を作成
-3. ブランチ更新は `force: true` のため **実HEADを上書きして消す**
+3. （当時のブランチ更新は `force: true` のため **実HEADを上書きして消した**。#387 以降は force なしで、この場合は 422 になる）
 4. 既存ツリーも古い参照から取得するため local leaf SHA と合わず、毎回「1件push」と誤報告
 5. pushで帳尻が合わず、pullするまで解消しない（pullは fresh fetchするため）
 
