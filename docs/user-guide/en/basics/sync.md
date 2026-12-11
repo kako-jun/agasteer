@@ -1,12 +1,12 @@
-# GitHub Sync
+# Syncing with Your Sync Destination
 
-How to save to GitHub (Push) and retrieve from GitHub (Pull).
+How to save to your sync destination (Push) and retrieve from it (Pull).
 
 ---
 
-## Saving to GitHub (Push)
+## Saving to the Sync Destination (Push)
 
-If you've set up GitHub integration, you can save your edits to GitHub.
+If you've set up GitHub integration, you can save your edits to the sync destination.
 
 ### How to Save
 
@@ -24,7 +24,7 @@ When they cannot be merged automatically, a warning appears before Push and you 
 
 ### Auto Push
 
-After editing, if you're idle for **42 seconds**, changes are automatically pushed to GitHub (the default; you can change it in Settings. See "Auto-push and Remote Check Intervals" below).
+After editing, if you're idle for **42 seconds**, changes are automatically pushed to the sync destination (the default; you can change it in Settings. See "Auto-push and Remote Check Intervals" below).
 
 - Saves you the trouble of manual saving
 - Won't auto-push while you're active (typing, clicking, scrolling, etc.)
@@ -34,7 +34,7 @@ After editing, if you're idle for **42 seconds**, changes are automatically push
 
 ### Auto-push and Remote Check Intervals
 
-You can change both in Settings under GitHub Integration, in the two fields below the connection test. The two do not affect each other. These settings belong to this device only and are not synced to GitHub.
+You can change both in Settings under GitHub Integration, in the two fields below the connection test. The two do not affect each other. These settings belong to this device only and are not synced to the sync destination.
 
 | Item                        | Range               | Default |
 | --------------------------- | ------------------- | ------- |
@@ -52,7 +52,7 @@ You can change both in Settings under GitHub Integration, in the two fields belo
 If you tap Push on a phone and turn the screen off immediately, the Push response can occasionally be lost and the UI may stay stuck in the syncing state. The app recovers automatically in two stages:
 
 - **30-second timeout**: If no response arrives within 30 seconds, a toast is shown and the UI lock is released. The app keeps watching the push result in the background; if it turns out to have succeeded later, sync state is recovered automatically and a toast is shown
-- **On screen resume**: When the device wakes, if a Push-in-flight flag is still set, the lock is released and the app re-checks the state with GitHub
+- **On screen resume**: When the device wakes, if a Push-in-flight flag is still set, the lock is released and the app re-checks the state with the sync destination
   - If the Push had already arrived → the state returns to normal silently
   - If the remote has moved on → non-overlapping changes are merged automatically and pushed; otherwise a 3-way dialog appears (pull / overwrite with push / cancel)
 
@@ -60,9 +60,9 @@ In short, the syncing overlay will not stay forever even if you sleep your phone
 
 ---
 
-## Retrieving from GitHub (Pull)
+## Retrieving from the Sync Destination (Pull)
 
-Sync the latest data from GitHub to your browser.
+Sync the latest data from the sync destination to your browser.
 
 ### How to Pull
 
@@ -202,8 +202,8 @@ While the upload is in flight, a toast shows "Pushing… please don't switch app
 
 Statistics are displayed in the bottom-right of the home screen.
 
-| Item           | Description                    |
-| -------------- | ------------------------------ |
-| **Leaf count** | Total number of created leaves |
-| **Characters** | Total characters across leaves |
-| **Push count** | Number of Pushes to GitHub     |
+| Item           | Description                              |
+| -------------- | ---------------------------------------- |
+| **Leaf count** | Total number of created leaves           |
+| **Characters** | Total characters across leaves           |
+| **Push count** | Number of Pushes to the sync destination |

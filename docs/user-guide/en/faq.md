@@ -12,7 +12,7 @@
 
 ### Q: Can I use it offline?
 
-**A:** Yes, once loaded you can edit offline. However, GitHub sync requires an internet connection.
+**A:** Yes, once loaded you can edit offline. However, syncing with your sync destination requires an internet connection.
 
 ### Q: Does it work on mobile?
 
@@ -30,24 +30,24 @@
 
 **A:** In 3 locations:
 
-| Data                | Storage Location             |
-| ------------------- | ---------------------------- |
-| Notes & Leaves      | IndexedDB (browser) + GitHub |
-| Settings            | LocalStorage (browser)       |
-| Fonts & Backgrounds | IndexedDB (browser only)     |
+| Data                | Storage Location                       |
+| ------------------- | -------------------------------------- |
+| Notes & Leaves      | IndexedDB (browser) + sync destination |
+| Settings            | LocalStorage (browser)                 |
+| Fonts & Backgrounds | IndexedDB (browser only)               |
 
 ### Q: Can I import existing Markdown files?
 
 **A:** Yes, there are 2 ways:
 
 1. **Import feature**: Import Agasteer format (ZIP), SimpleNote format (JSON), Google Keep format (Takeout ZIP / JSON), or Cosense (Scrapbox) format (JSON) from the settings screen
-2. **Manual placement**: Place Markdown files in `.agasteer/notes/` on GitHub and perform a Pull
+2. **Manual placement**: Place Markdown files in `.agasteer/notes/` in the sync destination repository and perform a Pull
 
 ### Q: Do I need to backup my data?
 
 **A:** Recommended. Deleting browser site data removes anything not yet pushed ([caution](./github-setup.md#3-configure-in-agasteer)).
 
-- Set up GitHub sync for backup
+- Set up syncing with your sync destination for backup
 - Export to save locally
 
 ### Q: Can I have more than 2 levels of note hierarchy?
@@ -60,7 +60,7 @@
 
 ### Q: Can I sync across multiple devices?
 
-**A:** Yes, you can sync by Pull/Push to the same GitHub repository.
+**A:** Yes, you can sync by Pull/Push to the same repository.
 
 **Note**: When edits on multiple devices conflict, both sides are merged automatically as long as the changes do not overlap. Overlapping changes (for example, the same line edited on both sides) are not merged automatically, so you choose one side to overwrite with ([Automatic Merge](./basics/sync.md#automatic-merge)).
 
@@ -86,7 +86,7 @@ No cost as long as you stay within GitHub API rate limits (5,000 requests/hour).
 
 Methods:
 
-1. Place images in `images/` on GitHub and reference with `![description](./images/example.png)`
+1. Place images in `images/` in the sync destination repository and reference with `![description](./images/example.png)`
 2. Use an external image hosting service (Imgur, etc.)
 
 ### Q: Can I embed videos or audio?
@@ -130,7 +130,7 @@ Possible causes:
 2. You were using private/incognito mode
 3. You're using a different browser/profile
 
-**Solution**: If you're using GitHub sync, perform a Pull to restore your data.
+**Solution**: If you're syncing with a sync destination, perform a Pull to restore your data.
 
 ### Q: Vim mode isn't working
 

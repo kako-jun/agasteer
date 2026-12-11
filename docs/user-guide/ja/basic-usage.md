@@ -18,7 +18,7 @@
 
 - **[ナビゲーション](./basics/navigation.md)** - パンくずリスト、別タブで開く
 
-## GitHub同期
+## 同期先との同期
 
 - **[Push/Pull](./basics/sync.md)** - 保存と取得、統計情報
 

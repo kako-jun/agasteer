@@ -2,6 +2,7 @@
 
 Issue #360 の追加要件 1「GitHub 限定に読める表記を残さない」のための全件洗い出し。**このファイルは調査結果で、コードや文言はまだ変えていない。** 第2段階で、選択中の同期先名を差し込む、または中立な言い方に変える。機能面の対応は [gitlab-parity.md](./gitlab-parity.md)。
 
+- **実施状況（#379・PR 7）**: A のうち差し込みにしたキーと、B の直書き 4 か所（Octocat アイコンの `aria-label`・設定画面の 2 つの `title`）、D・E・F の地の文の一部を実施した。**実施しなかったもの**（オンボーディングの 2 キー・リポ欄の説明・C の `index.html`/PWA・D の見出しとタグライン・E・F の画面の文言の写しと GitHub 専用の手順）は GitLab が使える PR 12 に送る。内訳は [gitlab-design.md §4.7](./gitlab-design.md)。以下の表は洗い出し時点のまま
 - 調査日: 2026-12-10（第1段階マージ後の main）。同日、main に入った T13（#366）・T37（#367）・T27（#368）・T38（#369）と、#360 での kako-jun の決定（同期先は入力 URL から自動認識、アイコン、`owner/repo` の期間限定互換）を反映し、行番号と件数を main（#369 マージ後）で測り直した
 - 手順: `git ls-files`（画像・lock を除く）に対し、`grep -niE "github|ギットハブ|git ?hub"` を全文実行。全行（測り直し後は 1,888 行。lock ファイル・画像と、この資料自身・parity 表を除く）を、ユーザーに見えるもの／見えないものに分類した。さらに「GitHub の語を含まないが GitHub 前提」の表記（`owner/repo`、`ghp_`、Fine-grained・Classic、Octocat、`noreply`、スクリーンショット）を別に grep し、行 G にまとめた。
 - **i18n は ja・en の2言語のみ**（`src/lib/i18n/locales/`）。「全言語」は2言語。両方に同じ件数がある。

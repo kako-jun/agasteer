@@ -77,6 +77,6 @@ _— Task Management @ Work Note_
 
 ## Specifications
 
-- **Virtual leaf**: Not saved to GitHub
+- **Virtual leaf**: Not saved to the sync destination
 - **Real-time updates**: Auto-reflects when markers are added/removed
 - **Excluded from stats**: Character/line counts not included in home statistics

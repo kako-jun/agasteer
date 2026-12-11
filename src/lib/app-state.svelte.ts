@@ -98,6 +98,7 @@ import type { PushToGitHubOptions } from './actions/git'
 import { PUSH_HANG_THRESHOLD_MS, RESUME_RETRY_BACKOFFS_MS } from './sync/constants'
 import { runResumeStaleCheckRetry } from './sync/resume-retry'
 import { getSyncTarget, isSyncConfigured, type RepoKey } from './sync/sync-target'
+import { setI18nProvider } from './i18n/provider-name'
 import type { ApplyStaleResultOutcome } from './stores/stale-checker.svelte'
 import { initI18n, _ } from './i18n'
 import { waitForSwCheck } from '../main'
@@ -1314,6 +1315,13 @@ export function initApp(deps: InitAppDeps): () => void {
   // #242: メディア pending キューの online リトライ（Push/Pull とは独立したサブシステム）
   const cleanupMediaOnlineRetry = initMediaOnlineRetry(() => settings.value)
 
+  // 文言の `{provider}`（同期先の表示名）を、設定のリポジトリ欄から決まる同期先に合わせる（#379）
+  const cleanupI18nProvider = $effect.root(() => {
+    $effect(() => {
+      setI18nProvider(getSyncTarget(settings.value).provider)
+    })
+  })
+
   // 自動Push機能（$effect.rootで購読）
   const cleanupAutoPush = $effect.root(() => {
     $effect(() => {
@@ -1419,6 +1427,7 @@ export function initApp(deps: InitAppDeps): () => void {
     clearInterval(heartbeatInterval)
     window.removeEventListener('online', handleOnline)
     cleanupMediaOnlineRetry()
+    cleanupI18nProvider()
     cleanupAutoPush()
     cleanupAutoPull()
     cleanupStoreEffects()

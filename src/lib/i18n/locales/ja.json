@@ -20,6 +20,8 @@
     "dbError": "データベースエラーが発生しました。"
   },
   "header": {
+    "pullIconLabel": "Pull from {provider}",
+    "pushIconLabel": "Push to {provider}",
     "settings": "設定を開く",
     "help": "使い方を見る",
     "pull": "Pullする",
@@ -120,20 +122,22 @@
       "credentialsInUrl": "URL に認証情報を含めないでください。トークンはトークン欄に入れてください。"
     },
     "github": {
-      "title": "GitHub連携",
+      "title": "{provider}連携",
+      "setupGuideTitle": "How to setup {provider}",
+      "openRepoTitle": "Open repository on {provider}",
       "repoName": "リポジトリの URL",
       "repoPlaceholder": "https://github.com/owner/repo",
       "repoHelp": {
         "title": "リポジトリの URL の確認方法",
         "description": "GitHub でリポジトリを開き、ブラウザのアドレス欄の URL をそのまま貼ってください。"
       },
-      "token": "GitHubトークン",
+      "token": "{provider}トークン",
       "tokenPlaceholder": "ghp_...",
       "showToken": "トークンを表示",
       "hideToken": "トークンを隠す",
       "tokenHelp": {
-        "title": "GitHub Personal Access Tokenの取得方法",
-        "description": "上記の手順でGitHub Personal Access Tokenを取得できます。取得したトークンは大切に保管してください。"
+        "title": "{provider} Personal Access Tokenの取得方法",
+        "description": "上記の手順で{provider} Personal Access Tokenを取得できます。取得したトークンは大切に保管してください。"
       },
       "username": "コミットユーザー名",
       "usernamePlaceholder": "your-name",
@@ -313,7 +317,7 @@
     "queuedOffline": "オフラインのため {name} は保留中です（オンライン復帰時に自動アップロード）",
     "queuedRetry": "{name} のアップロードに失敗しました（保留され、自動で再試行されます）",
     "errors": {
-      "not_configured": "GitHub連携が未設定のため添付できません",
+      "not_configured": "{provider}連携が未設定のため添付できません",
       "format_not_allowed": "この形式のファイルは添付できません: {name}",
       "size_exceeded": "100MBを超えるファイルは添付できません: {name}",
       "storage_failed": "ローカル保存に失敗したため添付できません: {name}",
@@ -336,7 +340,7 @@
       "orphan": "未参照",
       "orphanHint": "どのノートからも参照されていません（アーカイブ含む）。削除しても表示は壊れません",
       "orphanUnavailable": "未参照判定は保留中です（アーカイブ画面を一度開くと、どのノートからも参照されていないメディアに「未参照」が表示されます）",
-      "notConfigured": "GitHub連携が未設定です。設定画面でトークンとリポジトリを設定してください",
+      "notConfigured": "{provider}連携が未設定です。設定画面でトークンとリポジトリを設定してください",
       "loadFailed": "メディア一覧の取得に失敗しました",
       "retry": "再試行",
       "delete": "削除",
@@ -370,7 +374,7 @@
     "pushNeedsNetwork": "リモートの状態を確認できませんでした。「Pullでリモートを取得」にも、ネットワークにつながっている必要があります。",
     "staleEditDiagnostic": "\n\nローカル: {localSha} (push #{localCount})\nリモート: {remoteSha} (push #{remoteCount})",
     "unsavedChanges": "未保存の変更があります。Pullすると上書きされます。続行しますか？",
-    "unsavedChangesOnStartup": "前回の編集内容がGitHubに保存されていません。\nPullすると失われます。Pullしますか？\n\n「キャンセル」を選ぶとローカルの変更を保持します。",
+    "unsavedChangesOnStartup": "前回の編集内容が{provider}に保存されていません。\nPullすると失われます。Pullしますか？\n\n「キャンセル」を選ぶとローカルの変更を保持します。",
     "unsavedChangesChoice": "未保存の変更があります。\nPullすると上書きされます。",
     "pushHangRecovery": "Pushの応答が途切れたため、状態が不明です。\nリモートの最新を取り込むか、ローカルで上書きするかを選んでください。",
     "conflictBugReportHint": "詳しくは 設定 > バグレポート をご覧ください。",
@@ -387,7 +391,7 @@
       "remoteUnavailable": "リモートの最新の内容を取得できませんでした。",
       "untracked": "共通の基準に、IDの記録がないファイルがあります（アプリの外で追加したファイルなど）。",
       "tooLarge": "リポジトリが大きすぎて比較できません。",
-      "rateLimited": "GitHub APIの利用上限に達しています。",
+      "rateLimited": "{provider} APIの利用上限に達しています。",
       "failed": "比較中にエラーが発生しました。",
       "keepsChanging": "比較のたびに内容が変わりました。キャンセルすると、次の同期でもう一度比較します。",
       "metadataInvalid": "metadata.json が壊れているため比較できません。",

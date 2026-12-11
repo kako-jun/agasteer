@@ -57,7 +57,7 @@
   import StatsPanel from './StatsPanel.svelte'
   import OcrModal from './OcrModal.svelte'
   import { showPushToast } from '../../lib/ui/ui.svelte'
-  import { _ } from 'svelte-i18n'
+  import { _ } from '../../lib/i18n'
 
   // Props
   interface Props {

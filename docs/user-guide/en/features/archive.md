@@ -26,7 +26,7 @@ Agasteer has two independent spaces.
 ### First Access
 
 - Selecting Archive **switches to the archive screen immediately**
-- If this device has no archive cache, the content as of the **last sync** is fetched from GitHub in the background (if fetching fails, an error is shown and the archive does not open)
+- If this device has no archive cache, the content as of the **last sync** is fetched from the sync destination in the background (if fetching fails, an error is shown and the archive does not open)
 - The statistics display (leaf count, character count) in the bottom-right increases in real-time, showing progress
 - From the second time, the cached copy displays instantly **without any network access**. Changes made to the archive on other devices appear after the next Pull (the archive is brought up to date together with Home)
 
@@ -35,7 +35,7 @@ Agasteer has two independent spaces.
 World switching is blocked in the following situations:
 
 - **During Pull** (fetching home data)
-- **During Push** (saving to GitHub)
+- **During Push** (saving to the sync destination)
 - **During Archive loading** (fetching archive data)
 
 > **Tip**: Operations are restricted during sync to prevent data inconsistency. Please wait for the process to complete.

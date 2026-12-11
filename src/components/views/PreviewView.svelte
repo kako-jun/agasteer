@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte'
   import { get } from 'svelte/store'
-  import { _ } from 'svelte-i18n'
+  import { _ } from '../../lib/i18n'
   import type { Leaf } from '../../lib/types'
   import { openExternalUrl } from '../../lib/utils'
   import { settings } from '../../lib/stores'

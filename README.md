@@ -42,12 +42,12 @@
 
 ## Features
 
-| Feature                | Description                                                   |
-| ---------------------- | ------------------------------------------------------------- |
-| **No Conflicts**       | Always Pull on startup - GitHub is the single source of truth |
-| **Direct GitHub Sync** | No intermediate server - saves directly to your repository    |
-| **Mobile & Desktop**   | Vim mode for fast editing on PC, touch-friendly on mobile     |
-| **Customizable**       | Themes, ruled-line mode, custom fonts, background images      |
+| Feature                | Description                                                                      |
+| ---------------------- | -------------------------------------------------------------------------------- |
+| **No Conflicts**       | Always Pull on startup - the remote Git repository is the single source of truth |
+| **Direct GitHub Sync** | No intermediate server - saves directly to your repository                       |
+| **Mobile & Desktop**   | Vim mode for fast editing on PC, touch-friendly on mobile                        |
+| **Customizable**       | Themes, ruled-line mode, custom fonts, background images                         |
 
 → See [User Guide](./docs/user-guide/en/index.md) for details
 
@@ -62,19 +62,19 @@ One day, finally fed up, decided to build "an app where conflicts are theoretica
 With Agasteer, free yourself from the fear of data loss.
 
 - **Always Pull on startup** - Never start working with stale local data
-- **GitHub is the single source of truth** - When in doubt, just Pull
+- **The remote Git repository is the single source of truth** - When in doubt, just Pull
 
 ### Markdown Will Become Your "Asset"
 
 In an age where AI reads and writes files, don't trade your freedom for convenience.
 Shopping lists, AI prompts, movie watchlists - write them all in Agasteer.
 
-- **Standard Markdown** - Edit directly on GitHub, use as input for any AI service
+- **Standard Markdown** - Edit directly on the remote Git repository, use as input for any AI service
 - **Just .md files** - Open in VSCode, view diffs and history, usable 10 years from now
 
 ### Lightweight, Fast, Transparent
 
-No intermediate server. No ads. Browser communicates directly with GitHub API.
+No intermediate server. No ads. Browser communicates directly with the remote Git repository API.
 Start your simple, transparent note-taking experience with Agasteer.
 
 - **Open Source** - [View the code](https://github.com/kako-jun/agasteer)
@@ -87,10 +87,10 @@ Start your simple, transparent note-taking experience with Agasteer.
 - **Direct GitHub Sync** - No intermediate server, saves directly to your repository
 - **Standard Markdown** - No proprietary format, opens in VSCode or any AI tool
 - **No Installation** - Just open in browser, add to home screen as PWA
-- **Completely Free** - No feature restrictions, GitHub free plan is enough
+- **Completely Free** - No feature restrictions, the free plan of your remote Git repository is enough
 - **Import Support** - Migration from other services being added
 
-> **Why no comparison table?**: There are no competitors with the concept of "browser-based note app that saves directly to GitHub."
+> **Why no comparison table?**: There are no competitors with the concept of "browser-based note app that saves directly to the remote Git repository."
 > Our direction differs from business models that profit by holding user data.
 
 ### Unique Features

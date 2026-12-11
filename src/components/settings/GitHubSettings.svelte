@@ -319,7 +319,7 @@
           target="_blank"
           rel="noopener noreferrer"
           class="help-icon"
-          title="How to setup GitHub"
+          title={$_('settings.github.setupGuideTitle')}
         >
           <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -379,7 +379,7 @@
               target="_blank"
               rel="noopener noreferrer"
               class="repo-link-button"
-              title="Open repository on GitHub"
+              title={$_('settings.github.openRepoTitle')}
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"

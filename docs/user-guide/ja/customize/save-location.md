@@ -8,8 +8,8 @@
 
 | 設定項目         | 保存先                       |
 | ---------------- | ---------------------------- |
-| テーマ           | LocalStorage + GitHub        |
-| 言語             | LocalStorage + GitHub        |
+| テーマ           | LocalStorage + 同期先        |
+| 言語             | LocalStorage + 同期先        |
 | 罫線モード       | LocalStorage                 |
 | Vimモード        | LocalStorage                 |
 | カスタムフォント | IndexedDB（ブラウザのみ）    |
@@ -21,6 +21,6 @@
 
 ## 補足
 
-- **LocalStorage + GitHub**: デバイス間で同期される
+- **LocalStorage + 同期先**: デバイス間で同期される
 - **LocalStorage**: そのブラウザのみ
 - **IndexedDB**: そのブラウザのみ（サイズが大きいデータ向け）

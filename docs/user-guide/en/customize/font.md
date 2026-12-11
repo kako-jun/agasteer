@@ -44,5 +44,5 @@ Use the "Reset to Default" button to restore.
 ## Notes
 
 - Fonts are stored in browser's IndexedDB
-- Not saved to GitHub (due to large file size)
+- Not saved to the sync destination (due to large file size)
 - Must re-upload on each device when using multiple devices
