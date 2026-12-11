@@ -71,6 +71,24 @@ describe('sanitizePathPart', () => {
   it('leaves a normal title untouched', () => {
     expect(sanitizePathPart('My Note 2026')).toBe('My Note 2026')
   })
+
+  it('replaces "." and ".." (alone, ignoring surrounding spaces) so they cannot climb out of notes/', () => {
+    expect(sanitizePathPart('.')).toBe('-')
+    expect(sanitizePathPart('..')).toBe('--')
+    expect(sanitizePathPart(' .. ')).toBe('--')
+    expect(sanitizePathPart('\t.\n')).toBe('-')
+  })
+
+  it('keeps names that merely contain dots', () => {
+    expect(sanitizePathPart('...')).toBe('...')
+    expect(sanitizePathPart('a..b')).toBe('a..b')
+    expect(sanitizePathPart('.hidden')).toBe('.hidden')
+    expect(sanitizePathPart('..a')).toBe('..a')
+  })
+
+  it('turns "../x" into a single safe segment', () => {
+    expect(sanitizePathPart('../x')).toBe('..-x')
+  })
 })
 
 describe('getFolderPath', () => {
@@ -85,6 +103,16 @@ describe('getFolderPath', () => {
 
   it('prefixes the parent name for a child note', () => {
     expect(getFolderPath(notes[1], notes)).toBe('Parent/Child')
+  })
+
+  it('never emits a "." / ".." segment, even for parent and child names', () => {
+    const ns: Note[] = [
+      makeNote({ id: 'p', name: '..' }),
+      makeNote({ id: 'c', name: '.', parentId: 'p' }),
+      makeNote({ id: 'r', name: '../x' }),
+    ]
+    expect(getFolderPath(ns[1], ns)).toBe('--/-')
+    expect(getFolderPath(ns[2], ns)).toBe('..-x')
   })
 
   it('falls back to the bare name when the parent is missing', () => {
@@ -136,5 +164,38 @@ describe('buildPath', () => {
   it('falls back to base path + title when the note is not found', () => {
     const leaf = makeLeaf({ noteId: 'missing', title: 'Orphan' })
     expect(buildPath(leaf, notes, 'home')).toBe('.agasteer/notes/Orphan.md')
+  })
+})
+
+describe('paths never escape the notes directory', () => {
+  const segments = (path: string) => path.split('/')
+  const names = ['.', '..', ' .. ', '../..', '../x', 'a/../b', '...']
+
+  it('buildPath / getNotePath keep every segment free of "." and ".."', () => {
+    for (const n of names) {
+      const ns: Note[] = [
+        makeNote({ id: 'p', name: n }),
+        makeNote({ id: 'c', name: n, parentId: 'p' }),
+      ]
+      for (const world of ['home', 'archive'] as const) {
+        const paths = [
+          buildPath(makeLeaf({ noteId: 'c', title: n }), ns, world),
+          buildPath(makeLeaf({ noteId: 'p', title: n }), ns, world),
+          getNotePath(ns[1], ns, world),
+        ]
+        for (const path of paths) {
+          expect(path.startsWith(getBasePath(world) + '/')).toBe(true)
+          for (const seg of segments(path)) {
+            expect(seg.trim()).not.toBe('.')
+            expect(seg.trim()).not.toBe('..')
+          }
+        }
+      }
+    }
+  })
+
+  it('a ".." leaf title stays a file inside the note (title is .. -> "--.md")', () => {
+    const ns = [makeNote({ id: 'n', name: 'N' })]
+    expect(buildPath(makeLeaf({ noteId: 'n', title: '..' }), ns)).toBe('.agasteer/notes/N/--.md')
   })
 })

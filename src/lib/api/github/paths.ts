@@ -35,10 +35,16 @@ export function getMetadataPath(world: WorldType): string {
 
 /**
  * ファイル名・ノート名に使えない文字をサニタイズし、80文字に制限する
+ *
+ * `.` と `..` だけの名前（前後の空白を除く）は、パスの途中に入ると親ディレクトリを指し
+ * `.agasteer/notes/` の外へ書き込めてしまう（GitLab の Commits API は途中の `..` を拒否しない）。
+ * そのため各 `.` を `-` に置き換える（`.`→`-`、`..`→`--`）。`...`・`a..b`・`.hidden` はそのまま。
  */
 export function sanitizePathPart(raw: string): string {
   const cleaned = raw.replace(/[\\/:*?"<>|#]/g, '-').replace(/\s+/g, ' ')
   const limited = cleaned.slice(0, 80)
+  const trimmed = limited.trim()
+  if (trimmed === '.' || trimmed === '..') return trimmed.replace(/\./g, '-')
   return limited.length === 0 ? 'Untitled' : limited
 }
 
@@ -49,9 +55,9 @@ export function getFolderPath(note: Note, allNotes: Note[]): string {
   const parentNote = note.parentId ? allNotes.find((f) => f.id === note.parentId) : null
 
   if (parentNote) {
-    return `${parentNote.name}/${note.name}`
+    return `${sanitizePathPart(parentNote.name)}/${sanitizePathPart(note.name)}`
   }
-  return note.name
+  return sanitizePathPart(note.name)
 }
 
 /**

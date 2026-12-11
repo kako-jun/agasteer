@@ -196,3 +196,10 @@ describe('buildLeafFromTarget', () => {
     })
   })
 })
+
+describe('collapseToTwoLevels with dot-only names', () => {
+  it('never returns "." / ".." as a level', () => {
+    expect(collapseToTwoLevels(['..', '.'])).toEqual(['--', '-'])
+    expect(collapseToTwoLevels(['a', '..', '.'])).toEqual(['a', '..-.'])
+  })
+})

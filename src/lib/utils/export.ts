@@ -3,6 +3,7 @@ import type { Leaf, Note, Metadata } from '../types'
 
 import { leaves } from '../stores'
 import { showPushToast } from '../ui'
+import { sanitizePathPart } from '../api/github/paths'
 
 /**
  * リーフをMarkdownファイルとしてダウンロード
@@ -88,7 +89,7 @@ export async function buildNotesZip(
       const segments: string[] = []
       let current: Note | undefined | null = note
       while (current) {
-        segments.unshift(current.name)
+        segments.unshift(sanitizePathPart(current.name))
         current = current.parentId ? noteMap.get(current.parentId) || null : null
       }
       return segments.join('/')
@@ -186,7 +187,7 @@ export async function buildNotesZip(
         const segments: string[] = []
         let current: Note | undefined | null = note
         while (current) {
-          segments.unshift(current.name)
+          segments.unshift(sanitizePathPart(current.name))
           current = current.parentId ? archiveNoteMap.get(current.parentId) || null : null
         }
         return segments.join('/')
