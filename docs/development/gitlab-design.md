@@ -605,8 +605,8 @@ GitLab の URL が認識されるのは PR 12 から（それまで `parseSyncUr
 ### 4.3 実機の契約テスト
 
 - 置き場所: `tests/contract/`。`npm run test:contract`（専用の vitest 設定）。CI では走らせない（トークンを置かないため）。同期まわりを触る PR の前と、リリースの前に手元で流す。PR の本文に結果を貼る。
-- 環境変数: `AGASTEER_CONTRACT_GITHUB_TOKEN`・`AGASTEER_CONTRACT_GITHUB_REPO`・`AGASTEER_CONTRACT_GITLAB_TOKEN`・`AGASTEER_CONTRACT_GITLAB_PROJECT`。片方でも無ければ**失敗**にする（黙って skip しない。kako-jun の「毎回両方を使う」）。トークンはテスト用リポだけに絞ったもの（GitLab の PAT は絞れないので、テスト専用アカウントがあればそちら。無ければ本人の PAT でテスト用プロジェクトだけを触る）。
-- **実行ごとの分離**: アプリは常に既定ブランチへ書くので、テストのときだけ `getSyncTarget` にブランチ名の上書き（`branchOverride`。画面からは設定できない、テストからだけ渡せる引数）を入れる。各回の始めに既定ブランチから `contract-<日時>-<乱数>` を作り、終わりに `finally` で消す。GitLab では本番と同じ条件にするため、そのブランチを保護ブランチ API で保護してから流し、終わりに保護を外して消す（保護ブランチでの `force` が通るかを毎回確かめる）。メディアは毎回ちがう内容の小さな画像を上げ、終わりに消す。
+- 環境変数: `AGASTEER_CONTRACT_GITHUB_TOKEN`・`AGASTEER_CONTRACT_GITHUB_REPO`・`AGASTEER_CONTRACT_GITLAB_TOKEN`・`AGASTEER_CONTRACT_GITLAB_PROJECT`。片方でも無ければ**失敗**にする（黙って skip しない。kako-jun の「毎回両方を使う」）。加えて、誤って本物のノート用リポを書き換えない保険として、オプトイン用の `AGASTEER_CONTRACT_ALLOW_REPO`（値は GitHub 側のリポ名と**完全一致**したときだけ実行。GitLab 側は PR 13 で `AGASTEER_CONTRACT_ALLOW_PROJECT` を足す）を必須にする。また、既定ブランチの先頭 SHA が実行の前後で変わらないことをテストの中で確かめる（既定ブランチへ書かない保証）。トークンはテスト用リポだけに絞ったもの（GitLab の PAT は絞れないので、テスト専用アカウントがあればそちら。無ければ本人の PAT でテスト用プロジェクトだけを触る）。
+- **実行ごとの分離**: アプリは常に既定ブランチへ書くので、テストのときだけブランチ名を上書きする。**PR 4 ではモジュール内の上書き（`src/lib/api/github/sync-target.ts` の `setBranchOverrideForTest`。画面からは設定できない、テストからだけ入れられる）とした**。`getSyncTarget` は PR 6a で導入し、そのとき上書きを `SyncRemote` 側へ移す。上書きの置き場は `src/lib/api/github/` 配下で、GitLab 用の別実装が PR 13 で要る。各回の始めに既定ブランチから `contract-<日時>-<乱数>` を作り、終わりに `finally` で消す。GitLab では本番と同じ条件にするため、そのブランチを保護ブランチ API で保護してから流し、終わりに保護を外して消す（保護ブランチでの `force` が通るかを毎回確かめる）。メディアは毎回ちがう内容の小さな画像を上げ、終わりに消す。
 - **シナリオ**: `describe.each(['github','gitlab'])` で同じものを流す。test-matrix T71〜T77 に、パリティ表の行番号を対応づける。
 
 | ID          | シナリオ                                                                                                                                          | 主に確かめる行             |

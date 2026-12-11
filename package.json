@@ -12,10 +12,12 @@
     "prepare": "husky",
     "test": "vitest run",
     "test:e2e": "vitest run -t e2e",
+    "test:contract": "vitest run --config vitest.contract.config.ts",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "npm run format:check && npm run check"
+    "check:contract": "tsc --noEmit -p tsconfig.contract.json",
+    "lint": "npm run format:check && npm run check && npm run check:contract"
   },
   "dependencies": {
     "@codemirror/commands": "^6.10.1",
