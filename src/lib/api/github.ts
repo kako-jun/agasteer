@@ -405,7 +405,7 @@ export async function pushAllWithTreeAPI(
 
     // 2. 現在のブランチのHEADを取得
     // cache: 'no-store' は必須。キャッシュされたref値で push すると stale な parent の上に
-    // 新 commit を作り、force push で実 HEAD を上書きして履歴を失う（兄弟コミット量産）。
+    // 新 commit を作り、ref 更新が 422（非 fast-forward）で失敗し続ける（兄弟コミット量産）。
     const refReq = provider.getRef(settings.repoName, branch, { ...pushExtras, cache: 'no-store' })
     const refRes = await fetch(refReq.url, refReq.init)
     // レート制限チェック

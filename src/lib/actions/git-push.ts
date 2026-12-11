@@ -335,6 +335,7 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         return appActions.pushToGitHub({
           unattended: options?.unattended,
           autoMergeCount: attempts.used,
+          raceRetryCount: options?.raceRetryCount,
         })
       } else if (resolution === 'pull') {
         // Pull first: isPushingロックを解放してPull→Push

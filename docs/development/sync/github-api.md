@@ -133,6 +133,10 @@ archive の metadata の読み取りに失敗した場合、アーカイブが�
 
 **上限:** 再 Push は `MERGE_MAX_AUTO_ATTEMPTS`（3 回）まで。超えたら E-1016 の失敗として通知する。stale 判定を通るので、自動マージの回数の上限（超えたらダイアログ）も効く。
 
+**保護の範囲（正直な限界）:** 先着の編集が消えないのは、「ref を読んでから PATCH するまでの間」に着地した先着までです。Push の入口の stale 判定を通ってから ref を読むまでの数百 ms に他の端末が着地すると、親が新しい先端になり、後着の全ツリーが fast-forward で通って先着の編集が消えます。窓は狭くなりましたが、ゼロではありません。将来の候補: `pushAllWithTreeAPI` で `currentCommitSha !== lastKnownCommitSha` なら競合として扱う（orphan 救済経路と干渉するので今回は採っていない）。
+
+**再 Push が捨てられる場合:** 競合後の再 Push はロック解除の後に呼ぶため、その間に利用者が Pull などを始めると `canSync` で黙って捨てられる。データは dirty のまま手元に残り、次の Push で送られる。
+
 **force が不要な理由:** Push は毎回、送る直前に ref を `no-store` で読み直して**その時点の HEAD を親にする**ので、外部で履歴を書き換えたあとでも、利用者が衝突ダイアログで「Push」（手元で上書き）を選んだときでも、通常は fast-forward になる（上書きの意図は tree の中身で決まり、ref の force とは関係ない）。空リポの初期化と `.gitkeep` の commit を親にする経路も同じ。force が残るのは `media/history.ts` の履歴の畳み込み（別経路・別仕様）だけ。
 
 **保護ブランチ:** force push を禁止しているブランチでは、以前の `force: true` は拒否されて失敗していた。fast-forward のみになったので、その設定のリポでも通る。

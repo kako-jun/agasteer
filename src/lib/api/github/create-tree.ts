@@ -31,7 +31,7 @@ async function inspect422(res: Response): Promise<Tree422Reason> {
  * @param pushStartedAt Push の開始時刻。Push 全体のタイムアウトを過ぎていたら送り直さない。
  *   送り直した tree の作成成功が、タイムアウト後に届いた場合は、1 回目の 422 を返して
  *   commit に進ませない（UI は応答待ちをやめてロックを解除しているため、再試行で
- *   通った分を ref の force 更新まで進めない）
+ *   通った分を ref の更新まで進めない）
  */
 export async function postTreeWithRetry(
   request: HostingRequest,

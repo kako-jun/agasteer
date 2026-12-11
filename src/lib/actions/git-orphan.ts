@@ -18,8 +18,8 @@ import { recordDiag } from '../diagnostics/record'
  * #235: タイムアウトで UI をあきらめた後の orphan Push を観測する。
  *
  * タイムアウト（PUSH_TIMEOUT_MS）後も executePush の fetch チェーンは生きて
- * おり、遅れて完走すると古い HEAD を parent にしたコミットで ref を force 更新
- * する（= その間に別 Push が成功していてもリモートを上書きする）。従来はこの
+ * おり、遅れて完走すると古い HEAD を parent にしたコミットで ref を更新
+ * する（#387 以降は fast-forward のみ。その間に別 Push が成功していれば 422 で拒否される）。従来はこの
  * 結果を誰も観測しなかったため、
  *   - 遅延成功: リモート HEAD が orphan のコミットになったのに
  *     lastKnownCommitSha は更新されず、pushInFlightAt も後続 Push の応答時に
@@ -30,7 +30,7 @@ import { recordDiag } from '../diagnostics/record'
  *
  * 遅延成功時の SHA 追従は 2 段階で判定する:
  * - pushInFlightAt スロットが自分の stamp のまま = 後続 Push は挟まっていない。
- *   settle した瞬間のリモート HEAD はこのコミット（force 更新済み）なので
+ *   settle した瞬間のリモート HEAD はこのコミット（fast-forward で着地済み）なので
  *   そのまま追従してよい（通常ケース）
  * - スロットが別値/空 = 後続 Push が挟まった兆候。settle 順 ≠ ref 更新順が
  *   あり得る（orphan の ref 更新 → 後続 Push B 成功 → orphan のレスポンス到着、
