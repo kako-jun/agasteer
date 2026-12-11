@@ -157,6 +157,9 @@ export class FakeRemote {
   private readonly holds: HeldGate[] = []
   /** 何回その操作が呼ばれたか（シナリオのアサーション用） */
   readonly opCounts = new Map<RemoteOp, number>()
+  /** これまでに呼ばれた操作の並び（直前の操作を見て、リモートを動かす／故障を注入する用） */
+  readonly opLog: RemoteOp[] = []
+  private readonly beforeHooks: { op: RemoteOp; fn: () => void }[] = []
 
   constructor(options: FakeRemoteOptions) {
     this.now = options.now
@@ -568,6 +571,20 @@ export class FakeRemote {
     }
   }
 
+  /**
+   * その操作が呼ばれるたび、処理の直前に `fn` を同期で呼ぶ（返り値の関数で外す）。
+   * `fn` の中で `opLog`（この呼び出しはまだ入っていない）を見て、リモートを動かす（`seed`）か、
+   * この呼び出しに故障を注入する（`failNext` など）。比較の途中でリモートが進む場面（T20〜T22）に使う
+   */
+  onBefore(op: RemoteOp, fn: () => void): () => void {
+    const hook = { op, fn }
+    this.beforeHooks.push(hook)
+    return () => {
+      const i = this.beforeHooks.indexOf(hook)
+      if (i >= 0) this.beforeHooks.splice(i, 1)
+    }
+  }
+
   clearFaults(): void {
     this.faults.clear()
     this.holds.splice(0).forEach((h) => {
@@ -586,6 +603,8 @@ export class FakeRemote {
 
   /** ワイヤが操作の直前に呼ぶ。呼び出し数を数え、注入された故障と保留の門を返す */
   intercept(op: RemoteOp): InterceptResult {
+    for (const h of [...this.beforeHooks]) if (h.op === op) h.fn()
+    this.opLog.push(op)
     this.opCounts.set(op, (this.opCounts.get(op) ?? 0) + 1)
     const result: InterceptResult = {}
     const held = this.holds.find((h) => h.op === op && !h.open)

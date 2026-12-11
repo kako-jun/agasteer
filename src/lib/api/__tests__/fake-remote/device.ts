@@ -32,6 +32,7 @@ type Mods = {
   mutations: typeof import('../../../stores/store-mutations')
   completeness: typeof import('../../../stores/local-completeness')
   crud: typeof import('../../../actions/crud')
+  move: typeof import('../../../actions/move')
 }
 
 export interface World {
@@ -83,6 +84,7 @@ export class Device {
       mutations: await import('../../../stores/store-mutations'),
       completeness: await import('../../../stores/local-completeness'),
       crud: await import('../../../actions/crud'),
+      move: await import('../../../actions/move'),
     }
     const { appState, push, pull, stores } = d.mods
     appState.registerAppActions(
@@ -219,6 +221,26 @@ export class Device {
     const dest = this.rootNote(destNoteName)
     const r = this.mods.data.moveLeafTo(l, dest.id, (k: string) => k)
     if (!r.success) throw new Error(`[device ${this.name}] move failed: ${title}`)
+  }
+
+  /** リーフをアーカイブへ移す（実物の `moveLeafToWorld`。アーカイブが未ロードなら実物が読み込む） */
+  async archiveLeaf(title: string): Promise<void> {
+    this.enter()
+    const l = this.leaf(title)
+    await this.mods.move.moveLeafToWorld(l, 'archive', 'left')
+    await this.flush()
+  }
+
+  /** アーカイブ側のリーフ（ID でなく `ノート名/タイトル` → 本文） */
+  archiveState(): Record<string, string> {
+    this.enter()
+    const { stores } = this.mods
+    const name = (id: string) => stores.archiveNotes.value.find((n) => n.id === id)?.name ?? id
+    return Object.fromEntries(
+      stores.archiveLeaves.value
+        .map((l) => [`${name(l.noteId)}/${l.title}`, l.content] as const)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+    )
   }
 
   /** Priority（仮想リーフ）のバッジを変える（実物の `updatePriorityBadge`） */
