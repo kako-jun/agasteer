@@ -33,6 +33,10 @@ const { default: PreviewView } = await import('./PreviewView.svelte')
 const { createReactiveLeaf } = await import('./PreviewView.test-helper.svelte')
 const { openLightbox, closeLightbox, lightboxState } = await import('../../lib/ui/lightbox.svelte')
 
+// 初回の動的 import のコストで先頭テストが遅くなるのを避けるための先読み。待ちは vi.waitFor が担う
+await import('marked')
+await import('dompurify')
+
 const createObjectURLMock = vi.fn<(obj: Blob | MediaSource) => string>()
 const revokeObjectURLMock = vi.fn<(url: string) => void>()
 vi.stubGlobal(
@@ -50,16 +54,23 @@ let target: HTMLElement
 let comp: ReturnType<typeof mount> | undefined
 let blobCounter = 0
 
-function flush(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0))
-}
+// テスト全体の timeout（既定 5 秒）より短くして、失敗を waitFor の失敗として見せる
+const WAIT_TIMEOUT_MS = 4000
 
+/**
+ * レンダリングと Blob 解決の完了を「状態」で待つ（#388）。
+ * 以前は setTimeout(0) を固定回数回すだけで、marked/DOMPurify の動的 import が
+ * 負荷下でそれより遅れると、本文未描画のまま次のアサートに進んでいた。
+ * 本文が描画され、解決中プレースホルダが無くなるまでを条件で待つ。
+ */
 async function settle() {
-  // 非同期の動的 import（marked/DOMPurify）と Blob 解決を、負荷下でも待ち切る
-  for (let i = 0; i < 20; i++) {
-    await tick()
-    await flush()
-  }
+  await vi.waitFor(
+    () => {
+      expect(target.querySelector('.preview-content')).not.toBeNull()
+      expect(target.querySelector('.media-placeholder')).toBeNull()
+    },
+    { timeout: WAIT_TIMEOUT_MS, interval: 5 }
+  )
   await tick()
 }
 
@@ -176,7 +187,11 @@ describe('プレビューの破棄・再レンダリング (#358 S3/N4)', () => 
     // props の reactive 経由で伝わらない場合は再描画自体が起きないため、
     // そのときは unmount せず DOM が変わったこと自体を先に確認する
     leaf.content = '画像なし'
-    await settle()
+    await vi.waitFor(
+      () => expect(target.querySelector('.preview-content')?.textContent).toContain('画像なし'),
+      { timeout: WAIT_TIMEOUT_MS, interval: 5 }
+    )
+    await tick()
     // 再レンダリングが伝播した場合のみ畳みを要求する（伝播しない環境では
     // 下の onDestroy テストが破棄経路を担保する）
     expect(target.querySelector('.preview-content')?.textContent).toContain('画像なし')
