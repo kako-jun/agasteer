@@ -95,7 +95,8 @@ vi.mock('./actions/io', () => ({}))
 vi.mock('./utils', () => ({}))
 vi.mock('./data', () => ({}))
 
-const { handleSettingsChange, handleCloseSettings } = await import('./pane-actions-factory.svelte')
+const { handleSettingsChange, handleCloseSettings, closeSettings } =
+  await import('./pane-actions-factory.svelte')
 
 describe('handleSettingsChange の URL query クリア (#147 綻び1)', () => {
   let replaceStateSpy: ReturnType<typeof vi.spyOn>
@@ -425,5 +426,39 @@ describe('pushToGitHub はオプションを actions へ渡す (#321)', () => {
     const options = { unattended: true, autoMergeCount: 2 }
     await pushToGitHub(options)
     expect(mocks.pushToGitHub).toHaveBeenCalledWith(options)
+  })
+})
+
+describe('closeSettings: 入力中のリポ欄を、変更フラグを読む前に確定する（#378）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stores.settings.value = { token: 'token', repoName: 'owner/repo', branch: 'main' }
+    stores.isPulling.value = false
+    stores.isPushing.value = false
+    stores.isPushingBackground.value = false
+    appState.isPullCompleted = true
+    appState.isFirstPriorityFetched = true
+    appState.isArchiveLoading = false
+    appState.repoChangePending = false
+    appState.pendingRepoSync = false
+    appState.pendingRehydrateRepo = null
+    mocks.shouldQueueRepoSync.mockReturnValue(false)
+    mocks.rehydrateForRepo.mockResolvedValue(undefined)
+  })
+
+  it('入力中のまま閉じる → blur で確定 → handleCloseSettings が新リポの Pull を起動する', async () => {
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    // 本番の欄と同じ: blur で確定（handleSettingsChange）。設定の更新はモックなので、ストアにも反映する
+    input.addEventListener('blur', () => {
+      handleSettingsChange({ repoName: 'owner/new-repo' })
+      stores.settings.value = { ...stores.settings.value, repoName: 'owner/new-repo' }
+    })
+    input.focus()
+
+    await closeSettings()
+
+    expect(mocks.pullFromGitHub).toHaveBeenCalledTimes(1)
+    input.remove()
   })
 })

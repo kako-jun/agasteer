@@ -130,7 +130,7 @@ You can narrow the permissions, but you must **create the `{your-repo-name}-medi
 
 1. Open Agasteer's settings screen
 2. Enter the copied token in "GitHub Token" (left field)
-3. Enter `username/repository-name` in "GitHub Repository" (right field, e.g., `kako-jun/memo`)
+3. Paste the repository page URL into "Repository URL" (right field, e.g., `https://github.com/kako-jun/memo`; the `kako-jun/memo` form also works)
 4. Test the connection with the "Test Connection" button
 
 If the settings are correct, your notes will sync with GitHub.
@@ -172,7 +172,7 @@ When you switch repositories, the following data is automatically reset:
 
 ### "Not Found" error
 
-- Verify the repository name is in `username/repository-name` format
+- Verify the repository URL is in `https://github.com/username/repository-name` format
 - Check if the token has access permissions to the correct repository
 
 ### If you forgot your token

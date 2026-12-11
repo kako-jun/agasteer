@@ -21,7 +21,7 @@ On your first visit, a **welcome popup** will appear. It will display in Japanes
 **Important**: You need to set up GitHub integration before you can create notes or leaves.
 
 1. Tap the **gear icon** (Settings) in the top right corner
-2. In the **GitHub Integration** section, enter your repository name and token
+2. In the **GitHub Integration** section, enter your repository URL and token
 3. Tap the "Pull" button to verify the connection
 
 For detailed instructions → [GitHub Integration Setup](./github-setup.md)

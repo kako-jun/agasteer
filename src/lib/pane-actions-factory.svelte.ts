@@ -548,6 +548,10 @@ export function goSettings() {
 }
 
 export async function closeSettings() {
+  // 入力中のリポジトリ欄は、blur で確定する（#378）。コンポーネントの破棄は後のマイクロタスクなので、
+  // 破棄時の確定では handleCloseSettings が変更フラグを読んだ後になり、新リポの Pull が走らない。
+  // ボタンのタップで blur が来ない環境（iOS Safari 等）でも、閉じる前に同期で確定させる
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   appState.showSettings = false
   await handleCloseSettings()
 }

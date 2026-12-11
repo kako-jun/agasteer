@@ -462,7 +462,7 @@
   },
   "github": {
     "tokenNotSet": "トークンが未設定です",
-    "invalidRepoName": "リポジトリ名が不正です（owner/repo）",
+    "invalidRepoName": "リポジトリの URL が不正です（https://github.com/owner/repo の形で入れてください）",
     "rateLimited": "LIMIT BREAK! 約{minutes}分後に再試行してください",
     "rateLimitedNoTime": "LIMIT BREAK! しばらく待ってから再試行してください",
     "invalidToken": "トークンが無効です",

@@ -44,11 +44,21 @@ function stripComments(src: string): string {
     .replace(/(^|[^:])\/\/.*$/gm, '$1')
 }
 
-// `settings.repoName`・`settings.value.repoName`・`$settings.repoName`・`loadedSettings.repoName`・
-// `data.settings?.repoName`・`this.settings.repoName` ほか、設定オブジェクトからの読み取り
-const RAW_READ = /\b(?:\$?[A-Za-z_]*[sS]ettings)(?:\.value)?\??\.repoName\b/
+// `.repoName` の参照全般（変数名が settings でなくても捕まえる）。直前が `)` のもの（`getSyncTarget(settings).repoName`）は
+// 同期先の窓口を通した読み取りなので対象外
+const RAW_READ = /(?<![)\]])\??\.repoName\b/
 // `const { repoName } = settings` のような分割代入
 const DESTRUCTURE = /\{[^}]*\brepoName\b[^}]*\}\s*=\s*\$?[A-Za-z_.]*[sS]ettings\b/
+
+/** 許可ファイルの外で `.repoName` を読んでよい行（正規表現・理由つき） */
+const ALLOWED_LINES: { file: string; pattern: RegExp; reason: string }[] = [
+  {
+    file: 'lib/pane-actions-factory.svelte.ts',
+    pattern: /payload\.repoName/,
+    reason:
+      '設定画面が確定して渡す保存値（payload）。切替の判定は getSyncTarget({ repoName: payload.repoName }) の key で行う',
+  },
+]
 
 describe('settings.repoName を生のまま読む場所', () => {
   const files = walk(SRC)
@@ -67,6 +77,7 @@ describe('settings.repoName を生のまま読む場所', () => {
       if (ALLOWED.has(rel)) continue
       const lines = stripComments(readFileSync(file, 'utf8')).split('\n')
       lines.forEach((line, i) => {
+        if (ALLOWED_LINES.some((a) => a.file === rel && a.pattern.test(line))) return
         if (RAW_READ.test(line) || DESTRUCTURE.test(line))
           offenders.push(`${rel}:${i + 1}: ${line.trim()}`)
       })
@@ -87,7 +98,8 @@ describe('settings.repoName を生のまま読む場所', () => {
     }
     expect(DESTRUCTURE.test('const { token, repoName } = settings')).toBe(true)
     // 同期先の窓口を通した読み取りは対象外
+    expect(RAW_READ.test('s.repoName')).toBe(true)
+    expect(RAW_READ.test('target.repoName')).toBe(true)
     expect(RAW_READ.test('getSyncTarget(settings).repoName')).toBe(false)
-    expect(RAW_READ.test('payload.repoName')).toBe(false)
   })
 })

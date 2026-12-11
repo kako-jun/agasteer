@@ -171,6 +171,8 @@ export function parseSyncUrlWith(value: string, gitlabRecognized: boolean): Sync
   if (segs.length > 0) {
     const last = segs[segs.length - 1]
     if (last.endsWith('.git')) segs = [...segs.slice(0, -1), last.slice(0, -'.git'.length)]
+    // `.git` は 1 回だけ剥がす。残りがまだ `.git` で終わる名前（`r.git.git`）は GitHub に作れず API が 404 になる
+    if (segs[segs.length - 1].endsWith('.git')) return { error: 'unrecognized' }
   }
   if (!segs.every(isValidSegment)) return { error: 'unrecognized' }
 

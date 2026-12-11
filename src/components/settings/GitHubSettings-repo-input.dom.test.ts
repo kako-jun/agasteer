@@ -100,6 +100,29 @@ describe('リポジトリ欄の入力の確定', () => {
     expect(repoCalls()).toEqual([{ repoName: 'https://github.com/owner/repo' }])
   })
 
+  it('IME の変換確定の Enter（isComposing・keyCode 229）では確定しない', async () => {
+    render('')
+    await type('https://github.com/owner/re')
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      repoInput().dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init })
+      )
+      await tick()
+    }
+    expect(repoCalls()).toEqual([])
+    expect(hint()).toEqual([])
+  })
+
+  it('案内行は role=status で、入力欄の aria-describedby から参照される', async () => {
+    render('')
+    await type('foo/bar/baz')
+    await blur()
+    const el = target.querySelector<HTMLElement>('#repo-hint')!
+    expect(el.getAttribute('role')).toBe('status')
+    expect(el.getAttribute('aria-live')).toBe('polite')
+    expect(repoInput().getAttribute('aria-describedby')).toBe('repo-hint')
+  })
+
   it('前後の空白は除いて確定する', async () => {
     render('')
     await type('  https://github.com/owner/repo  ')

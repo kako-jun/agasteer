@@ -449,7 +449,7 @@
   },
   "github": {
     "tokenNotSet": "Token not set",
-    "invalidRepoName": "Invalid repository name (owner/repo)",
+    "invalidRepoName": "Invalid repository URL (use a URL like https://github.com/owner/repo)",
     "rateLimited": "LIMIT BREAK! Please retry in ~{minutes} min",
     "rateLimitedNoTime": "LIMIT BREAK! Please wait and try again later",
     "invalidToken": "Invalid token",

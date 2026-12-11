@@ -65,6 +65,7 @@ describe('parseSyncUrl: GitHub', () => {
     ['. の段', 'https://github.com/owner/./repo', 'unrecognized'],
     ['.. の段（正規化しない）', 'https://github.com/a/../owner/repo', 'unrecognized'],
     ['repo が .git だけ', 'https://github.com/owner/.git', 'unrecognized'],
+    ['.git が 2 回', 'https://github.com/o/r.git.git', 'unrecognized'],
     ['禁止文字', 'https://github.com/owner/re po', 'unrecognized'],
     ['パーセントエンコード', 'https://github.com/owner/re%20po', 'unrecognized'],
     ['ポート付き', 'https://github.com:443/owner/repo', 'unrecognized'],

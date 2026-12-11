@@ -69,6 +69,7 @@
 
   // リポジトリ欄の入力中の文字。打っている途中では設定に書かない（確定＝blur・Enter・履歴の選択で書く。
   // URL は打つ途中でも認識できる形になるので、1 打鍵ごとに書くとリポの切替が走ってしまう。#378・設計書 §3.1）
+  // 設定画面を開いている間に settings.repoName が外から変わる経路は無い（変えるのはこの欄だけ）ので、初期値だけ取る
   let repoDraft = $state(untrack(() => settings.repoName || ''))
   let repoEditing = $state(false)
   let initialRepoKey: string | null = null
@@ -151,6 +152,8 @@
   }
 
   function handleRepoKeydown(event: KeyboardEvent) {
+    // IME の変換確定の Enter では確定しない（変換途中の文字列で案内が出るのを防ぐ）
+    if (event.isComposing || event.keyCode === 229) return
     if (event.key === 'Enter') commitRepo()
   }
 
@@ -344,6 +347,7 @@
             oninput={handleRepoInput}
             onblur={commitRepo}
             onkeydown={handleRepoKeydown}
+            aria-describedby={repoHint ? 'repo-hint' : undefined}
             placeholder={$_('settings.github.repoPlaceholder')}
           />
           {#if repoHistory.length > 0}
@@ -432,7 +436,9 @@
         {/if}
       </div>
       {#if repoHint}
-        <div class="repo-change-warning">{$_(repoHint)}</div>
+        <div class="repo-change-warning" id="repo-hint" role="status" aria-live="polite">
+          {$_(repoHint)}
+        </div>
       {/if}
       {#if repoChanged}
         <div class="repo-change-warning">
