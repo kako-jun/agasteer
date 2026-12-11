@@ -99,6 +99,9 @@ export const EDGE_SCENARIOS: Scenario[] = [
       await settle()
       await rec.mark('止まっていた ref 更新が遅れて届き、422 で拒否される（orphan の遅延失敗）')
       expect(world.remote.headOf()).toBe(ahead)
+      // 遅れて届いた更新の結果は、止まっていたリクエストの記録に残る（ゴールデンはリクエストだけを記録し、応答のステータスは出ないので、ここで確かめる）
+      const patches = a.calls.filter((c) => c.method === 'PATCH')
+      expect(patches.map((c) => c.status)).toEqual([422])
       expect(a.state().lastKnownCommitSha).toBe(base)
       expect(a.state().isDirty).toBe(true)
       await a.push({ unattended: true })
@@ -249,6 +252,10 @@ export const EDGE_SCENARIOS: Scenario[] = [
       expect(b.state().lastKnownCommitSha).toBe(before.lastKnownCommitSha)
       expect(b.state().leaves['Work/a'].content).toBe('a1\na2\na3\n')
       expect(b.state().isDirty).toBe(true)
+      // 保存の失敗で、永続化側のキャッシュの記録は「欠けうる」のまま残る（次の起動で正常扱いにしない）
+      b.enter()
+      const persisted = JSON.parse(localStorage.getItem('agasteer') ?? '{}')
+      expect(persisted.byRepo?.[repoName]?.cacheBroken).toBe(true)
       return rec.finish([a, b])
     },
   },
