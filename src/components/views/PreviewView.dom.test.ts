@@ -33,7 +33,7 @@ const { default: PreviewView } = await import('./PreviewView.svelte')
 const { createReactiveLeaf } = await import('./PreviewView.test-helper.svelte')
 const { openLightbox, closeLightbox, lightboxState } = await import('../../lib/ui/lightbox.svelte')
 
-// 動的 import（marked/DOMPurify）の初回ロードコストを、各テストの待ちから外す
+// 初回の動的 import のコストで先頭テストが遅くなるのを避けるための先読み。待ちは vi.waitFor が担う
 await import('marked')
 await import('dompurify')
 
@@ -54,6 +54,9 @@ let target: HTMLElement
 let comp: ReturnType<typeof mount> | undefined
 let blobCounter = 0
 
+// テスト全体の timeout（既定 5 秒）より短くして、失敗を waitFor の失敗として見せる
+const WAIT_TIMEOUT_MS = 4000
+
 /**
  * レンダリングと Blob 解決の完了を「状態」で待つ（#388）。
  * 以前は setTimeout(0) を固定回数回すだけで、marked/DOMPurify の動的 import が
@@ -66,7 +69,7 @@ async function settle() {
       expect(target.querySelector('.preview-content')).not.toBeNull()
       expect(target.querySelector('.media-placeholder')).toBeNull()
     },
-    { timeout: 10000, interval: 5 }
+    { timeout: WAIT_TIMEOUT_MS, interval: 5 }
   )
   await tick()
 }
@@ -186,7 +189,7 @@ describe('プレビューの破棄・再レンダリング (#358 S3/N4)', () => 
     leaf.content = '画像なし'
     await vi.waitFor(
       () => expect(target.querySelector('.preview-content')?.textContent).toContain('画像なし'),
-      { timeout: 10000, interval: 5 }
+      { timeout: WAIT_TIMEOUT_MS, interval: 5 }
     )
     await tick()
     // 再レンダリングが伝播した場合のみ畳みを要求する（伝播しない環境では
