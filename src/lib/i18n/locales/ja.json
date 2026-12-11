@@ -124,7 +124,7 @@
       "repoName": "リポジトリの URL",
       "repoPlaceholder": "https://github.com/owner/repo",
       "repoHelp": {
-        "title": "リポジトリ名の確認方法",
+        "title": "リポジトリの URL の確認方法",
         "description": "GitHub でリポジトリを開き、ブラウザのアドレス欄の URL をそのまま貼ってください。"
       },
       "token": "GitHubトークン",

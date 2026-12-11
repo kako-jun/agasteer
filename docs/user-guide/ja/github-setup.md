@@ -34,7 +34,7 @@ GitHubにログインし、右上の「+」ボタンから「New repository」�
 |  ②   | **Visibility**        | 「Private」を選択                 |
 |  ③   | **Create repository** | ボタンをクリック                  |
 
-作成したリポジトリ名（例: `memo`）をAgasteerの設定画面で入力します。
+作成したリポジトリのページの URL（例: `https://github.com/ユーザー名/memo`。`ユーザー名/memo` の形も可）をAgasteerの設定画面の「リポジトリの URL」に貼ります。
 
 ---
 

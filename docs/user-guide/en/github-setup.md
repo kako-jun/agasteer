@@ -34,7 +34,7 @@ Create the repository with the following settings:
 |  2  | **Visibility**        | Select "Private"                          |
 |  3  | **Create repository** | Click the button                          |
 
-Enter the repository name you created (e.g., `memo`) in Agasteer's settings screen.
+Paste the URL of the repository you created (e.g., `https://github.com/username/memo`; the `username/memo` form also works) into "Repository URL" in Agasteer's settings screen.
 
 ---
 

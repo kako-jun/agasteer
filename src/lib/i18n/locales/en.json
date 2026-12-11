@@ -124,7 +124,7 @@
       "repoName": "Repository URL",
       "repoPlaceholder": "https://github.com/owner/repo",
       "repoHelp": {
-        "title": "How to Find Repository Name",
+        "title": "How to Find the Repository URL",
         "description": "Open your repository on GitHub and paste the URL from the browser's address bar."
       },
       "token": "GitHub Token",
