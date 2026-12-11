@@ -397,5 +397,3 @@ export const CONFLICT_SCENARIOS: Scenario[] = [
     },
   },
 ]
-
-export { BASE_LEAVES, seedBase, THREE_NOTES }
