@@ -18,7 +18,23 @@ const storageBacking = new Map<string, string>()
 
 const { buildNotesZip } = await import('./export')
 
+const EXPECTED_NORMAL = [
+  '.agasteer/',
+  '.agasteer/archive/',
+  '.agasteer/archive/.gitkeep',
+  '.agasteer/notes/',
+  '.agasteer/notes/.gitkeep',
+  '.agasteer/notes/Parent/',
+  '.agasteer/notes/Parent/.gitkeep',
+  '.agasteer/notes/Parent/Child/',
+  '.agasteer/notes/Parent/Child/.gitkeep',
+  '.agasteer/notes/Parent/Child/T.md',
+  '.agasteer/notes/metadata.json',
+  'EXPORT_INFO.txt',
+]
 const options = { gitPolicyLine: '', infoFooterLine: '' }
+
+let lastZip: JSZip
 
 async function entries(
   notes: Parameters<typeof buildNotesZip>[0],
@@ -29,6 +45,7 @@ async function entries(
   const r = await buildNotesZip(notes, leaves, undefined, options, archiveNotes, archiveLeaves)
   expect(r.success).toBe(true)
   const zip = await JSZip.loadAsync(await r.blob!.arrayBuffer())
+  lastZip = zip
   return Object.keys(zip.files)
 }
 
@@ -41,8 +58,10 @@ describe('buildNotesZip のエントリ名', () => {
       ],
       [{ id: 'l', noteId: 'c', title: 'T', content: 'x', updatedAt: 0, order: 0 }]
     )
-    expect(names).toContain('.agasteer/notes/Parent/Child/T.md')
-    expect(names).toContain('.agasteer/notes/Parent/Child/.gitkeep')
+    const meta = JSON.parse(await lastZip.file('.agasteer/notes/metadata.json')!.async('string'))
+    expect(Object.keys(meta.notes).sort()).toEqual(['Parent', 'Parent/Child'])
+    expect(Object.keys(meta.leaves)).toEqual(['Parent/Child/T.md'])
+    expect([...names].sort()).toEqual(EXPECTED_NORMAL)
   })
 
   it('ノート名が . / .. のとき、エントリに . / .. の要素が入らない（home / archive）', async () => {

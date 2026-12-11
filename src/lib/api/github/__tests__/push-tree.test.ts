@@ -352,3 +352,39 @@ describe('Push → Pull 往復: サニタイズされるノート名', () => {
     }
   )
 })
+
+describe('Push → Pull 往復: 親が「..」のサブノート', () => {
+  it('metadata のキー・ツリーの dir・ID が一致し、親子が復元される', async () => {
+    const { getNotePath, buildPath } = await import('../paths')
+    const { buildLeafTargets } = await import('../pull-map')
+    const notes = [
+      makeNote({ id: 'p1', name: '..', order: 1 }),
+      makeNote({ id: 'c1', name: 'Child', parentId: 'p1', order: 2 }),
+    ]
+    const leaves = [makeLeaf({ id: 'l1', noteId: 'c1', title: 'T', order: 3 })]
+    const meta = buildPushMetadata({
+      notes,
+      leaves,
+      existingMetadata: makeMetadata(),
+      pushCount: 1,
+      world: 'home',
+    })
+    const key = getNotePath(notes[1], notes, 'home').replace(/^\.agasteer\/notes\//, '')
+    expect(key).toBe('--/Child')
+    expect(Object.keys(meta.notes).sort()).toEqual(['--', '--/Child'])
+    const leafPath = buildPath(leaves[0], notes, 'home')
+    expect(leafPath).toBe('.agasteer/notes/--/Child/T.md')
+
+    const noteMap = new Map()
+    const targets = buildLeafTargets({
+      entries: [{ path: leafPath, type: 'blob', sha: 's' }],
+      basePath: '.agasteer/notes',
+      metadata: meta,
+      noteMap,
+    })
+    expect(targets[0].noteId).toBe('c1')
+    expect(targets[0].leafMeta.id).toBe('l1')
+    expect(noteMap.get('--').id).toBe('p1')
+    expect(noteMap.get('--/Child').parentId).toBe('p1')
+  })
+})
