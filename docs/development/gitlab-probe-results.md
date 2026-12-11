@@ -23,7 +23,7 @@
 - 403 の本文は `{"error":"insufficient_granular_scope","error_description":"…requires a fine-grained personal access token with the following project permissions: [Repository: Read]."}` の形。
 - **意味**: gitlab.com は今、トークンの権限を細かく見ている（`api` スコープ相当でも、ツリー・ファイル・blob・アーカイブの読み取りだけが止まった）。つまりこのトークンは「従来型 api スコープ」ではなく、Commit・Branch の書き込みと一部の読み取りしか許さない細粒度のものだった可能性が高い。ただしトークンの種類と権限は、`/personal_access_tokens/self` が 403 のため API からは確認できなかった（画面で確認が要る）。
 - **設計への影響**: 「`api` スコープなら足りる」という設計書の前提（§1.9・パリティ表 行 2）は、**12-10 時点では実機で裏づけられていなかった**（12-11 に細粒度トークンで動作を確認。従来型の `api` は試していない）。Agasteer の Pull・スナップショット・stale 診断は、ツリーと blob を読む（`Repository: Read`）。細粒度のトークンを使う利用者のために、案内に必要な権限の一覧（Repository の Read と Write、Branch、Commit、Project の Read など）を載せる必要がある。また接続テストを `GET /user`（パリティ表 行 8）にすると、この種のトークンでは 403 になり「無効なトークン」と誤読されうる。**接続テストは `GET /projects/:id` と、ツリーの 1 回の読み取り（`Repository: Read` の確認）にする**。403 の `error` が `insufficient_granular_scope` のときは、固定文言で「トークンの権限が足りません。マニュアルを確認してください」と案内する（権限名は出さない。kako-jun 決定 2026-12-11）。
-- 12-11 に `Repository: Read` を持つ 1 本目のトークンで、ブロックされた項目を再実行した（下の「再実行（2026-12-11）」）。動作を確認した権限の組は、2 本目のトークンで試した（確定済み。下の「権限を絞った 2 本目での再実行」）。
+- 12-11 に `Repository: Read` を持つ 1 本目のトークンで、ブロックされた項目を再実行した（下の「再実行（2026-12-11）」）。動作を確認した権限の組は、2 本目のトークンで試して動作を確認した（下の「権限を絞った 2 本目での再実行」）。
 
 ## C1〜C21 の結論一覧
 
@@ -123,7 +123,7 @@
 
 ## C9 トークン自身の情報
 
-- `GET /personal_access_tokens/self` は 403（`insufficient_granular_scope`、`Personal Access Token: Read` が必要）。12-11 の 1 本目のトークンでも同じ 403 だった。1 本目はすでに失効し値が失われているため、付いていた権限は確認できない。**`Personal Access Token: Read` を持っていなかった可能性が高い**（「全権限なのに 403」ではない）。最小限の 2 本目（`Personal Access Token: Read` を付与）では 200 で形を確認できた（下の「C9 トークン自身の情報（200）」）。設計書 §1.9 の「読めなければ表示しないだけ」の分岐は、この権限を付けない利用者で使われる。期限・スコープの表示は、読めたときだけ出す。
+- `GET /personal_access_tokens/self` は 403（`insufficient_granular_scope`、`Personal Access Token: Read` が必要）。12-11 の 1 本目のトークンでも同じ 403 だった。1 本目はすでに失効し値が失われているため、付いていた権限は確認できない。**`Personal Access Token: Read` を持っていなかった可能性が高い**（「全権限なのに 403」ではない）。権限を絞った 2 本目（`Personal Access Token: Read` を付与）では 200 で形を確認できた（下の「C9 トークン自身の情報（200）」）。設計書 §1.9 の「読めなければ表示しないだけ」の分岐は、この権限を付けない利用者で使われる。期限・スコープの表示は、読めたときだけ出す。
 
 ## C10 `..` を含むパス（GitLab のみ）
 
