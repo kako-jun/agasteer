@@ -408,8 +408,7 @@
             "content-type": "application/json"
           },
           "body": {
-            "sha": "822f5bdc18fb900b3a6d4d7552d18f70b08216d7",
-            "force": true
+            "sha": "822f5bdc18fb900b3a6d4d7552d18f70b08216d7"
           },
           "status": 200
         },

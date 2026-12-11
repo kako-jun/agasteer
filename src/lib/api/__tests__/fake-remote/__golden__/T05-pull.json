@@ -396,8 +396,7 @@
             "content-type": "application/json"
           },
           "body": {
-            "sha": "fe125c254281c29a44a1387d732d5b04ca8f37d5",
-            "force": true
+            "sha": "fe125c254281c29a44a1387d732d5b04ca8f37d5"
           },
           "status": 200
         },
