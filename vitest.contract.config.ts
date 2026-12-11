@@ -4,7 +4,11 @@ import { githubMissingMessage, missingGithubEnv } from './tests/contract/env'
 
 // 実行前に環境変数を確かめる。無ければここで明確なエラーにして失敗させる（skip しない）
 const missing = missingGithubEnv()
-if (missing.length > 0) throw new Error(githubMissingMessage(missing))
+if (missing.length > 0) {
+  // スタックトレースを出さず、メッセージだけで終わる
+  console.error(githubMissingMessage(missing))
+  process.exit(1)
+}
 
 /**
  * 実機の契約テスト専用の設定（#376 / 設計書 §4.3）。

@@ -19,29 +19,51 @@ T72〜T75・T78〜T80 とメディア（画像の添付・削除。別リポの�
 
 ## 環境変数
 
-| 変数                               | 中身                                                                      | 今回 |
-| ---------------------------------- | ------------------------------------------------------------------------- | ---- |
-| `AGASTEER_CONTRACT_GITHUB_TOKEN`   | テスト用リポだけに **Contents: Read and write** を付けた fine-grained PAT | 必須 |
-| `AGASTEER_CONTRACT_GITHUB_REPO`    | テスト用リポ（`owner/repo`）                                              | 必須 |
-| `AGASTEER_CONTRACT_GITLAB_TOKEN`   | GitLab 側（PR 13 で必須になる）                                           | 不要 |
-| `AGASTEER_CONTRACT_GITLAB_PROJECT` | GitLab 側（PR 13 で必須になる）                                           | 不要 |
+| 変数                               | 中身                                                                                                                                                 | 今回 |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
+| `AGASTEER_CONTRACT_GITHUB_TOKEN`   | テスト用リポだけに **Contents: Read and write**（**Metadata: Read** は自動で付く）を付けた fine-grained PAT                                          | 必須 |
+| `AGASTEER_CONTRACT_GITHUB_REPO`    | テスト用リポ（`owner/repo`）                                                                                                                         | 必須 |
+| `AGASTEER_CONTRACT_ALLOW_REPO`     | 上の `REPO` と**完全一致**する同じリポ名。「テスト専用で中身が消えてよい」と確認した印（誤って本物のノート用リポを指す事故の防止）。無い・違うと失敗 | 必須 |
+| `AGASTEER_CONTRACT_GITLAB_TOKEN`   | GitLab 側（PR 13 で必須になる）                                                                                                                      | 不要 |
+| `AGASTEER_CONTRACT_GITLAB_PROJECT` | GitLab 側（PR 13 で必須になる）                                                                                                                      | 不要 |
 
-トークンの値はコマンドラインの環境変数としてだけ渡し、ファイル・ログ・PR・Issue に書かないでください。
+## トークンの渡し方（履歴に残さない）
+
+ふつうの端末で、RAM 上のファイルに書いてから渡します（設計書 `gitlab-design.md` 付録 A.3 と同じ考え方）。
 
 ```sh
-AGASTEER_CONTRACT_GITHUB_TOKEN=... AGASTEER_CONTRACT_GITHUB_REPO=owner/agasteer-test npm run test:contract
+umask 077
+read -rs 'T?GitHub token: ' && printf '%s' "$T" > "$XDG_RUNTIME_DIR/agasteer-contract-gh-token"; unset T
+AGASTEER_CONTRACT_GITHUB_TOKEN="$(cat "$XDG_RUNTIME_DIR/agasteer-contract-gh-token")" \
+  AGASTEER_CONTRACT_GITHUB_REPO=owner/agasteer-test \
+  AGASTEER_CONTRACT_ALLOW_REPO=owner/agasteer-test \
+  npm run test:contract
+rm -f "$XDG_RUNTIME_DIR/agasteer-contract-gh-token"
 ```
+
+- `read -rs` は画面にもシェル履歴にも出ません。`$(cat …)` はシェルが展開し、トークンはコマンドライン引数ではなく環境に入るので、履歴や `ps` の引数には出ません。
+- ただし環境変数は、同じユーザーの別プロセスから `/proc/<pid>/environ` で読めます。**共用マシンでは使わない**。終わったらファイルを消し、PAT も失効させてください。
+- トークンをファイル（リポ内）・Issue・PR に書かない。
 
 ## GitHub 側のテスト用リポの条件
 
 - 中身が消えてよい使い捨てリポ（本物の notes リポは**絶対に使わない**。Push はツリーを上書き再構築します）。private 可。
+- **本物のノート用リポでないこと**（`AGASTEER_CONTRACT_ALLOW_REPO` で確認させています）。
 - **既定ブランチがあること**（README など 1 ファイルを置いておく。空リポでは、ブランチを切れず最初に失敗します）。
 - トークンはそのリポだけ、権限は Contents: Read and write のみ。`.github/workflows` は触りません。
 - 既存の `tests/e2e/github-sync.e2e.test.ts`（`AGASTEER_E2E_*`、手順は [e2e-setup.md](./e2e-setup.md)）とは別物です。同じリポを使い回してかまいません。
 
 ## 実行ごとの分離（ブランチ上書き）
 
-アプリは常に既定ブランチへ書くので、契約テストは実行ごとに既定ブランチから `contract-<日時>-<乱数>` を作り、そこへ向けて流し、終わりに `afterAll` で消します（既定ブランチは触りません）。向け先の切り替えは `src/lib/api/github/sync-target.ts` の `setBranchOverrideForTest` だけ。画面・設定・保存値からは設定できません。上書きが無いとき（アプリの通常動作）は従来の `default_branch || 'main'` と同じ値です（`sync-target.test.ts` と、通信ゴールデンが無変更で通ることで確認）。
+アプリは常に既定ブランチへ書くので、契約テストは実行ごとに既定ブランチから `contract-<日時>-<乱数>` を作り、そこへ向けて流し、終わりに `afterAll` で消します。**既定ブランチへ書いていないことは、テストの中で確かめます**（実行前の先頭 SHA を記録し、T71 の最後と終了時に同じであることを `expect`。変わっていれば失敗。ブランチ削除は必ず実行）。実行の開始時に、24 時間より古い `contract-*` ブランチ（中断で残ったもの）も消します（`contract-` で始まるものだけ）。それでも残ったら手で消してください。向け先の切り替えは `src/lib/api/github/sync-target.ts` の `setBranchOverrideForTest` だけ。画面・設定・保存値からは設定できません。上書きが無いとき（アプリの通常動作）は従来の `default_branch || 'main'` と同じ値です（`sync-target.test.ts` と、通信ゴールデンが無変更で通ることで確認）。
+
+## 実機未検証の点
+
+次は、実機で通るまで**未検証**です（コードは書いたが一度も実 GitHub に流していない）。最初の実機の結果で直す前提です。
+
+- T71 の編集 Push で `changedLeafCount` が 1 になること、同内容の再 Push が `github.noChanges` になること。
+- `switchToFreshDevice`（localStorage だけを空にする）で「別端末」として足りること（IndexedDB は共有のまま）。
+- T76 の Pull が 401 で `E-2003`、404 で 404 になること。
 
 ## 結果の読み方
 

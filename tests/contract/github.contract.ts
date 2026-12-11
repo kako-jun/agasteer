@@ -42,8 +42,8 @@ function makeSettings(token: string, repoName: string): Settings {
 }
 
 function baseState(tag: string): { leaves: Leaf[]; notes: Note[]; metadata: Metadata } {
-  const note: Note = { id: `c-note-1`, name: 'Contract', order: 0 }
-  const sub: Note = { id: `c-note-2`, name: 'sub 🦀', parentId: note.id, order: 0 }
+  const note: Note = { id: 'c-note-1', name: 'Contract', order: 0 }
+  const sub: Note = { id: 'c-note-2', name: 'sub 🦀', parentId: note.id, order: 0 }
   const leaves: Leaf[] = [
     {
       id: 'c-leaf-1',
@@ -88,14 +88,36 @@ describe.each(['github', 'gitlab'] as const)('契約テスト: %s', (host) => {
   const settings = makeSettings(token, repo)
   const branch = makeBranchName()
 
+  let defaultBranch = ''
+  let defaultHeadBefore: string | null = null
+
+  /** 既定ブランチへ書いていないこと（先頭 SHA が実行前と同じ） */
+  async function expectDefaultBranchUntouched(): Promise<void> {
+    const now = await getBranchHead(token, repo, defaultBranch)
+    expect(
+      now,
+      `既定ブランチ ${defaultBranch} の先頭が実行中に変わりました。契約テストが既定ブランチへ書いた可能性があります`
+    ).toBe(defaultHeadBefore)
+  }
+
   beforeAll(async () => {
+    // 中断で残った古い contract-* ブランチを掃除（contract- で始まるものだけ。既定ブランチは消さない）
+    await sweepStaleContractBranches(token, repo)
+    defaultBranch = await getDefaultBranch(token, repo)
+    expect(branch, '使い捨てブランチ名が既定ブランチと同じです').not.toBe(defaultBranch)
+    defaultHeadBefore = await getBranchHead(token, repo, defaultBranch)
     await createBranchFromDefault(token, repo, branch)
     setBranchOverrideForTest(branch)
   }, TIMEOUT)
 
   afterAll(async () => {
     setBranchOverrideForTest(null)
-    await deleteBranch(token, repo, branch)
+    try {
+      // 失敗してもブランチ削除は必ず行う
+      await expectDefaultBranchUntouched()
+    } finally {
+      await deleteBranch(token, repo, branch)
+    }
   }, TIMEOUT)
 
   it(
@@ -141,6 +163,8 @@ describe.each(['github', 'gitlab'] as const)('契約テスト: %s', (host) => {
       })
       expect(again.success).toBe(true)
       expect(again.message).toBe('github.noChanges')
+
+      await expectDefaultBranchUntouched()
     },
     TIMEOUT
   )
@@ -206,7 +230,7 @@ describe.each(['github', 'gitlab'] as const)('契約テスト: %s', (host) => {
         `[T77] github: 書いた直後の HEAD を ${STALE_READS} 回読んで古い値 ${stale} 回` +
           (firstStaleAt === null ? '' : `（初回は ${firstStaleAt} 回目）`)
       )
-      expect(stale).toBeGreaterThanOrEqual(0)
+      // 観測のみ。失敗にしない
     },
     TIMEOUT
   )

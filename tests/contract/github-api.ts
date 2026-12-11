@@ -84,3 +84,32 @@ export function makeBranchName(now: Date = new Date()): string {
   const rand = Math.random().toString(36).slice(2, 8)
   return `contract-${stamp}-${rand}`
 }
+
+/** `contract-` で始まるブランチの一覧（名前のみ。最大 100 件） */
+export async function listContractBranches(token: string, repo: string): Promise<string[]> {
+  const res = await call(token, 'GET', `/repos/${repo}/git/matching-refs/heads/contract-`)
+  if (!res.ok) return []
+  const refs = (await res.json()) as { ref: string }[]
+  return refs.map((r) => r.ref.replace(/^refs\/heads\//, ''))
+}
+
+/** ブランチ名 contract-<yyyymmddThhmmssZ>-<乱数> から作成時刻を読む。読めなければ null */
+export function branchCreatedAt(name: string): number | null {
+  const m = /^contract-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-/.exec(name)
+  if (!m) return null
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])
+}
+
+/** 中断で残った古い contract-* ブランチを消す（既定ブランチと、contract- で始まらないものは触らない） */
+export async function sweepStaleContractBranches(
+  token: string,
+  repo: string,
+  maxAgeMs = 24 * 60 * 60 * 1000
+): Promise<void> {
+  const def = await getDefaultBranch(token, repo)
+  for (const name of await listContractBranches(token, repo)) {
+    if (name === def || !name.startsWith('contract-')) continue
+    const at = branchCreatedAt(name)
+    if (at !== null && Date.now() - at > maxAgeMs) await deleteBranch(token, repo, name)
+  }
+}
