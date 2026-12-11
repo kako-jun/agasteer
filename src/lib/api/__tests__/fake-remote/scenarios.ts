@@ -300,9 +300,10 @@ export const BASE_SCENARIOS: Scenario[] = [
       await rec.mark('A がもう一度 Push（stale → 救済 → ダイアログなしで続行）')
       expect(uiRecorder.pending()).toEqual({ choices: 0, confirms: 0 })
       expect(a.state().lastKnownCommitSha).toBe(orphanHead)
-      // 入口の救済で SHA だけ揃えた Push は「変更なし」で終わり、ベースラインを更新しない（orphan の Push は
-      // タイムアウトで早期 return しており、スナップショットを更新していない）。dirty の表示は残る（不具合候補。#400）
-      expect(a.state().isDirty).toBe(true)
+      // 入口の救済で SHA だけ揃えた Push は「変更なし」（リモートと同じ内容）で終わる。そのとき固定 snapshot で
+      // ベースラインを揃えるので、dirty は解除される（修正済み。#400。以前は orphan の Push が早期 return で
+      // ベースラインを更新しておらず、dirty が残っていた）
+      expect(a.state().isDirty).toBe(false)
       // 2 回目の Push は新しいコミットを作らない
       expect(world.remote.headOf()).toBe(orphanHead)
       return rec.finish([a])

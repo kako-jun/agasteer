@@ -570,10 +570,23 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         isStale.value = false
       }
 
-      // スナップショット更新は実際にPushしたときだけ行う。
-      // noChangesで更新すると、executePushをawaitしている間にユーザーが加えた編集が
-      // ベースラインに吸収されてダーティ追跡から消える（データ損失リスク）。
-      // 参照: docs/development/sync/stale-detection.md
+      // #400: noChanges は「Push 開始時に固定した snapshot がリモートと同じ内容」という意味。
+      // タイムアウトで応答を見送った Push（orphan）が実は成功していた場合や、同じ内容を送り直した場合に
+      // ここへ来る。ベースライン（最後に Push した内容）が古いままだと、リモートと同じ内容なのに
+      // dirty が残る。固定 snapshot でベースラインを揃え、refreshDirtyState で再計算する。
+      // 渡すのは live state ではなく固定 snapshot なので、await 中の編集は吸収されず dirty として残る
+      // （#206 と同じ原則）。pushCount・lastPushTime は変わっていないので触らない。
+      if (result.message === 'github.noChanges') {
+        setLastPushedSnapshot(
+          snapshot.notes,
+          snapshot.leaves,
+          snapshot.archiveNotes,
+          snapshot.archiveLeaves
+        )
+        refreshDirtyState()
+      }
+
+      // 以降は実際にPushしたときだけ行う。
       if (result.message !== 'github.noChanges') {
         // ★ #206: ベースラインは「Push 開始時に固定した snapshot」で更新する。
         // live state（notes.value 等）を渡すと、Push 中にユーザーが書いた追記が
