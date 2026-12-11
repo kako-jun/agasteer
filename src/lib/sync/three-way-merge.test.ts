@@ -336,6 +336,17 @@ describe('matchLines / mergeLines の性質（固定シードの乱数）', () =
   })
 })
 
+describe('mergeWorld: ドットだけのノート名の同名衝突 (#372)', () => {
+  it('ノート「.」と「-」は Push で同じディレクトリになるので pathCollision', () => {
+    const base: WorldSnapshot = { notes: [], leaves: [] }
+    const local: WorldSnapshot = { notes: [note('a', '.')], leaves: [] }
+    const remote: WorldSnapshot = { notes: [note('b', '-')], leaves: [] }
+    const result = mergeWorld(base, local, remote)
+    expect(result.merged).toBeNull()
+    expect(result.conflicts).toEqual([{ kind: 'pathCollision', target: 'note', path: '-' }])
+  })
+})
+
 describe('mergeWorld: Push の実パスでの同名衝突 (M1)', () => {
   const base: WorldSnapshot = { notes: [note('n1', 'Work')], leaves: [] }
   const clone = (w: WorldSnapshot): WorldSnapshot => JSON.parse(JSON.stringify(w))
