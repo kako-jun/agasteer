@@ -315,8 +315,8 @@ export const BASE_SCENARIOS: Scenario[] = [
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31', 'S06・29・44')
-      const a = await Device.create(world, 'A', TOKENS.A, repoName)
-      const b = await Device.create(world, 'B', TOKENS.B, repoName)
+      const a = await Device.create(world, 'A', TOKENS.A, repoName, false)
+      const b = await Device.create(world, 'B', TOKENS.B, repoName, false)
       await a.pull()
       await b.pull()
       await rec.mark('A・B が Pull')
@@ -365,9 +365,9 @@ export const BASE_SCENARIOS: Scenario[] = [
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31-3dev', 'S06・29・44')
-      const a = await Device.create(world, 'A', TOKENS.A, repoName)
-      const b = await Device.create(world, 'B', TOKENS.B, repoName)
-      const c = await Device.create(world, 'C', TOKENS.C, repoName)
+      const a = await Device.create(world, 'A', TOKENS.A, repoName, false)
+      const b = await Device.create(world, 'B', TOKENS.B, repoName, false)
+      const c = await Device.create(world, 'C', TOKENS.C, repoName, false)
       await a.pull()
       await b.pull()
       await c.pull()
@@ -415,8 +415,8 @@ export const BASE_SCENARIOS: Scenario[] = [
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31-conflict', 'S06・C03')
-      const a = await Device.create(world, 'A', TOKENS.A, repoName)
-      const b = await Device.create(world, 'B', TOKENS.B, repoName)
+      const a = await Device.create(world, 'A', TOKENS.A, repoName, false)
+      const b = await Device.create(world, 'B', TOKENS.B, repoName, false)
       await a.pull()
       await b.pull()
       await rec.mark('A・B が Pull')
@@ -455,8 +455,8 @@ export const BASE_SCENARIOS: Scenario[] = [
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31-auto', 'S06・S12')
-      const a = await Device.create(world, 'A', TOKENS.A, repoName)
-      const b = await Device.create(world, 'B', TOKENS.B, repoName)
+      const a = await Device.create(world, 'A', TOKENS.A, repoName, false)
+      const b = await Device.create(world, 'B', TOKENS.B, repoName, false)
       await a.pull()
       await b.pull()
       await rec.mark('A・B が Pull')
@@ -490,7 +490,7 @@ export const BASE_SCENARIOS: Scenario[] = [
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31-other422', 'F04・T56')
-      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      const a = await Device.create(world, 'A', TOKENS.A, repoName, false)
       await a.pull()
       await rec.mark('A が Pull')
       world.clock.advance(60_000)
@@ -514,7 +514,7 @@ export const BASE_SCENARIOS: Scenario[] = [
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31-cap', 'S06')
-      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      const a = await Device.create(world, 'A', TOKENS.A, repoName, false)
       await a.pull()
       await rec.mark('A が Pull')
       world.clock.advance(60_000)
