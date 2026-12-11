@@ -11,7 +11,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Leaf, Note, Metadata, Settings } from '../../src/lib/types'
 import { requireGithubEnv } from './env'
-import { createBranchFromDefault, deleteBranch, getBranchHead, makeBranchName } from './github-api'
+import {
+  createBranchFromDefault,
+  deleteBranch,
+  getBranchHead,
+  getDefaultBranch,
+  makeBranchName,
+  sweepStaleContractBranches,
+} from './github-api'
 
 // github.ts は stores 経由で localStorage に触れるので、動的 import の前にスタブする
 // （tests/e2e/github-sync.e2e.test.ts と同じ理由）。
