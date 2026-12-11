@@ -24,6 +24,7 @@ import {
 } from '../sync/constants'
 import { normalizeAutoPushIntervalSec, normalizeRemoteCheckIntervalMin } from '../sync/intervals'
 import { encryptToken, decryptToken, isEncryptedToken, obfuscateToken } from '../utils/crypto'
+import { getSyncTarget, type RepoKey } from '../sync/sync-target'
 
 /**
  * ストレージエラークラス
@@ -131,36 +132,40 @@ interface StorageData {
 }
 
 /**
- * repoName を DB 名に使える形にサニタイズする
+ * 保存キー（RepoKey）を DB 名に使える形にサニタイズする
  * 例: "kako-jun/notes" -> "kako-jun__notes"
  *
- * GitHub の repoName は `<owner>/<repo>` 形式に正規化済みで、
+ * GitHub のキーは `<owner>/<repo>` 形式で、
  * owner/repo 名に使える文字は英数字・`-`・`_`・`.` のみ。
  * したがって `/` だけを置換すれば衝突のない一意な DB 名になる。
+ * （GitLab のキーは `gitlab.com~group~project`。`~` を含み GitHub のキーとは衝突しない）
  */
-function sanitizeRepoKey(repoName: string): string {
-  return repoName.replace(/\//g, '__')
+function sanitizeRepoKey(repoKey: string): string {
+  return repoKey.replace(/\//g, '__')
 }
 
 /**
- * currentRepoKey() は高頻度で呼ばれるため、repoName だけを軽量に
+ * currentRepoKey() は高頻度で呼ばれるため、保存キーだけを軽量に
  * キャッシュして localStorage の全 JSON パースを避ける。
  * loadStorageData()/saveStorageData() を通るたびに更新される。
  * undefined は「未初期化」、null は「設定済みだが repoName 空」を表す。
+ * キャッシュに入れるのは `settings.repoName`（URL かもしれない保存値）そのものでなく、
+ * `getSyncTarget(settings).key`（#378。設計書 §1.9・§2.3）。
  */
-let cachedRepoName: string | null | undefined = undefined
+let cachedRepoKey: RepoKey | null | undefined = undefined
 
 function updateRepoNameCache(repoName: string | null | undefined): void {
-  cachedRepoName = repoName ? repoName : null
+  cachedRepoKey = getSyncTarget({ repoName: repoName ?? '' }).key
 }
 
 /**
  * settings.value を loadStorageData/saveStorageData を経由せずに直接代入した場合
  * （例: 起動時の Object.assign(settings.value, loadedSettings)）に呼び、
- * cachedRepoName が stale にならないようにするための外部入口。
+ * cachedRepoKey が stale にならないようにするための外部入口。
+ * 呼び出し側は `getSyncTarget(settings).key` を渡す（URL の保存値をそのまま渡さない）。
  */
-export function syncRepoNameCache(repoName: string | null | undefined): void {
-  updateRepoNameCache(repoName)
+export function syncRepoNameCache(key: RepoKey | null | undefined): void {
+  cachedRepoKey = key ?? null
 }
 
 /**
@@ -280,6 +285,10 @@ function normalizeTheme(theme: string): ThemeType {
   return theme as ThemeType
 }
 
+/** 暗号化して保存するトークンのフィールド（GitHub・GitLab。#378 §3.2）。両方に同じ処理をかける */
+const TOKEN_FIELDS = ['token', 'gitlabToken'] as const
+type TokenField = (typeof TOKEN_FIELDS)[number]
+
 /**
  * 設定を読み込む（非同期版）
  * トークンが暗号化されている場合は復号する
@@ -292,9 +301,12 @@ export async function loadSettings(): Promise<Settings> {
   settings.autoPushIntervalSec = normalizeAutoPushIntervalSec(settings.autoPushIntervalSec)
   settings.remoteCheckIntervalMin = normalizeRemoteCheckIntervalMin(settings.remoteCheckIntervalMin)
 
-  // 暗号化されたトークンを復号
-  if (settings.token && isEncryptedToken(settings.token)) {
-    settings.token = await decryptToken(settings.token)
+  // 暗号化されたトークンを復号（トークンのフィールドは TOKEN_FIELDS の全部に同じ処理をかける）
+  for (const field of TOKEN_FIELDS) {
+    const value = settings[field]
+    if (value && isEncryptedToken(value)) {
+      settings[field] = await decryptToken(value)
+    }
   }
 
   return settings
@@ -309,39 +321,49 @@ export function saveSettings(settings: Settings): void {
   const data = loadStorageData()
   const settingsForStorage = { ...settings }
 
-  // トークンが平文（暗号化プレフィックスなし）の場合、非同期で暗号化
-  if (settingsForStorage.token && !isEncryptedToken(settingsForStorage.token)) {
+  // トークンが平文（暗号化プレフィックスなし）のフィールド。トークンのフィールドは
+  // TOKEN_FIELDS の全部に同じ処理をかける（片方だけ処理が漏れないように 1 か所に持つ。#378）
+  const plainFields = TOKEN_FIELDS.filter((field) => {
+    const value = settingsForStorage[field]
+    return !!value && !isEncryptedToken(value)
+  })
+
+  if (plainFields.length > 0) {
     // #208: 暗号化中の race 窓で token を空文字に上書きしない。
     //   従来は「初回入力時は token='' で先に save」していたため、
     //   暗号化完了前にタブ終了/スリープ/別の saveSettings が走ると
     //   「repoName はあるが token だけ空」中間状態が永続化していた。
     //   今は「token フィールドは既存の暗号文を維持したまま、token 以外を即時保存」
     //   → 暗号化完了後にまとめて token を commit する方式に変える。
-    const plainToken = settingsForStorage.token
-    const previousEncryptedToken =
-      data.settings?.token && isEncryptedToken(data.settings.token) ? data.settings.token : ''
-
-    // 既存の暗号文を維持（初回入力時は空のまま）。空文字で上書きしない。
-    settingsForStorage.token = previousEncryptedToken
+    const plainValues = new Map<TokenField, string>()
+    for (const field of plainFields) {
+      plainValues.set(field, settingsForStorage[field] as string)
+      const previous = data.settings?.[field]
+      const previousEncrypted = previous && isEncryptedToken(previous) ? previous : ''
+      // 既存の暗号文を維持（初回入力時は空のまま）。空文字で上書きしない。
+      settingsForStorage[field] = previousEncrypted
+    }
     data.settings = settingsForStorage
     saveStorageData(data)
 
-    // 非同期で暗号化してから token フィールドだけを commit
+    // 非同期で暗号化してから、そのトークンのフィールドだけを commit
     // NOTE: この非同期処理と他のsaveSettings呼び出しの間にレースコンディションの可能性があるが、
     // トークン変更は低頻度のため現状は許容する
-    encryptToken(plainToken)
-      .then((encrypted) => {
-        const freshData = loadStorageData()
-        freshData.settings = { ...freshData.settings, token: encrypted }
-        saveStorageData(freshData)
-      })
-      .catch((err) => {
-        console.error('Failed to encrypt token, using obfuscation fallback:', err)
-        // 暗号化失敗時は難読化で保存（平文をlocalStorageに入れない）
-        const freshData = loadStorageData()
-        freshData.settings = { ...freshData.settings, token: obfuscateToken(plainToken) }
-        saveStorageData(freshData)
-      })
+    for (const [field, plain] of plainValues) {
+      encryptToken(plain)
+        .then((encrypted) => {
+          const freshData = loadStorageData()
+          freshData.settings = { ...freshData.settings, [field]: encrypted }
+          saveStorageData(freshData)
+        })
+        .catch((err) => {
+          console.error('Failed to encrypt token, using obfuscation fallback:', err)
+          // 暗号化失敗時は難読化で保存（平文をlocalStorageに入れない）
+          const freshData = loadStorageData()
+          freshData.settings = { ...freshData.settings, [field]: obfuscateToken(plain) }
+          saveStorageData(freshData)
+        })
+    }
   } else {
     // 既に暗号化済み or トークン空 → そのまま保存
     data.settings = settingsForStorage
@@ -419,7 +441,7 @@ export function shouldShowPwaInstallBanner(): boolean {
 // ============================================
 
 /**
- * 現在のリポ (settings.repoName) のキーを返す。未設定時は null。
+ * 現在のリポの保存キー（`getSyncTarget(settings).key`）を返す。未設定時は null。
  *
  * 高頻度に呼ばれるため、キャッシュ未初期化時のみ localStorage を読み込み、
  * 以降は loadStorageData()/saveStorageData() を通るたびに更新される
@@ -430,19 +452,19 @@ export function shouldShowPwaInstallBanner(): boolean {
  *
  * @internal data 層内部用（storage.ts / metadata-storage.ts 間の共有。barrel 経由で公開されているが data/ 外からの利用は想定しない）
  */
-export function currentRepoKey(): string | null {
-  if (cachedRepoName === undefined) {
+export function currentRepoKey(): RepoKey | null {
+  if (cachedRepoKey === undefined) {
     // まだ一度も localStorage を読んでいない場合のみ読み込む。
     // 読み込み自体が updateRepoNameCache を呼ぶため、以降は localStorage を触らない。
     loadStorageData()
   }
-  return cachedRepoName ?? null
+  return cachedRepoKey ?? null
 }
 
 /**
  * 指定リポの状態を読む。存在しなければデフォルト。
  */
-function getPerRepoState(repoKey: string): PerRepoState {
+function getPerRepoState(repoKey: RepoKey): PerRepoState {
   const data = loadStorageData()
   return { ...defaultPerRepoState, ...(data.byRepo[repoKey] ?? {}) }
 }
@@ -450,7 +472,7 @@ function getPerRepoState(repoKey: string): PerRepoState {
 /**
  * 指定リポの状態を部分更新する。
  */
-export function setPerRepoState(repoKey: string, patch: Partial<PerRepoState>): void {
+export function setPerRepoState(repoKey: RepoKey, patch: Partial<PerRepoState>): void {
   const data = loadStorageData()
   const current = { ...defaultPerRepoState, ...(data.byRepo[repoKey] ?? {}) }
   data.byRepo[repoKey] = { ...current, ...patch }
@@ -491,22 +513,22 @@ export function setPersistedDirtyFlag(isDirty: boolean): void {
  * キャッシュの状態（#321。CacheState）。
  * 書く側は、Pull の途中で設定上のリポが切り替わっても別のリポに記録しないよう、リポ名を明示して渡す。
  */
-export function getPersistedCacheState(repoName: string): CacheState {
-  const state = repoName ? getPerRepoState(repoName) : undefined
+export function getPersistedCacheState(repoKey: RepoKey | null): CacheState {
+  const state = repoKey ? getPerRepoState(repoKey) : undefined
   return {
     pulledOnce: state?.pulledGen === PULLED_GEN,
     cacheBroken: state?.cacheBroken === true,
   }
 }
 
-export function setPersistedCacheBroken(repoName: string, cacheBroken: boolean): void {
-  if (!repoName) return
-  setPerRepoState(repoName, { cacheBroken })
+export function setPersistedCacheBroken(repoKey: RepoKey | null, cacheBroken: boolean): void {
+  if (!repoKey) return
+  setPerRepoState(repoKey, { cacheBroken })
 }
 
-export function setPersistedPulledOnce(repoName: string): void {
-  if (!repoName) return
-  setPerRepoState(repoName, { pulledGen: PULLED_GEN })
+export function setPersistedPulledOnce(repoKey: RepoKey | null): void {
+  if (!repoKey) return
+  setPerRepoState(repoKey, { pulledGen: PULLED_GEN })
 }
 
 /**
@@ -514,10 +536,10 @@ export function setPersistedPulledOnce(repoName: string): void {
  * 記録も書けない場合（localStorage が満杯など）はログだけ残し、保存の失敗はそのまま呼び出し元へ返す。
  * 一度下ろした記録（false）を true にする書き込みは値が短くなるので、満杯でも通る
  */
-function recordCacheSaveFailure(repoName: string | null): void {
-  if (!repoName) return
+function recordCacheSaveFailure(repoKey: RepoKey | null): void {
+  if (!repoKey) return
   try {
-    setPersistedCacheBroken(repoName, true)
+    setPersistedCacheBroken(repoKey, true)
   } catch (error) {
     console.error('Failed to record the cache save failure:', error)
   }
@@ -545,14 +567,14 @@ export function setCacheCommitShaSource(source: (() => string | null) | null): v
  *   （旧リポのメモリを新リポの記録に書かない）
  * 記録の書き込みに失敗しても、保存自体は成功のまま（ログだけ残す。基準が古いままなら stale になるだけ）
  */
-function recordCacheCommitSha(repoName: string | null): void {
-  if (!repoName || !cacheCommitShaSource) return
-  if (currentDbRepoKey !== repoName || currentRepoKey() !== repoName) return
+function recordCacheCommitSha(repoKey: RepoKey | null): void {
+  if (!repoKey || !cacheCommitShaSource) return
+  if (currentDbRepoKey !== repoKey || currentRepoKey() !== repoKey) return
   try {
     const sha = cacheCommitShaSource()
     if (!sha) return
-    if (getPerRepoState(repoName).lastKnownCommitSha === sha) return
-    setPerRepoState(repoName, { lastKnownCommitSha: sha })
+    if (getPerRepoState(repoKey).lastKnownCommitSha === sha) return
+    setPerRepoState(repoKey, { lastKnownCommitSha: sha })
   } catch (error) {
     console.error('Failed to record the commit of the saved cache:', error)
   }
@@ -567,15 +589,15 @@ async function saveCacheStore<T extends { id: string }>(
   storeName: string,
   items: T[]
 ): Promise<void> {
-  const repoName = currentDbRepoKey ?? currentRepoKey()
+  const repoKey = currentDbRepoKey ?? currentRepoKey()
   try {
     const db = await getCurrentDb()
     await replaceAllInStore<T>(db, storeName, items)
   } catch (error) {
-    recordCacheSaveFailure(repoName)
+    recordCacheSaveFailure(repoKey)
     throw error
   }
-  recordCacheCommitSha(repoName)
+  recordCacheCommitSha(repoKey)
 }
 
 /**
@@ -642,7 +664,7 @@ export function setOnDbClosed(callback: (() => void) | null): void {
 
 // 現在の per-repo DB ハンドル（キャッシュ）
 let currentDb: IDBDatabase | null = null
-let currentDbRepoKey: string | null = null
+let currentDbRepoKey: RepoKey | null = null
 let currentDbPromise: Promise<IDBDatabase> | null = null
 // 連続リポ切替で古い open() の resolve が後着して currentDb を上書きする
 // レースを防ぐため epoch を導入する。setCurrentRepo を呼ぶたびに加算し、
@@ -653,13 +675,13 @@ let currentDbEpoch = 0
 let sharedDb: IDBDatabase | null = null
 let sharedDbPromise: Promise<IDBDatabase> | null = null
 
-function perRepoDbName(repoKey: string): string {
+function perRepoDbName(repoKey: RepoKey): string {
   return `agasteer/db/${sanitizeRepoKey(repoKey)}`
 }
 
 /**
  * 現在アクティブなリポの DB ハンドルを取得する
- * setCurrentRepo 未呼び出しの場合は settings.repoName から自動で設定する
+ * setCurrentRepo 未呼び出しの場合は現在の設定の保存キー（currentRepoKey()）から自動で設定する
  *
  * export はメディア同期層のアクセサ（media-storage.ts）用（#242）。
  * それ以外のモジュールは storage.ts / media-storage.ts の公開関数を経由すること。
@@ -697,7 +719,7 @@ export async function getCurrentDb(): Promise<IDBDatabase> {
  * なければ結果を破棄する（古い promise が後着して currentDb を上書きする
  * のを防ぐ）。
  */
-export async function setCurrentRepo(repoKey: string): Promise<void> {
+export async function setCurrentRepo(repoKey: RepoKey): Promise<void> {
   if (currentDbRepoKey === repoKey && currentDb) {
     return
   }
@@ -762,7 +784,7 @@ export function closeCurrentRepoDb(): void {
  * エラー時は最大3回リトライする
  * タイムアウト付きでハングを防止
  */
-async function openPerRepoDB(repoKey: string, retryCount = 0): Promise<IDBDatabase> {
+async function openPerRepoDB(repoKey: RepoKey, retryCount = 0): Promise<IDBDatabase> {
   const MAX_RETRIES = 3
   const RETRY_DELAY_MS = 100 // 100ms, 200ms, 300ms
   const TIMEOUT_MS = 5000 // 5秒でタイムアウト
@@ -1134,7 +1156,7 @@ export async function saveArchiveNotes(notes: Note[]): Promise<void> {
  * 設定のリポで開くので読む
  */
 export async function loadArchiveCacheForRepo(
-  expectedRepo: string
+  expectedRepo: RepoKey | null
 ): Promise<{ notes: Note[]; leaves: Leaf[] } | null> {
   const sameRepo = () => currentDbRepoKey === null || currentDbRepoKey === expectedRepo
   if (!sameRepo()) return null

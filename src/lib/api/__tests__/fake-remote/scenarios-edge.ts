@@ -255,7 +255,7 @@ export const EDGE_SCENARIOS: Scenario[] = [
       // 保存の失敗で、永続化側のキャッシュの記録は「欠けうる」のまま残る（次の起動で正常扱いにしない）
       b.enter()
       const persisted = JSON.parse(localStorage.getItem('agasteer') ?? '{}')
-      expect(persisted.byRepo?.[repoName]?.cacheBroken).toBe(true)
+      expect(persisted.byRepo?.[world.repo]?.cacheBroken).toBe(true)
       return rec.finish([a, b])
     },
   },

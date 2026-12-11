@@ -114,13 +114,18 @@
   "settings": {
     "title": "Settings",
     "qrCodeDescription": "QR Code for Mobile",
+    "sync": {
+      "unrecognizedUrl": "Enter a URL like https://github.com/owner/repo.",
+      "unsupportedHost": "The supported host is github.com.",
+      "credentialsInUrl": "Do not include credentials in the URL. Enter the token in the token field."
+    },
     "github": {
       "title": "GitHub Integration",
-      "repoName": "Repository (owner/repo)",
-      "repoPlaceholder": "owner/repo",
+      "repoName": "Repository URL",
+      "repoPlaceholder": "https://github.com/owner/repo",
       "repoHelp": {
-        "title": "How to Find Repository Name",
-        "description": "Open your repository on GitHub and use the format 'username/repository-name' from the URL."
+        "title": "How to Find the Repository URL",
+        "description": "Open your repository on GitHub and paste the URL from the browser's address bar."
       },
       "token": "GitHub Token",
       "tokenPlaceholder": "ghp_...",
@@ -444,7 +449,7 @@
   },
   "github": {
     "tokenNotSet": "Token not set",
-    "invalidRepoName": "Invalid repository name (owner/repo)",
+    "invalidRepoName": "Invalid repository URL (use a URL like https://github.com/owner/repo)",
     "rateLimited": "LIMIT BREAK! Please retry in ~{minutes} min",
     "rateLimitedNoTime": "LIMIT BREAK! Please wait and try again later",
     "invalidToken": "Invalid token",

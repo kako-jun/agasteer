@@ -29,6 +29,7 @@
  */
 
 import type { WorldType, View } from './types'
+import { isSyncConfigured } from './sync/sync-target'
 import type { Pane } from './navigation'
 import { resolvePath, type PathResolution } from './navigation'
 import {
@@ -132,7 +133,7 @@ export async function waitUntilArchiveReady(
   }
 
   if (isArchiveLoaded.value) return
-  if (!(settings.value.token && settings.value.repoName)) {
+  if (!isSyncConfigured(settings.value)) {
     // ロードに必要な設定がない。呼び出し元は既存データ（空でもよい）で解決する。
     return
   }

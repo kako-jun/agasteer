@@ -5,6 +5,7 @@
  */
 
 import type { Settings } from '../../types'
+import { validateSyncSettings } from '../../sync/sync-target'
 
 /**
  * 複数アイテムを並列上限付きで処理する
@@ -37,11 +38,6 @@ export async function runWithConcurrency<T, R>(
  * @returns valid: true または valid: false と i18nキー
  */
 export function validateGitHubSettings(settings: Settings): { valid: boolean; errorKey?: string } {
-  if (!settings.token) {
-    return { valid: false, errorKey: 'github.tokenNotSet' }
-  }
-  if (!settings.repoName || !settings.repoName.includes('/')) {
-    return { valid: false, errorKey: 'github.invalidRepoName' }
-  }
-  return { valid: true }
+  // 判定は同期先ごとの検査（validateSyncSettings）に集約した（#378）。GitHub と認識したときの結果は同じ
+  return validateSyncSettings(settings)
 }

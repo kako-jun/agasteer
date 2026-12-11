@@ -95,7 +95,8 @@ vi.mock('./actions/io', () => ({}))
 vi.mock('./utils', () => ({}))
 vi.mock('./data', () => ({}))
 
-const { handleSettingsChange, handleCloseSettings } = await import('./pane-actions-factory.svelte')
+const { handleSettingsChange, handleCloseSettings, closeSettings } =
+  await import('./pane-actions-factory.svelte')
 
 describe('handleSettingsChange の URL query クリア (#147 綻び1)', () => {
   let replaceStateSpy: ReturnType<typeof vi.spyOn>
@@ -150,6 +151,45 @@ describe('handleSettingsChange の URL query クリア (#147 綻び1)', () => {
     // repo 切替検知に至らないので切替副作用も走らない
     expect(mocks.resetForRepoSwitch).not.toHaveBeenCalled()
     expect(appState.repoChangePending).toBe(false)
+  })
+
+  // #378: リポの切替は保存キー（getSyncTarget(...).key）で決める。綴りだけ違う同じリポは切替にしない
+  it.each([
+    'https://github.com/owner/repo',
+    'https://github.com/owner/repo.git',
+    'http://GitHub.com/owner/repo/',
+    'github.com/owner/repo?tab=readme',
+  ])('不発火: 同じリポの綴り違い（%s）はリポ切替にしない', (value) => {
+    handleSettingsChange({ repoName: value })
+
+    expect(replaceStateSpy).not.toHaveBeenCalled()
+    expect(mocks.resetForRepoSwitch).not.toHaveBeenCalled()
+    expect(mocks.rehydrateForRepo).not.toHaveBeenCalled()
+    expect(appState.repoChangePending).toBe(false)
+    // 保存値そのものは更新される（読みの互換の範囲で GitHub として動く）
+    expect(mocks.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ repoName: value }))
+  })
+
+  it('URL でも別のリポならリポ切替になり、rehydrate には保存キー（owner/new-repo）を渡す', () => {
+    handleSettingsChange({ repoName: 'https://github.com/owner/new-repo.git' })
+
+    expect(mocks.resetForRepoSwitch).toHaveBeenCalledTimes(1)
+    expect(mocks.rehydrateForRepo).toHaveBeenCalledWith('owner/new-repo')
+  })
+
+  it('大文字小文字だけ違うリポは別のキー＝リポ切替（今と同じ）', () => {
+    handleSettingsChange({ repoName: 'Owner/Repo' })
+
+    expect(mocks.resetForRepoSwitch).toHaveBeenCalledTimes(1)
+    expect(mocks.rehydrateForRepo).toHaveBeenCalledWith('Owner/Repo')
+  })
+
+  it('同期中のリポ切替は、保留する rehydrate にも保存キーを入れる', () => {
+    stores.isPulling.value = true
+    handleSettingsChange({ repoName: 'https://github.com/owner/new-repo' })
+
+    expect(appState.pendingRehydrateRepo).toBe('owner/new-repo')
+    expect(mocks.rehydrateForRepo).not.toHaveBeenCalled()
   })
 
   it('リポ切替では切替副作用（resetForRepoSwitch / repoChangePending）と URL クリアが揃って走る', () => {
@@ -386,5 +426,39 @@ describe('pushToGitHub はオプションを actions へ渡す (#321)', () => {
     const options = { unattended: true, autoMergeCount: 2 }
     await pushToGitHub(options)
     expect(mocks.pushToGitHub).toHaveBeenCalledWith(options)
+  })
+})
+
+describe('closeSettings: 入力中のリポ欄を、変更フラグを読む前に確定する（#378）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stores.settings.value = { token: 'token', repoName: 'owner/repo', branch: 'main' }
+    stores.isPulling.value = false
+    stores.isPushing.value = false
+    stores.isPushingBackground.value = false
+    appState.isPullCompleted = true
+    appState.isFirstPriorityFetched = true
+    appState.isArchiveLoading = false
+    appState.repoChangePending = false
+    appState.pendingRepoSync = false
+    appState.pendingRehydrateRepo = null
+    mocks.shouldQueueRepoSync.mockReturnValue(false)
+    mocks.rehydrateForRepo.mockResolvedValue(undefined)
+  })
+
+  it('入力中のまま閉じる → blur で確定 → handleCloseSettings が新リポの Pull を起動する', async () => {
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    // 本番の欄と同じ: blur で確定（handleSettingsChange）。設定の更新はモックなので、ストアにも反映する
+    input.addEventListener('blur', () => {
+      handleSettingsChange({ repoName: 'owner/new-repo' })
+      stores.settings.value = { ...stores.settings.value, repoName: 'owner/new-repo' }
+    })
+    input.focus()
+
+    await closeSettings()
+
+    expect(mocks.pullFromGitHub).toHaveBeenCalledTimes(1)
+    input.remove()
   })
 })

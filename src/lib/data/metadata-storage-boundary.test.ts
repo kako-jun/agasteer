@@ -8,6 +8,7 @@
  * - ログ出力（正常系で沈黙）
  * - notes/leaves の日本語・絵文字・サロゲートペアの往復
  */
+import { asRepoKeyForTest } from '../sync/sync-target'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import type { Metadata } from '../types'
@@ -239,7 +240,7 @@ describe('getPersistedMetadata/setPersistedMetadata: 未設定・同値分割・
       const current = JSON.parse(backing.get('agasteer')!)
       current.settings.repoName = repoKey
       backing.set('agasteer', JSON.stringify(current))
-      storage.syncRepoNameCache(repoKey)
+      storage.syncRepoNameCache(asRepoKeyForTest(repoKey))
     }
 
     const valueA: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 1 }

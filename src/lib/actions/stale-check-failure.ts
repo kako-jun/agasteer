@@ -5,7 +5,7 @@
 // 一致は stale-check-failure.parity.test.ts が旧送信側の出力との比較で固定している）。
 import type { Settings } from '../types'
 import type { RateLimitInfo } from '../api/github/rate-limit'
-import { validateGitHubSettings } from '../api/github/http'
+import { validateSyncSettings } from '../sync/sync-target'
 
 export interface StaleCheckFailureMessage {
   /** i18n キー（translateGitHubMessage に渡す） */
@@ -44,7 +44,7 @@ export function describeStaleCheckFailure(
     }
   }
   if (r.status === 'settings_invalid') {
-    const validation = validateGitHubSettings(settings)
+    const validation = validateSyncSettings(settings)
     return { messageKey: validation.errorKey || 'github.networkError', errorCode: 'E-1018' }
   }
   // HTTP 応答が返った失敗（401・403・404・5xx のすべて）: リポ取得 E-1002、ブランチ取得 E-1005

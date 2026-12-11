@@ -3,6 +3,7 @@
  * #332 F: initStoreEffects が、キャッシュの保存で記録する基準コミットの取得元を登録する。
  * 取得元はこのタブのメモリの lastKnownCommitSha。rehydrate 中は null（どのリポの値か確かでない）。
  */
+import { asRepoKeyForTest } from '../sync/sync-target'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
 
@@ -35,7 +36,7 @@ beforeEach(async () => {
   storage = await import('../data/storage')
   effects = await import('./persistence-effects.svelte')
   core = await import('./core-state.svelte')
-  await storage.setCurrentRepo(REPO)
+  await storage.setCurrentRepo(asRepoKeyForTest(REPO))
 })
 
 afterEach(() => {

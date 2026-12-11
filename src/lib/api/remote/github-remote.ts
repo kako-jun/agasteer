@@ -11,6 +11,7 @@
  */
 
 import type { Settings } from '../../types'
+import { getSyncTarget } from '../../sync/sync-target'
 import {
   GitHubProvider,
   createHostingProvider,
@@ -101,8 +102,9 @@ export class GithubRemote implements SyncRemote {
     return duringPush ? { ...rest, contentType: true } : rest
   }
 
+  /** API に渡す `owner/repo`。保存値が URL でも `owner/repo` に直す（#378） */
   private get repo(): string {
-    return this.settings.repoName
+    return getSyncTarget(this.settings).repoName
   }
 
   async getRepoInfo(options?: RemoteRequestOptions): Promise<RepoInfoResult> {

@@ -20,7 +20,7 @@
 
 ### Q: Is GitHub integration required?
 
-**A:** Yes, GitHub integration is required to create notes and leaves. Enter your repository name and token in the settings screen and perform a Pull to get started.
+**A:** Yes, GitHub integration is required to create notes and leaves. Enter your repository URL and token in the settings screen and perform a Pull to get started.
 
 ---
 
@@ -107,7 +107,7 @@ Check the following:
 
 1. Is the GitHub Token correct?
 2. Does the token have write access to your notes repository? (Contents: Read and write for a fine-grained token, or the `repo` scope for a classic token)
-3. Is the repository name in `owner/repo` format?
+3. Is the repository URL correct (`https://github.com/owner/repo`; the `owner/repo` form is also accepted)?
 4. Has the token expired?
 
 > **📎 If attachments fail**: Attachments are stored in a separate repository `{your-repo-name}-media`, which a minimal fine-grained token cannot auto-create, resulting in `HTTP 403`. For how to choose a token, see the [GitHub Integration Setup Guide](./github-setup.md#2-obtain-a-personal-access-token).
@@ -117,7 +117,7 @@ Check the following:
 Check the following:
 
 1. Is the GitHub Token correct?
-2. Is the repository name correct?
+2. Is the repository URL correct?
 3. Does the repository exist?
 
 A Pull succeeds only when everything from a single point in time (file list, metadata and every leaf) could be read. If only part of it could be read, the Pull is reported as an error instead of succeeding with empty or default data. The data saved on your device is kept, so wait a moment and Pull again.

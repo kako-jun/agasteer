@@ -669,7 +669,7 @@ App.svelteでleftView/rightViewに応じてHomeView, NoteView, EditorView, Previ
 **getter ベースの派生状態（core-state.svelte.ts）:**
 
 - rootNotes（ルート直下ノート、order順ソート）
-- githubConfigured（token/repoName 設定済みかどうか）
+- githubConfigured（`isSyncConfigured(settings)`。同期先が認識でき、そのトークンがある）
 
 **ワールドヘルパー（world-helpers.ts）:**
 

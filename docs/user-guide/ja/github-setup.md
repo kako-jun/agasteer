@@ -34,7 +34,7 @@ GitHubにログインし、右上の「+」ボタンから「New repository」�
 |  ②   | **Visibility**        | 「Private」を選択                 |
 |  ③   | **Create repository** | ボタンをクリック                  |
 
-作成したリポジトリ名（例: `memo`）をAgasteerの設定画面で入力します。
+作成したリポジトリのページの URL（例: `https://github.com/ユーザー名/memo`。`ユーザー名/memo` の形も可）をAgasteerの設定画面の「リポジトリの URL」に貼ります。
 
 ---
 
@@ -130,7 +130,7 @@ GitHubのAPIを使用するためのトークンを取得します。
 
 1. Agasteerの設定画面を開く
 2. 左側の「GitHub Token」にコピーしたトークンを入力
-3. 右側の「GitHub Repository」に `ユーザー名/リポジトリ名` を入力（例: `kako-jun/memo`）
+3. 右側の「リポジトリの URL」に、リポジトリのページの URL を貼る（例: `https://github.com/kako-jun/memo`。`kako-jun/memo` の形も使えます）
 4. 「テスト接続」ボタンで接続確認
 
 設定が正しければ、ノートがGitHubと同期されます。
@@ -172,7 +172,7 @@ GitHubのAPIを使用するためのトークンを取得します。
 
 ### "Not Found" エラー
 
-- リポジトリ名が `ユーザー名/リポジトリ名` の形式になっているか確認
+- リポジトリの URL が `https://github.com/ユーザー名/リポジトリ名` の形式になっているか確認
 - トークンに正しいリポジトリへのアクセス権限があるか確認
 
 ### トークンを忘れた場合

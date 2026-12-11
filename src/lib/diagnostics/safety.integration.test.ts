@@ -8,6 +8,7 @@
  * 保存された全値が型制約（hex / null / 整数 / bool / ISO / enum）を満たすことを確認する。
  * git.test.ts と同じ hoisted モックで UI/ストア側だけを差し替え、診断層は実物を使う。
  */
+import { asRepoKeyForTest } from '../sync/sync-target'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
 
@@ -215,7 +216,16 @@ const SECRET_TOKEN = 'ghp_SECRET'
 const SECRET_REPO = 'secret/repo'
 const SECRET_TITLE = 'SECRET_TITLE'
 const SECRET_PATH = 'notes/SECRET.md'
-const SECRETS = [SECRET_TOKEN, 'SECRET', 'secret/repo', SECRET_TITLE, SECRET_PATH, 'SECRET_USER']
+const SECRETS = [
+  SECRET_TOKEN,
+  'SECRET',
+  'secret/repo',
+  SECRET_TITLE,
+  SECRET_PATH,
+  'SECRET_USER',
+  'glpat-SECRET',
+  'github.com/secret',
+]
 
 const H = (c: string) => c.repeat(40)
 
@@ -420,6 +430,27 @@ describe('診断ログの安全性（統合）', () => {
     })
   })
 
+  it('Push 成功: 保存値が URL・GitLab のトークンが設定されていても、URL・トークンが診断に残らない（#378）', async () => {
+    stores.settings.value = {
+      token: SECRET_TOKEN,
+      gitlabToken: 'glpat-SECRET',
+      repoName: 'https://github.com/secret/repo',
+      branch: 'main',
+    } as any
+    installGithubFetch()
+    const { pushAllWithTreeAPI } = await import('../api/github')
+    mocks.executePush.mockImplementation(async () => {
+      const r = await pushAllWithTreeAPI(
+        stores.leaves.value as any,
+        stores.notes.value as any,
+        stores.settings.value as any
+      )
+      return { ...r, variant: r.success ? 'success' : 'error' }
+    })
+    await pushToGitHub()
+    await assertSafe(['push-success', 'ref-verify'])
+  })
+
   it('Push 成功: ref 読み直しが token 風の値を返しても保存されない', async () => {
     installGithubFetch({ refAfterPatch: SECRET_TOKEN })
     const { pushAllWithTreeAPI } = await import('../api/github')
@@ -622,7 +653,7 @@ describe('診断ログの安全性（統合）', () => {
     const { lastKnownCommitSha } =
       await vi.importActual<typeof import('../stores/stores.svelte')>('../stores/stores.svelte')
     lastKnownCommitSha.value = H('e')
-    await rehydrateForRepo(SECRET_REPO)
+    await rehydrateForRepo(asRepoKeyForTest(SECRET_REPO))
     const entries = await assertSafe(['rehydrate-sha'])
     expect(entries.find((e) => e.kind === 'rehydrate-sha')!.data.oldSha).toBe(H('e'))
   })

@@ -470,6 +470,8 @@ Issue・PR（`gh issue list --state all`、`gh pr list --state all`）とコー�
 
 **PR 5（#377）との関係**: `SyncRemote` への移し替えは、このゴールデンが**無変更**で通ることを合格基準にした（`git diff origin/main...HEAD -- '*__golden__*'` が空）。`fake-remote/` と `scenarios*.ts` も無変更。
 
+**PR 6a（#378）との関係**: 保存値（`settings.repoName`）の形を 3 つにして同じゴールデンと比べる（`sync-golden.test.ts` の `REPO_FORMS`＝`owner/repo`・`https://github.com/owner/repo`・`http://GitHub.com/owner/repo.git/`）。どれも同じ `__golden__` に 1 バイトも違わず一致する（GitHub への通信は保存値の形に依存しない）。`Device.create` は、手元の保存キーを `getSyncTarget({ repoName }).key` から作る（本番の起動と同じ）。`__golden__` と `fake-remote/` のシナリオの期待値は無変更。保存キーの読みの互換は `src/lib/data/sync-target-keys.dom.test.ts`、判別の全行は `src/lib/sync/sync-target.test.ts`。
+
 **ゴールデンの内容**: 手順（step）ごとの全リクエスト（通し番号・端末・メソッド・URL・ヘッダ・`cache`・本文・応答ステータス・注入した故障）、トースト・ダイアログ（キーと選択）、最後の偽リモートの状態（ブランチ先頭・履歴・ファイルの SHA・操作ごとの呼び出し数）と各端末の状態。時刻（`?t=`・コミット日時・`updatedAt`）と乱数は固定して全部を比べている（比較から外していない）。
 
 **実行**: `npx vitest run src/lib/api/__tests__/fake-remote/`。ゴールデンが 1 バイトでも違えば落ちる。意図して GitHub の挙動を変える PR だけ、`-u` で書き直し、差分をレビューで見せる。ゴールデンは `.prettierignore` に入れてある（整形で崩さない）。

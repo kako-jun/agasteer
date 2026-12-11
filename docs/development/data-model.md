@@ -10,23 +10,23 @@ Agasteerのデータモデル、型定義、状態管理について説明しま
 
 ユーザー設定を保持。
 
-| フィールド               | 型        | 説明                                                     |
-| ------------------------ | --------- | -------------------------------------------------------- |
-| token                    | string    | GitHub Personal Access Token                             |
-| repoName                 | string    | "owner/repo"形式                                         |
-| repoHistory              | string[]? | 過去に接続したリポジトリのリスト（ドロップダウン切替用） |
-| theme                    | ThemeType | テーマ名                                                 |
-| toolName                 | string    | アプリケーション名（タブタイトル）                       |
-| locale                   | Locale    | 言語（'ja' / 'en'）                                      |
-| linedMode                | boolean   | 罫線エディタモード                                       |
-| vimMode                  | boolean   | Vimモード                                                |
-| hasCustomFont            | boolean   | カスタムフォント適用フラグ                               |
-| hasCustomBackgroundLeft  | boolean   | 左ペイン背景画像適用フラグ                               |
-| hasCustomBackgroundRight | boolean   | 右ペイン背景画像適用フラグ                               |
-| backgroundOpacityLeft    | number    | 左ペイン背景画像透明度                                   |
-| backgroundOpacityRight   | number    | 右ペイン背景画像透明度                                   |
-| autoPushIntervalSec      | number?   | 自動Pushの間隔（秒。15〜600、既定42。端末ごと。#346）    |
-| remoteCheckIntervalMin   | number?   | リモート確認の間隔（分。1〜60、既定5。端末ごと。#346）   |
+| フィールド               | 型        | 説明                                                                                                                              |
+| ------------------------ | --------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| token                    | string    | GitHub Personal Access Token                                                                                                      |
+| repoName                 | string    | 同期先の保存値。`owner/repo`（旧形式）か URL。判別・キー・API のパスは `getSyncTarget(settings)`（`sync/sync-target.ts`）から取る |
+| repoHistory              | string[]? | 過去に接続したリポジトリのリスト（ドロップダウン切替用）                                                                          |
+| theme                    | ThemeType | テーマ名                                                                                                                          |
+| toolName                 | string    | アプリケーション名（タブタイトル）                                                                                                |
+| locale                   | Locale    | 言語（'ja' / 'en'）                                                                                                               |
+| linedMode                | boolean   | 罫線エディタモード                                                                                                                |
+| vimMode                  | boolean   | Vimモード                                                                                                                         |
+| hasCustomFont            | boolean   | カスタムフォント適用フラグ                                                                                                        |
+| hasCustomBackgroundLeft  | boolean   | 左ペイン背景画像適用フラグ                                                                                                        |
+| hasCustomBackgroundRight | boolean   | 右ペイン背景画像適用フラグ                                                                                                        |
+| backgroundOpacityLeft    | number    | 左ペイン背景画像透明度                                                                                                            |
+| backgroundOpacityRight   | number    | 右ペイン背景画像透明度                                                                                                            |
+| autoPushIntervalSec      | number?   | 自動Pushの間隔（秒。15〜600、既定42。端末ごと。#346）                                                                             |
+| remoteCheckIntervalMin   | number?   | リモート確認の間隔（分。1〜60、既定5。端末ごと。#346）                                                                            |
 
 **注意**: コミット時のユーザー名とメールアドレスは固定値（`agasteer` / `agasteer@example.com`）を使用します。
 
@@ -139,10 +139,10 @@ Agasteerは、Svelte 5の`$state()`と`$derived()` runeを使用して状態を�
 
 #### 派生ストア
 
-| ストア名         | 説明                                    |
-| ---------------- | --------------------------------------- |
-| rootNotes        | parentIdがないノート（order順でソート） |
-| githubConfigured | tokenとrepoNameが設定されているか       |
+| ストア名         | 説明                                                                 |
+| ---------------- | -------------------------------------------------------------------- |
+| rootNotes        | parentIdがないノート（order順でソート）                              |
+| githubConfigured | `isSyncConfigured(settings)`（同期先が認識でき、そのトークンがある） |
 
 **削除された派生ストア:**
 

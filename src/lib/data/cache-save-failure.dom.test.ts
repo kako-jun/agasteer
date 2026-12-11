@@ -3,6 +3,7 @@
  * #321: キャッシュ（IndexedDB）の保存に失敗すると、中身が古いまま最後の同期コミットだけが進みうる。
  * 再起動後に、保存できなかった分を「手元で削除」と扱わないよう、失敗を localStorage に記録する。
  */
+import { asRepoKeyForTest } from '../sync/sync-target'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 
@@ -59,7 +60,7 @@ function failWrites(storeName: string): void {
   })
 }
 
-const record = () => storage.getPersistedCacheState(REPO)
+const record = () => storage.getPersistedCacheState(asRepoKeyForTest(REPO))
 
 beforeEach(async () => {
   localStorage.clear()
@@ -85,7 +86,7 @@ describe.each(SAVES)('%sの保存の失敗', (_label, storeName, save) => {
     '%sキャッシュは cacheBroken を立て、pulledOnce は変えず、失敗は呼び出し元へ返す',
     async (_l, before, after) => {
       seed(before)
-      await storage.setCurrentRepo(REPO)
+      await storage.setCurrentRepo(asRepoKeyForTest(REPO))
       failWrites(storeName)
       await expect(save(storage)).rejects.toBeTruthy()
       expect(record()).toEqual(after)
@@ -94,7 +95,7 @@ describe.each(SAVES)('%sの保存の失敗', (_label, storeName, save) => {
 
   it('成功した保存は記録に触れない（下ろすのは全件を保存し直せたとき）', async () => {
     seed(BROKEN)
-    await storage.setCurrentRepo(REPO)
+    await storage.setCurrentRepo(asRepoKeyForTest(REPO))
     await save(storage)
     expect(record()).toEqual(BROKEN)
   })
@@ -103,11 +104,11 @@ describe.each(SAVES)('%sの保存の失敗', (_label, storeName, save) => {
 describe('記録するリポと、記録の書き込みの失敗', () => {
   it('設定のリポ名が先に切り替わっていても、開いている DB のリポに記録する', async () => {
     seed(COMPLETE, 'o/other')
-    await storage.setCurrentRepo(REPO)
+    await storage.setCurrentRepo(asRepoKeyForTest(REPO))
     failWrites('leaves')
     await expect(storage.saveLeaves([leaf])).rejects.toBeTruthy()
     expect(record()).toEqual(BROKEN)
-    expect(storage.getPersistedCacheState('o/other')).toEqual(UNKNOWN)
+    expect(storage.getPersistedCacheState(asRepoKeyForTest('o/other'))).toEqual(UNKNOWN)
   })
 
   /** localStorage が満杯: 保存済みより長い値は書けず、同じか短い値は書ける */
@@ -133,8 +134,8 @@ describe('記録するリポと、記録の書き込みの失敗', () => {
     async (_label, before, after) => {
       seed(before)
       // アプリが一度書いた形（既定値を含む）にしてから満杯にする
-      storage.setPersistedCacheBroken(REPO, false)
-      await storage.setCurrentRepo(REPO)
+      storage.setPersistedCacheBroken(asRepoKeyForTest(REPO), false)
+      await storage.setCurrentRepo(asRepoKeyForTest(REPO))
       failWrites('leaves')
       fillLocalStorage()
       await expect(storage.saveLeaves([leaf])).rejects.toBeTruthy()
@@ -145,7 +146,7 @@ describe('記録するリポと、記録の書き込みの失敗', () => {
   it('キーがまだ無いキャッシュは満杯だと書けないが、保存の失敗はそのまま返り、記録なしのまま', async () => {
     seed()
     storage.setPersistedDirtyFlag(true)
-    await storage.setCurrentRepo(REPO)
+    await storage.setCurrentRepo(asRepoKeyForTest(REPO))
     failWrites('leaves')
     fillLocalStorage()
     await expect(storage.saveLeaves([leaf])).rejects.toBeTruthy()

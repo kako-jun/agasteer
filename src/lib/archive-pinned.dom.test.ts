@@ -7,6 +7,7 @@
  * - リポ切替が保留される間（設定が新リポで、開いている DB が旧リポ）は、別リポのキャッシュを読まない
  * - 切替→戻る→開く で、キャッシュの内容が巻き戻らない
  */
+import { asRepoKeyForTest } from './sync/sync-target'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
 
@@ -119,7 +120,7 @@ afterEach(() => {
 describe('アーカイブを開く: 端末のキャッシュ', () => {
   it('キャッシュがあれば、それを使い、通信しない（最新は次の Pull で入る）', async () => {
     useRepo(A, 'sha-1')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     await m.storage.saveArchiveNotes([noteMoved] as never)
     await m.storage.saveArchiveLeaves([leafMoved] as never)
 
@@ -134,7 +135,7 @@ describe('アーカイブを開く: 端末のキャッシュ', () => {
 
   it('未 Push の移動 → 再起動 → 開く: 移動先がキャッシュから出てくる（リモートの内容で上書きしない）', async () => {
     useRepo(A, 'sha-1')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     // リモートのアーカイブ（最後に同期したコミット）には移動したものが無い
     stubGitHub({ 'sha-1': { 'Other/Old.md': 'old' } })
     // 移動の保存（move.ts の saveArchiveCache 相当）
@@ -145,7 +146,7 @@ describe('アーカイブを開く: 端末のキャッシュ', () => {
     // 再起動（モジュールを読み直す。IndexedDB は残る）
     await boot()
     useRepo(A, 'sha-1')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     expect(await m.load.loadArchiveIntoStores()).toBe(true)
 
     expect(calls).toEqual([])
@@ -160,7 +161,7 @@ describe('アーカイブを開く: キャッシュが無い', () => {
       'sha-2': { 'Old/Done.md': 'newer, not synced here' },
     })
     useRepo(A, 'sha-1')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
 
     expect(await m.load.loadArchiveIntoStores()).toBe(true)
 
@@ -176,7 +177,7 @@ describe('アーカイブを開く: キャッシュが無い', () => {
 
   it('読めなければロードしない。失敗を知らせ、何も保存しない（キャッシュへ黙って戻らない）', async () => {
     useRepo(A, 'sha-1')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     stubGitHub({}, true)
 
     expect(await m.load.loadArchiveIntoStores()).toBe(false)
@@ -195,7 +196,7 @@ describe('アーカイブを開く: キャッシュが無い', () => {
       String(u).includes('B.md') ? new Response('{}', { status: 500 }) : base(u)
     )
     useRepo(A, 'sha-1')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
 
     expect(await m.load.loadArchiveIntoStores()).toBe(false)
     expect(m.stores.isArchiveLoaded.value).toBe(false)
@@ -204,7 +205,7 @@ describe('アーカイブを開く: キャッシュが無い', () => {
 
   it('最後に同期したコミットが無い: 同期が完了した空のリポジトリなら空のアーカイブ（通信しない）', async () => {
     useRepo(A, null)
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     appState.isPullCompleted = true
 
     expect(await m.load.loadArchiveIntoStores()).toBe(true)
@@ -215,7 +216,7 @@ describe('アーカイブを開く: キャッシュが無い', () => {
 
   it('最後に同期したコミットが無く、同期が完了していなければ失敗（空として開かない）', async () => {
     useRepo(A, null)
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     appState.isPullCompleted = false
 
     expect(await m.load.loadArchiveIntoStores()).toBe(false)
@@ -226,7 +227,7 @@ describe('アーカイブを開く: キャッシュが無い', () => {
   it('読んでいる間にリポが切り替わったら、結果を載せず・保存しない', async () => {
     stubGitHub({ 'sha-1': { 'Old/Done.md': 'x' } })
     useRepo(A, 'sha-1')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     const base = globalThis.fetch as unknown as (u: string) => Promise<Response>
     vi.stubGlobal('fetch', async (u: string) => {
       if (String(u).includes('/contents/'))
@@ -246,7 +247,7 @@ describe('アーカイブを開く: キャッシュが無い', () => {
 describe('リポ切替とアーカイブのキャッシュ（別リポが混ざらない）', () => {
   it('リポ切替が保留される間（設定は新リポ、DB は旧リポ）は、旧リポのキャッシュを読まない', async () => {
     useRepo(A, 'sha-1')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     await m.storage.saveArchiveNotes([noteMoved] as never)
     await m.storage.saveArchiveLeaves([leafMoved] as never)
     // 設定だけが B になった（rehydrate が保留されている）
@@ -262,7 +263,7 @@ describe('リポ切替とアーカイブのキャッシュ（別リポが混ざ�
 
   it('保留中（pendingRehydrateRepo）も読まない', async () => {
     useRepo(A, 'sha-1')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     await m.storage.saveArchiveLeaves([leafMoved] as never)
     appState.pendingRehydrateRepo = B
 
@@ -274,21 +275,21 @@ describe('リポ切替とアーカイブのキャッシュ（別リポが混ざ�
     // A: 未 Push の移動がある。リモートの A のアーカイブは別の内容
     stubGitHub({ 'sha-a': { 'Remote/Only.md': 'remote A' }, 'sha-b': { 'B/Own.md': 'remote B' } })
     useRepo(A, 'sha-a')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     await m.storage.saveArchiveNotes([noteMoved] as never)
     await m.storage.saveArchiveLeaves([leafMoved] as never)
     expect(await m.load.loadArchiveIntoStores()).toBe(true)
 
     // B へ切替（メモリのリセット → rehydrate）。B を開く: B のキャッシュは無いので B のコミットで読む
     m.stores.resetForRepoSwitch()
-    await m.storage.setCurrentRepo(B)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(B))
     useRepo(B, 'sha-b')
     expect(await m.load.loadArchiveIntoStores()).toBe(true)
     expect(m.stores.archiveLeaves.value.map((l) => l.content)).toEqual(['remote B'])
 
     // A へ戻る: A のキャッシュ（未 Push の移動）は消えておらず、B の内容も混ざらない。通信しない
     m.stores.resetForRepoSwitch()
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     useRepo(A, 'sha-a')
     calls.length = 0
     expect(await m.load.loadArchiveIntoStores()).toBe(true)
@@ -300,7 +301,7 @@ describe('リポ切替とアーカイブのキャッシュ（別リポが混ざ�
 describe('読んでいる間の設定の変化（#332 D）', () => {
   it('読み始めたリポのキャッシュでも、読む間に設定のリポが変わったら捨てる', async () => {
     useRepo(A, 'sha-1')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     await m.storage.saveArchiveLeaves([leafMoved] as never)
     const { readArchiveCache } = await import('./archive-cache')
 
@@ -313,7 +314,7 @@ describe('読んでいる間の設定の変化（#332 D）', () => {
 
   it('設定が元のリポへ戻っていても（A→B→A）、rehydrate の保留中は読まない', async () => {
     useRepo(A, 'sha-1')
-    await m.storage.setCurrentRepo(A)
+    await m.storage.setCurrentRepo(asRepoKeyForTest(A))
     await m.storage.saveArchiveLeaves([leafMoved] as never)
     appState.pendingRehydrateRepo = A
     const { readArchiveCache } = await import('./archive-cache')

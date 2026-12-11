@@ -17,6 +17,7 @@
  * 注意: `pushStart()` は呼ぶたびに `enter()` するので、先に始めた端末の Push が後から IndexedDB・
  * localStorage に書くと、あとから `enter()` した端末のほうへ入りうる（test-matrix §5.4 の既知の限界①）。
  */
+import { getSyncTarget, type RepoKey } from '../../../sync/sync-target'
 import { IDBFactory } from 'fake-indexeddb'
 import { vi } from 'vitest'
 import type { Leaf, Note } from '../../../types'
@@ -63,7 +64,7 @@ export class Device {
     readonly name: string,
     readonly token: string,
     readonly world: World,
-    /** `settings.repoName` に入れる値（`owner/repo` か、将来は URL） */
+    /** `settings.repoName` に入れる保存値（`owner/repo` か URL） */
     readonly repoName: string
   ) {}
 
@@ -109,7 +110,8 @@ export class Device {
         }
       ) as never
     )
-    await d.mods.data.setCurrentRepo(repoName)
+    // 保存値が URL でも、手元の保存キーは getSyncTarget の key（`owner/repo`）。本番の起動と同じ
+    await d.mods.data.setCurrentRepo(getSyncTarget({ repoName }).key as RepoKey)
     stores.settings.value = { ...stores.settings.value, token, repoName }
     // トークンは保存しない（保存すると非同期の暗号化が後から localStorage に書き込み、端末の切り替えやテスト終了と競合する。
     // 端末はトークンをストアから使う）。リポ名の控えが空にならないことだけが目的

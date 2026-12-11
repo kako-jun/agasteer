@@ -15,6 +15,7 @@
  * ロードの Promise をデデュープする（archiveLoadInFlight）。
  */
 
+import { getSyncTarget } from './sync/sync-target'
 import { get } from 'svelte/store'
 import {
   archiveNotes,
@@ -67,8 +68,8 @@ export async function loadArchiveIntoStores(logContext?: ArchiveLoadLogContext):
   }
   // 読み込みを始めたリポ。読んでいる間にリポ切替が保留されたら、結果を捨てる
   // （別リポの内容をストアに載せない。ロード中のリポ切替は rehydrate が保留される）
-  const repoName = settings.value.repoName
-  const switched = () => settings.value.repoName !== repoName
+  const repoKey = getSyncTarget(settings.value).key
+  const switched = () => getSyncTarget(settings.value).key !== repoKey
 
   // 端末のキャッシュ（通信しない）。IndexedDB の読み出しの例外は呼び出し元へ伝播させる
   // （isRestoringFromUrl 等の後始末は呼び出し元の try/finally が担う。#307・#314）

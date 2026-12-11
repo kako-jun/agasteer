@@ -4,6 +4,7 @@
  * 未 Push のアーカイブ移動はキャッシュにしか残らないので、切替で消えると失われる。
  * キャッシュはリポごとの DB に分かれているので、別リポの内容が混ざることもない。
  */
+import { asRepoKeyForTest } from '../sync/sync-target'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
 
@@ -49,7 +50,7 @@ afterEach(() => {
 
 describe('リポ切替とアーカイブのキャッシュ', () => {
   it('メモリ上のアーカイブはリセットする', async () => {
-    await storage.setCurrentRepo(A)
+    await storage.setCurrentRepo(asRepoKeyForTest(A))
     core.archiveNotes.value = [noteA] as never
     core.archiveLeaves.value = [leafA] as never
     core.isArchiveLoaded.value = true
@@ -61,20 +62,20 @@ describe('リポ切替とアーカイブのキャッシュ', () => {
   })
 
   it('切替（旧リポの DB が開いている間にリセット）→ 戻ると、旧リポのキャッシュが残っている', async () => {
-    await storage.setCurrentRepo(A)
+    await storage.setCurrentRepo(asRepoKeyForTest(A))
     await storage.saveArchiveNotes([noteA] as never)
     await storage.saveArchiveLeaves([leafA] as never)
 
     reset.resetForRepoSwitch() // handleSettingsChange: updateSettings と rehydrate より前
     await flush() // rehydrate（setCurrentRepo）が始まる前に、旧リポの DB への書き込みは済んでいる
-    await storage.setCurrentRepo(B)
-    await storage.setCurrentRepo(A)
+    await storage.setCurrentRepo(asRepoKeyForTest(B))
+    await storage.setCurrentRepo(asRepoKeyForTest(A))
 
     expect(await cache()).toEqual({ notes: ['na'], leaves: ['la'] })
   })
 
   it('Pull 失敗後のリセット（新リポの DB が開いている）でも、新リポのキャッシュは残る', async () => {
-    await storage.setCurrentRepo(B)
+    await storage.setCurrentRepo(asRepoKeyForTest(B))
     await storage.saveArchiveNotes([noteB] as never)
     await storage.saveArchiveLeaves([leafB] as never)
 
@@ -85,21 +86,21 @@ describe('リポ切替とアーカイブのキャッシュ', () => {
   })
 
   it('キャッシュはリポごとに分かれ、別リポの内容は混ざらない', async () => {
-    await storage.setCurrentRepo(A)
+    await storage.setCurrentRepo(asRepoKeyForTest(A))
     await storage.saveArchiveNotes([noteA] as never)
     await storage.saveArchiveLeaves([leafA] as never)
     reset.resetForRepoSwitch()
     await flush()
-    await storage.setCurrentRepo(B)
+    await storage.setCurrentRepo(asRepoKeyForTest(B))
     expect(await cache()).toEqual({ notes: [], leaves: [] })
 
     await storage.saveArchiveNotes([noteB] as never)
     await storage.saveArchiveLeaves([leafB] as never)
     reset.resetForRepoSwitch()
     await flush()
-    await storage.setCurrentRepo(A)
+    await storage.setCurrentRepo(asRepoKeyForTest(A))
     expect(await cache()).toEqual({ notes: ['na'], leaves: ['la'] })
-    await storage.setCurrentRepo(B)
+    await storage.setCurrentRepo(asRepoKeyForTest(B))
     expect(await cache()).toEqual({ notes: ['nb'], leaves: ['lb'] })
   })
 })

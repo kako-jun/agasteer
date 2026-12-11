@@ -97,6 +97,7 @@ import { resolveConflict, isResolvingConflict } from './actions/conflict-resolve
 import type { PushToGitHubOptions } from './actions/git'
 import { PUSH_HANG_THRESHOLD_MS, RESUME_RETRY_BACKOFFS_MS } from './sync/constants'
 import { runResumeStaleCheckRetry } from './sync/resume-retry'
+import { getSyncTarget, isSyncConfigured, type RepoKey } from './sync/sync-target'
 import type { ApplyStaleResultOutcome } from './stores/stale-checker.svelte'
 import { initI18n, _ } from './i18n'
 import { waitForSwCheck } from '../main'
@@ -214,7 +215,7 @@ let _pendingRepoSync = $state(false)
 let _repoChangePending = $state(false)
 // 他同期（pull/push/archive load）実行中に設定された新リポ名。同期完了後に
 // rehydrateForRepo を走らせてから pull を開始するため、ここで待機させる。
-let _pendingRehydrateRepo = $state<string | null>(null)
+let _pendingRehydrateRepo = $state<RepoKey | null>(null)
 // #204/#205: visibility 復帰時に「Push 中ハング」を検出して isPushing を強制解除した場合に立つフラグ。
 // 直後の stale check で push-hang の競合解決（resolveConflict）を行うために使う（1 度だけ消費）。
 let _pushHangRecovered = $state(false)
@@ -404,7 +405,7 @@ export const appState = {
   get pendingRehydrateRepo() {
     return _pendingRehydrateRepo
   },
-  set pendingRehydrateRepo(v: string | null) {
+  set pendingRehydrateRepo(v: RepoKey | null) {
     _pendingRehydrateRepo = v
   },
   get pushHangRecovered() {
@@ -753,16 +754,18 @@ export function initApp(deps: InitAppDeps): () => void {
   ;(async () => {
     const loadedSettings = await loadSettings()
     Object.assign(settings.value, loadedSettings)
-    // Object.assign は saveStorageData を経由しないため、cachedRepoName を明示同期する
-    syncRepoNameCache(loadedSettings.repoName)
+    // Object.assign は saveStorageData を経由しないため、保存キーのキャッシュを明示同期する
+    // （URL の保存値をそのまま渡さず、getSyncTarget の key を渡す。#378）
+    const loadedRepoKey = getSyncTarget(loadedSettings).key
+    syncRepoNameCache(loadedRepoKey)
 
     // #131: 設定済みのリポがあれば per-repo DB を先にオープン（以降の loadNotes/loadLeaves 等が使う）
     // 遅延オープンにするとホーム画面の初期表示でノート/リーフ一覧を出す前に
     // setCurrentRepo 完了を待つことになり、UI 表示がブロックされる。設定画面を
     // 開く前にキャッシュから一覧を描画したいので eager open を維持する。
-    if (loadedSettings.repoName) {
+    if (loadedRepoKey) {
       try {
-        await setCurrentRepo(loadedSettings.repoName)
+        await setCurrentRepo(loadedRepoKey)
       } catch (error) {
         console.error('Failed to open per-repo DB on startup:', error)
       }
@@ -834,7 +837,7 @@ export function initApp(deps: InitAppDeps): () => void {
     await waitForSwCheck
 
     // GitHub設定チェック
-    const isConfigured = loadedSettings.token && loadedSettings.repoName
+    const isConfigured = isSyncConfigured(loadedSettings)
     if (isConfigured) {
       // #158: IndexedDB / localStorage に保持したキャッシュをロードする。
       // notes / leaves は IndexedDB、metadata も IndexedDB（#295: agasteer/metadata DB）、
@@ -845,7 +848,7 @@ export function initApp(deps: InitAppDeps): () => void {
         return {
           wasDirty: getPersistedDirtyFlag(),
           // 記録は内容より先に読む（読み込み中の他のタブの Pull の成功を、古い内容に適用しない）
-          ...getPersistedCacheState(settings.value.repoName),
+          ...getPersistedCacheState(getSyncTarget(settings.value).key),
           notes: await loadNotes(),
           leaves: await loadLeaves(),
           metadata: await getPersistedMetadata(),

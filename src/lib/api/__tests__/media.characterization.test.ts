@@ -244,6 +244,33 @@ describe('uploadMedia', () => {
     expect(mediaStore.fns.putPendingMedia).not.toHaveBeenCalled()
   })
 
+  // #378: 設定済みの判定は getSyncTarget（GitHub と認識できる値）に集約した。
+  // 3 段以上・末尾 / ・.git・GitLab の URL（PR 11 まで未対応）は、今までは API が 404 になるだけだったが、未設定になる
+  it('認識できない repoName（3 段以上・末尾 /・.git・未対応の同期先）は not_configured を返す（#378）', async () => {
+    const media = await loadMedia()
+    for (const repoName of [
+      'owner/repo/extra',
+      'owner/repo/',
+      'owner/repo.git',
+      'https://gitlab.com/group/project',
+    ]) {
+      const res = await media.uploadMedia(makeFile('a.png', 'x'), makeSettings({ repoName }))
+      expect(res, repoName).toEqual({ ok: false, errorKind: 'not_configured' })
+    }
+    expect(mock.calls).toHaveLength(0)
+    expect(mediaStore.fns.putPendingMedia).not.toHaveBeenCalled()
+  })
+
+  it('保存値が URL でも、メディアのリポ名は owner/repo-media になる（#378）', async () => {
+    const media = await loadMedia()
+    const res = await media.uploadMedia(
+      makeFile('a.png', 'x'),
+      makeSettings({ repoName: 'https://github.com/owner/repo.git' })
+    )
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.url).toContain('/owner/repo-media/')
+  })
+
   it('ホワイトリスト外の形式（.exe）は format_not_allowed で fetch/IDB に触れない', async () => {
     const media = await loadMedia()
     const res = await media.uploadMedia(makeFile('virus.exe', 'x'), makeSettings())

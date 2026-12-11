@@ -21,6 +21,7 @@
  * タブへ通知するので、Web Locks がない環境でも開いているタブは読み直す。
  */
 
+import { getSyncTarget } from '../sync/sync-target'
 import type { Leaf } from '../types'
 import { OFFLINE_LEAF_ID, getOfflineLeafInitialContent } from '../utils/offline'
 import { OFFLINE_DB_STORE, openOfflineDb, notifyOfflineChanged } from './offline-storage'
@@ -104,11 +105,16 @@ function transactionDone(tx: IDBTransaction): Promise<void> {
 function knownRepoNames(): string[] {
   try {
     const data = JSON.parse(localStorage.getItem('agasteer') ?? '{}')
+    // 保存値は URL かもしれないので、旧 DB 名を作る前に保存キー（GitHub は `owner/repo`）に直す。
+    // 認識できない値・既にキーのもの（byRepo の添え字）は生の値のまま（#378。設計書 §2.3）
+    const toKey = (value: string): string => getSyncTarget({ repoName: value }).key ?? value
     return [
       data.settings?.repoName,
       ...(data.settings?.repoHistory ?? []),
       ...Object.keys(data.byRepo ?? {}),
-    ].filter((repo): repo is string => typeof repo === 'string' && repo !== '')
+    ]
+      .filter((repo): repo is string => typeof repo === 'string' && repo !== '')
+      .map(toKey)
   } catch (error) {
     console.warn('Failed to read known repository names:', error)
     return []
