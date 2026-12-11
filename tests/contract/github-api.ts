@@ -85,12 +85,21 @@ export function makeBranchName(now: Date = new Date()): string {
   return `contract-${stamp}-${rand}`
 }
 
-/** `contract-` で始まるブランチの一覧（名前のみ。最大 100 件） */
+/** `contract-` で始まるブランチの一覧（名前のみ。100 件ずつ、尽きるまでページを進める） */
 export async function listContractBranches(token: string, repo: string): Promise<string[]> {
-  const res = await call(token, 'GET', `/repos/${repo}/git/matching-refs/heads/contract-`)
-  if (!res.ok) return []
-  const refs = (await res.json()) as { ref: string }[]
-  return refs.map((r) => r.ref.replace(/^refs\/heads\//, ''))
+  const names: string[] = []
+  for (let page = 1; page <= 50; page++) {
+    const res = await call(
+      token,
+      'GET',
+      `/repos/${repo}/git/matching-refs/heads/contract-?per_page=100&page=${page}`
+    )
+    if (!res.ok) break
+    const refs = (await res.json()) as { ref: string }[]
+    names.push(...refs.map((r) => r.ref.replace(/^refs\/heads\//, '')))
+    if (refs.length < 100) break
+  }
+  return names
 }
 
 /** ブランチ名 contract-<yyyymmddThhmmssZ>-<乱数> から作成時刻を読む。読めなければ null */

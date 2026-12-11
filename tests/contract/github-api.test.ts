@@ -13,7 +13,9 @@ function stubFetch(branches: string[], defaultBranch: string) {
       return new Response(JSON.stringify({ default_branch: defaultBranch }), { status: 200 })
     }
     if (method === 'GET' && u.includes('/git/matching-refs/heads/contract-')) {
-      return new Response(JSON.stringify(branches.map((b) => ({ ref: `refs/heads/${b}` }))), {
+      const page = Number(new URL(u).searchParams.get('page') ?? '1')
+      const slice = branches.slice((page - 1) * 100, page * 100)
+      return new Response(JSON.stringify(slice.map((b) => ({ ref: `refs/heads/${b}` }))), {
         status: 200,
       })
     }
@@ -49,6 +51,14 @@ describe('sweepStaleContractBranches', () => {
     const deleted = stubFetch(['main', 'feature-old', 'xcontract-20200101T000000Z-abc'], 'main')
     await sweepStaleContractBranches('t', 'o/r')
     expect(deleted).toEqual([])
+  })
+
+  it('100 件を超えるブランチ（2 ページ）でも 2 ページ目の古いものを消す', async () => {
+    const fresh = Array.from({ length: 100 }, (_, i) => makeBranchName(new Date(Date.now() - i)))
+    const old = makeBranchName(new Date(Date.now() - 72 * HOUR))
+    const deleted = stubFetch([...fresh, old, 'main'], 'main')
+    await sweepStaleContractBranches('t', 'o/r')
+    expect(deleted).toEqual([old])
   })
 
   it('makeBranchName の時刻を branchCreatedAt が読み戻せる', () => {

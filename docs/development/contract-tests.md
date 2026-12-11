@@ -57,13 +57,15 @@ rm -f "$XDG_RUNTIME_DIR/agasteer-contract-gh-token"
 
 アプリは常に既定ブランチへ書くので、契約テストは実行ごとに既定ブランチから `contract-<日時>-<乱数>` を作り、そこへ向けて流し、終わりに `afterAll` で消します。**既定ブランチへ書いていないことは、テストの中で確かめます**（実行前の先頭 SHA を記録し、T71 の最後と終了時に同じであることを `expect`。変わっていれば失敗。ブランチ削除は必ず実行）。実行の開始時に、24 時間より古い `contract-*` ブランチ（中断で残ったもの）も消します（`contract-` で始まるものだけ）。それでも残ったら手で消してください。向け先の切り替えは `src/lib/api/github/sync-target.ts` の `setBranchOverrideForTest` だけ。画面・設定・保存値からは設定できません。上書きが無いとき（アプリの通常動作）は従来の `default_branch || 'main'` と同じ値です（`sync-target.test.ts` と、通信ゴールデンが無変更で通ることで確認）。
 
-## 実機未検証の点
+## 検証済みの点
 
-次は、実機で通るまで**未検証**です（コードは書いたが一度も実 GitHub に流していない）。最初の実機の結果で直す前提です。
+**検証済み（2026-12-11、GitHub の使い捨てテスト用リポ）**: T71 の `changedLeafCount`=1 と `noChanges`、`switchToFreshDevice` が localStorage だけの切り替えで足りること、T76 の 401/404 のエラーコード、T77 は 20 回読んで古い値 0 回。
 
-- T71 の編集 Push で `changedLeafCount` が 1 になること、同内容の再 Push が `github.noChanges` になること。
-- `switchToFreshDevice`（localStorage だけを空にする）で「別端末」として足りること（IndexedDB は共有のまま）。
-- T76 の Pull が 401 で `E-2003`、404 で 404 になること。
+## 既定ブランチへ書かない保証
+
+- 最初の書き込みの前に、`getSyncBranch(既定ブランチ)` が使い捨てブランチを返すことと、読み取り（`fetchRemoteHeadSha`）が上書きに従うこと（存在しないブランチへ向けると `empty_repository`、使い捨てブランチへ向けるとその先頭 SHA と一致）を確かめる。効かない経路があれば、書き込み前に失敗する。
+- `github.ts` が `getSyncBranch` を使っていることは、この読み取りの確認と、T71 末尾・終了時の既定ブランチ先頭 SHA の確認で担保する。
+- **テスト用リポには、実行中に誰も push しないこと。** 起きたら「既定ブランチの先頭が実行中に変わりました」で失敗する。
 
 ## 結果の読み方
 

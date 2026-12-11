@@ -8,6 +8,7 @@
  *
  * GitLab 側は PR 13 で有効化する（今は it.todo）。
  */
+import 'fake-indexeddb/auto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Leaf, Note, Metadata, Settings } from '../../src/lib/types'
 import { requireGithubEnv } from './env'
@@ -38,8 +39,10 @@ function switchToFreshDevice(): void {
   storage = new Map()
 }
 
-const { pushAllWithTreeAPI, pullFromGitHub } = await import('../../src/lib/api/github')
-const { setBranchOverrideForTest } = await import('../../src/lib/api/github/sync-target')
+const { pushAllWithTreeAPI, pullFromGitHub, fetchRemoteHeadSha } =
+  await import('../../src/lib/api/github')
+const { setBranchOverrideForTest, getSyncBranch } =
+  await import('../../src/lib/api/github/sync-target')
 
 const TIMEOUT = 120_000
 const STALE_READS = 20
@@ -115,6 +118,22 @@ describe.each(['github', 'gitlab'] as const)('契約テスト: %s', (host) => {
     defaultHeadBefore = await getBranchHead(token, repo, defaultBranch)
     await createBranchFromDefault(token, repo, branch)
     setBranchOverrideForTest(branch)
+
+    // 最初の書き込みの前に、上書きが効いていることを確かめる（効かなければここで失敗）
+    expect(getSyncBranch(defaultBranch), '同期先ブランチの上書きが効いていません').toBe(branch)
+    // 読み取りの経路も使い捨てブランチを向いていること。存在しないブランチへ向けると
+    // ref が無い（empty_repository）はずで、既定ブランチを読んでいれば success になる
+    setBranchOverrideForTest(`${branch}-probe-none`)
+    const probe = await fetchRemoteHeadSha(settings)
+    setBranchOverrideForTest(branch)
+    expect(probe.status, '読み取りが同期先の上書きに従っていません').toBe('empty_repository')
+    const head = await fetchRemoteHeadSha(settings)
+    expect(head.status).toBe('success')
+    expect(head.status === 'success' ? head.commitSha : null).toBe(
+      await getBranchHead(token, repo, branch)
+    )
+    const readPull = await pullFromGitHub(settings)
+    expect(readPull.success, `書き込み前の Pull: ${readPull.message}`).toBe(true)
   }, TIMEOUT)
 
   afterAll(async () => {
