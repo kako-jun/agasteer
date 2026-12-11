@@ -71,12 +71,14 @@ Push時は`.agasteer/notes/`と`.agasteer/archive/`の両方を処理します�
 
 書き込む内容の元になる読み取りに失敗した場合は、新しい tree・commit を作らず、ref も更新せずに Push を中止します。通常のリポジトリでは何も書き込みません。空リポジトリの場合は、これらの読み取りより先に Contents API で `.gitkeep` を作る初期化コミットが入るため、そのコミットは残ります。
 
-| 読み取り                          | 失敗時                                                                                                                                                                    |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| repo / ref / commit               | 中止（E-1001〜E-1007）。例外: ref の取得が 404 / 409 の場合は中止せず、空リポジトリの初期化（`.gitkeep` の作成。失敗は E-1004）に進む                                     |
-| 既存ツリー                        | 中止。レート制限は E-1008、その他の HTTP エラーと `tree` 配列の無い応答は E-1019。`truncated` と通信例外は E-1017                                                         |
-| `.agasteer/notes/metadata.json`   | 中止（E-1009 / E-1010、通信例外は E-1017）。ただし JSON として読めなくても blob の SHA が tree と一致するとき（ファイル自体が壊れている、#394）は既定値で続行して書き直す |
-| `.agasteer/archive/metadata.json` | 続行。変更の有無の判定にだけ使い、書き込む内容には使わない（ロード済みはローカルから生成、未ロードは既存の SHA を保持）                                                   |
+| 読み取り                          | 失敗時                                                                                                                                |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| repo / ref / commit               | 中止（E-1001〜E-1007）。例外: ref の取得が 404 / 409 の場合は中止せず、空リポジトリの初期化（`.gitkeep` の作成。失敗は E-1004）に進む |
+| 既存ツリー                        | 中止。レート制限は E-1008、その他の HTTP エラーと `tree` 配列の無い応答は E-1019。`truncated` と通信例外は E-1017                     |
+| `.agasteer/notes/metadata.json`   | 中止（E-1009 / E-1010、通信例外は E-1017）                                                                                            |
+| `.agasteer/archive/metadata.json` | 続行。変更の有無の判定にだけ使い、書き込む内容には使わない（ロード済みはローカルから生成、未ロードは既存の SHA を保持）               |
+
+既存の `.agasteer/notes/metadata.json` が JSON として読めなくても、blob の SHA が tree と一致するとき（ファイル自体が壊れている。#394）は、中止せず既定値（pushCount 0）で続行して書き直す。一致しない・応答が読めないときは従来どおり E-1010 で中止する。
 
 既存ツリーを読めないまま続行すると、保持対象が空のツリーになり、`.agasteer/` 以外のファイルや未ロードのアーカイブがコミットから消え、`pushCount` も巻き戻ります（#326）。
 
@@ -296,7 +298,7 @@ Pull（`pullFromGitHub` / `pullArchive`）は、**1 つのコミットの完全�
 1. ブランチの ref を必須で読み、コミット SHA（C）を得る（`pullArchive` も C を返す。`pullArchive` に `commitSha` を渡したときは ref を読まず、そのコミットを C とする。#332 D）
 2. tree は **C を指定**して読む（`/git/trees/{C}?recursive=1`）。本文は Contents API に `?ref={C}` を付けて読む。読んでいる間にブランチが進んでも、別コミットの内容は混ざらない
 3. tree が 404/409 の場合は `/git/commits/{C}` を読み、そのコミットの tree が空 tree（`4b825dc642cb6eb9a060e54bf8d69288fbee4904`。全ファイルを削除した HEAD）の場合**だけ**空の成功（`commitSha` は C）。それ以外は失敗
-4. tree にある `metadata.json` が取得できない・応答が壊れている場合は失敗（E-2015 / E-2016）。取得できた内容が JSON として読めない場合も、**base64 を復号した元のバイト列**（文字列に直すと BOM の除去や不正な UTF-8 の置換で変わる）から計算した blob SHA が tree のエントリと一致しなければ（転送の破損かもしれない）失敗。E-2016 のメッセージ（`github.metadataUnreadable`）は、再試行しても直らない場合に metadata.json の内容を確認するよう案内する。**一致する場合だけ**（リポジトリのファイル自体が壊れている）、`readPulledMetadata` が初期値に `repaired: true` を付けて返す。このとき Pull は止めず（止めると復旧の道が閉じる）、**本文だけをリモートから取り込み、ノート・リーフの ID・order・バッジは手元のものを引き継ぐ**（#394）。呼び出し側（`git-pull.ts`）が Pull 前の手元のノート・リーフを `PullOptions.local`（アーカイブは `archive.local`）に渡し、`carryOverLocalMetadata`（`pull-carry.ts`）が `buildPushMetadata` と同じ規則でパスをキーにした metadata にして `buildWorldStructure` に渡す。パスで対応づけるので、手元に無いパスのノート・リーフだけ新しい ID と並びになる（正常な metadata.json でのエントリ欠けと同じ）。手元が空（初回 Pull）なら引き継ぐものがなく、初期値で成功する。`PullResult.metadataRepaired`（Home・アーカイブのどちらかが壊れていたとき）が立ち、成功トーストの代わりに警告トースト（`github.pullMetadataRepaired`）を出す。次の Push が、手元の構造で metadata.json を正しい内容に書き直す（Push は、既存の metadata.json が JSON として読めなくても、blob の SHA が tree と一致する＝ファイル自体が壊れているときは、既定値（pushCount 0）で続行して書き直す。一致しないときは従来どおり E-1010 で中止）。Push 側の判定不能ダイアログ（`metadataInvalid`）は変えない。tree に `metadata.json` が無いリポジトリは従来どおり初期値で成功
+4. tree にある `metadata.json` が取得できない・応答が壊れている場合は失敗（E-2015 / E-2016）。取得できた内容が JSON として読めない場合も、**base64 を復号した元のバイト列**（文字列に直すと BOM の除去や不正な UTF-8 の置換で変わる）から計算した blob SHA が tree のエントリと一致しなければ（転送の破損かもしれない）失敗。E-2016 のメッセージ（`github.metadataUnreadable`）は、再試行しても直らない場合に metadata.json の内容を確認するよう案内する。**一致する場合だけ**（リポジトリのファイル自体が壊れている）、`readPulledMetadata` が初期値に `repaired: true` を付けて返す。このとき Pull は止めず（止めると復旧の道が閉じる）、**本文だけをリモートから取り込み、ノート・リーフの ID・order・バッジは手元のものを引き継ぐ**（#394）。呼び出し側（`git-pull.ts`）が Pull 前の手元のノート・リーフを `PullOptions.local`（アーカイブは `archive.local`）に渡し、`carryOverLocalMetadata`（`pull-carry.ts`）が `buildPushMetadata` と同じ規則でパスをキーにした metadata にして `buildWorldStructure` に渡す。パスで対応づけるので、手元に無いパスのノート・リーフだけ新しい ID と並びになる（正常な metadata.json でのエントリ欠けと同じ）。手元が空（初回 Pull）なら引き継ぐものがなく、初期値で成功する。既知の限界: リモートで改名・移動されたファイルは、手元のパスと対応しないので新規扱いになる（本文は取り込まれる。ID・order・バッジは引き継がれない）。手元に無いパスの order は、ノートごとの 0..n でなく tree 全体の通し番号になる。本文が変わったリーフの `updatedAt` は、手元の古い値のまま（metadata.json が壊れていて、リモートの更新時刻が分からない）。アーカイブを端末のキャッシュ無しで遅延ロードする経路（`pullArchive`）は、手元の構造が無いので初期値で読み、`ArchivePullResult.metadataRepaired` で警告トーストを出す。`PullResult.metadataRepaired`（Home・アーカイブのどちらかが壊れていたとき）が立ち、成功トーストの代わりに警告トースト（`github.pullMetadataRepaired`）を出す。次の Push が、手元の構造で metadata.json を正しい内容に書き直す（Push は、既存の metadata.json が JSON として読めなくても、blob の SHA が tree と一致する＝ファイル自体が壊れているときは、既定値（pushCount 0）で続行して書き直す。一致しないときは従来どおり E-1010 で中止）。Push 側の判定不能ダイアログ（`metadataInvalid`）は変えない。tree に `metadata.json` が無いリポジトリは従来どおり初期値で成功
 5. 失敗した Pull は `onStructure` / `onLeaf` / `onPriorityComplete` を呼ばず、`commitSha` も返さない（ストア・キャッシュ・`lastKnownCommitSha` に何も残さない）。失敗時は既存の復元処理（バックアップへの復元）に進む
 
 | 失敗                                      | Home (`pullFromGitHub`) | アーカイブ (`pullArchive`) |

@@ -24,6 +24,7 @@ const storageBacking = new Map<string, string>()
 }
 
 const { pullFromGitHub, pullArchive } = await import('../../github')
+const { calculateGitBlobSha } = await import('../sha')
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 const REPO = 'https://api.github.com/repos/owner/repo'
@@ -229,5 +230,74 @@ describe('アーカイブを開く（最後に同期したコミットで読む�
 
     expect(res.success).toBe(false)
     expect(res.errorCode).toBe('E-4008')
+  })
+})
+
+describe('アーカイブの metadata.json が壊れている（#394）', () => {
+  const b64 = (t: string) => Buffer.from(t).toString('base64')
+
+  async function stageBrokenArchiveMetadata(sha = C) {
+    const metaSha = await calculateGitBlobSha('not json{{{')
+    stageTree(
+      [
+        { path: `${ARCHIVE}/metadata.json`, sha: metaSha },
+        { path: `${ARCHIVE}/Old/Done.md`, sha: 'a1' },
+      ],
+      sha
+    )
+    mock.on('GET', `/git/blobs/${metaSha}`, { json: { content: b64('not json{{{') } })
+    mock.on('GET', `/contents/${ARCHIVE}/Old/Done.md`, { text: 'archive body' })
+  }
+
+  it('通常の Pull: 手元のアーカイブの ID・order・バッジを引き継ぎ、metadataRepaired を返す', async () => {
+    stageRepoRef()
+    // Home の metadata.json は無い（Home は正常扱い）
+    const metaSha = await calculateGitBlobSha('not json{{{')
+    stageTree([
+      { path: `${NOTES}/Work/Memo.md`, sha: 'h1' },
+      { path: `${ARCHIVE}/metadata.json`, sha: metaSha },
+      { path: `${ARCHIVE}/Old/Done.md`, sha: 'a1' },
+    ])
+    mock.on('GET', `/git/blobs/${metaSha}`, { json: { content: b64('not json{{{') } })
+    mock.on('GET', `/contents/${NOTES}/Work/Memo.md`, { text: 'home body' })
+    mock.on('GET', `/contents/${ARCHIVE}/Old/Done.md`, { text: 'archive body' })
+
+    const res = await pullFromGitHub(makeSettings(), {
+      archive: {
+        local: {
+          notes: [{ id: 'arc-note', name: 'Old', order: 3, badgeIcon: 'star' }],
+          leaves: [
+            {
+              id: 'arc-leaf',
+              title: 'Done',
+              noteId: 'arc-note',
+              content: 'x',
+              updatedAt: 1,
+              order: 6,
+            },
+          ],
+        },
+      },
+    })
+
+    expect(res.success).toBe(true)
+    expect(res.metadataRepaired).toBe(true)
+    expect(res.archive?.notes[0]).toMatchObject({ id: 'arc-note', order: 3, badgeIcon: 'star' })
+    expect(res.archive?.leaves[0]).toMatchObject({
+      id: 'arc-leaf',
+      order: 6,
+      content: 'archive body',
+    })
+  })
+
+  it('遅延ロード（pullArchive。手元のキャッシュが無い）: 初期値で成功し、metadataRepaired を返す', async () => {
+    mock.on('GET', REPO, { json: { default_branch: 'main' } })
+    await stageBrokenArchiveMetadata('commit-C1')
+
+    const res = await pullArchive(makeSettings(), { commitSha: 'commit-C1' })
+
+    expect(res.success).toBe(true)
+    expect(res.metadataRepaired).toBe(true)
+    expect(res.leaves.map((l) => l.content)).toEqual(['archive body'])
   })
 })

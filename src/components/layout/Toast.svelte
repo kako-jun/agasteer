@@ -139,4 +139,11 @@
   :global([data-theme='greenboard']) .toast.error {
     background: var(--error);
   }
+
+  /* #394: 警告もダークテーマでは、エラーより薄い色を直接重ねる（白い枠・白文字で読める濃さ） */
+  :global([data-theme='dotsD']) .toast.warning,
+  :global([data-theme='dotsF']) .toast.warning,
+  :global([data-theme='greenboard']) .toast.warning {
+    background: color-mix(in srgb, var(--error) 40%, var(--surface-1) 60%);
+  }
 </style>

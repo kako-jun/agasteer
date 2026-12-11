@@ -118,6 +118,8 @@ export async function loadArchiveIntoStores(logContext?: ArchiveLoadLogContext):
     archiveMetadata.value = result.metadata
     isArchiveLoaded.value = true
     setArchiveBaseline(result.notes, result.leaves)
+    // #394: リモートの archive の metadata.json が壊れていた（手元のキャッシュが無いので初期値で読んだ）
+    if (result.metadataRepaired) showPullToast(t('github.pullMetadataRepaired'), 'warning', 6000)
     saveArchiveNotes(result.notes).catch((err) =>
       console.error('Failed to persist archive notes:', err)
     )

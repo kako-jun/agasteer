@@ -161,6 +161,30 @@ describe('壊れたリモートの構造を手元で引き継いで buildWorldSt
     expect(leafTargets.map((t) => t.leafMeta.order)).toEqual([0, 1, 2])
   })
 
+  it('2 階層のノート（親/子）の ID・order・バッジとその配下のリーフも引き継ぐ', () => {
+    const localNotes: Note[] = [
+      note({ id: 'n-p', name: 'Parent', order: 2 }),
+      note({ id: 'n-c', name: 'Child', parentId: 'n-p', order: 4, badgeIcon: 'star' }),
+    ]
+    const localLeaves: Leaf[] = [
+      leaf({ id: 'l-x', title: 'x', noteId: 'n-c', order: 8, badgeColor: '#00f' }),
+    ]
+    const metadata = carryOverLocalMetadata({ notes: localNotes, leaves: localLeaves }, 'home')
+    expect(Object.keys(metadata.notes).sort()).toEqual(['Parent', 'Parent/Child'])
+    const { notes, leafTargets } = buildWorldStructure({
+      entries: [blob('.agasteer/notes/Parent/Child/x.md')],
+      basePath: '.agasteer/notes',
+      metadata,
+      idGenerator: ids(),
+    })
+    const parent = notes.find((n) => n.name === 'Parent')!
+    const child = notes.find((n) => n.name === 'Child')!
+    expect(parent).toMatchObject({ id: 'n-p', order: 2 })
+    expect(child).toMatchObject({ id: 'n-c', parentId: 'n-p', order: 4, badgeIcon: 'star' })
+    expect(leafTargets[0]).toMatchObject({ noteId: 'n-c' })
+    expect(leafTargets[0].leafMeta).toMatchObject({ id: 'l-x', order: 8, badgeColor: '#00f' })
+  })
+
   it('手元にあってリモートに無いパスは取り込まれない（本文はリモートの tree が正）', () => {
     const metadata = carryOverLocalMetadata({ notes: LOCAL_NOTES, leaves: LOCAL_LEAVES }, 'home')
     const { leafTargets } = buildWorldStructure({

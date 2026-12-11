@@ -1390,6 +1390,11 @@ export interface ArchivePullResult {
   httpStatus?: number
   /** 読み込んだコミットの SHA（空リポジトリでは undefined） */
   commitSha?: string
+  /**
+   * リモートの archive の metadata.json が壊れていたので初期値で読んだ（#394）。壊れていたときだけ付く。
+   * この経路は端末にキャッシュが無いときだけ走るので、引き継ぐ手元の構造は無い（初期値）。警告トーストを出す
+   */
+  metadataRepaired?: true
 }
 
 /**
@@ -1521,6 +1526,7 @@ export async function pullArchive(
       leaves: read.content.leaves,
       metadata: read.content.metadata,
       commitSha: archiveCommitSha,
+      ...(plan.repaired ? { metadataRepaired: true as const } : {}),
     }
   } catch (error) {
     console.error('GitHub archive pull error:', error)
