@@ -439,11 +439,11 @@ if (result.message !== 'github.noChanges') {
 }
 ```
 
-`github.noChanges`（固定 snapshot がリモートと同じ内容）でも、同じく固定 snapshot でベースラインを揃えて `refreshDirtyState()` を呼ぶ（#400。`pushCount` の取得と `lastPushTime` の更新は行わない）。タイムアウトで応答を見送った Push（orphan）が実は成功していた場合、救済は SHA だけを揃えるのでベースラインは古いまま残り、次の Push が noChanges で終わっても dirty が残っていた。これを解く。渡すのは live state ではなく固定 snapshot なので、noChanges の await 中に加えた編集は dirty として残る。
-
 - `setLastPushedSnapshot(notes.value, leaves.value, ...)`（live state）を渡すと、Push 中の追記まで「Push 済み」としてベースラインに吸収され、dirty が消える（データ損失リスク）
 - `refreshDirtyState()` は固定 snapshot との差分を再計算するので、Push 中の追記は dirty として残り、Push 開始前から残っていた変更だけが clean になる
 - `clearAllChanges()` を使うと Push 中の追記まで一律 clean にしてしまうため使わない
+
+`github.noChanges`（固定 snapshot がリモートと同じ内容）でも、同じく固定 snapshot でベースラインを揃えて `refreshDirtyState()` を呼ぶ（#400。`pushCount` の取得と `lastPushTime` の更新は行わない）。タイムアウトで応答を見送った Push（orphan）が実は成功していた場合、救済は SHA だけを揃えるのでベースラインは古いまま残り、次の Push が noChanges で終わっても dirty が残っていた。これを解く。渡すのは live state ではなく固定 snapshot なので、noChanges の await 中に加えた編集は dirty として残る。
 
 詳細は [`push-pull.md`](./push-pull.md#206-2-段階-push-preflight--background) を参照。
 
