@@ -11,7 +11,15 @@
 
 export type UiEvent =
   | { kind: 'toast'; fn: string; message: string; variant?: string }
-  | { kind: 'dialog'; fn: 'choiceAsync'; message: string; options: string[]; chose: string | null }
+  | {
+      kind: 'dialog'
+      fn: 'choiceAsync'
+      message: string
+      options: string[]
+      chose: string | null
+      /** 詳細欄（競合の対象・種類・行）。`recordDetails()` を呼んだシナリオだけに入る */
+      detail?: string
+    }
   | { kind: 'dialog'; fn: 'confirmAsync'; message: string; chose: boolean }
 
 /** ダイアログの答え。関数なら、ダイアログが開いた瞬間に呼ぶ（その時点の状態を調べられる） */
@@ -22,13 +30,15 @@ interface Shared {
   /** 次に出るダイアログの答え（先頭から使う）。choice は選択肢の value、null はモーダル外クリック */
   choices: ChoiceAnswer[]
   confirms: boolean[]
+  /** 詳細欄も記録するか（既存のゴールデンの形を変えないよう、シナリオが選ぶ） */
+  details: boolean
 }
 
 const KEY = '__agasteerFakeRemoteUi__'
 
 function shared(): Shared {
   const g = globalThis as unknown as Record<string, Shared | undefined>
-  return (g[KEY] ??= { events: [], choices: [], confirms: [] })
+  return (g[KEY] ??= { events: [], choices: [], confirms: [], details: false })
 }
 
 export const uiRecorder = {
@@ -38,6 +48,11 @@ export const uiRecorder = {
     s.events.length = 0
     s.choices.length = 0
     s.confirms.length = 0
+    s.details = false
+  },
+  /** 以後のダイアログの詳細欄（競合の種類・対象・行の一覧）も記録する（`reset` まで） */
+  recordDetails(): void {
+    shared().details = true
   },
   /** 次のダイアログの答えを積む */
   answerChoice(...values: ChoiceAnswer[]): void {
@@ -74,7 +89,12 @@ export function uiOverrides(): Record<string, unknown> {
     showStickyPushToast: toast('showStickyPushToast'),
     clearPushToast: () => {},
     setPushToastCountdown: () => {},
-    choiceAsync: async (message: string, options: { value: string }[]) => {
+    choiceAsync: async (
+      message: string,
+      options: { value: string }[],
+      _position?: string,
+      detail?: string
+    ) => {
       const s = shared()
       if (s.choices.length === 0) {
         throw new Error(`[ui-recorder] unexpected choice dialog (no scripted answer): ${message}`)
@@ -87,6 +107,7 @@ export function uiOverrides(): Record<string, unknown> {
         message,
         options: options.map((o) => o.value),
         chose,
+        ...(s.details && detail !== undefined ? { detail } : {}),
       })
       return chose
     },

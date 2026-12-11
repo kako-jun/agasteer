@@ -31,6 +31,7 @@ type Mods = {
   appState: typeof import('../../../app-state.svelte')
   mutations: typeof import('../../../stores/store-mutations')
   completeness: typeof import('../../../stores/local-completeness')
+  crud: typeof import('../../../actions/crud')
 }
 
 export interface World {
@@ -81,6 +82,7 @@ export class Device {
       appState: await import('../../../app-state.svelte'),
       mutations: await import('../../../stores/store-mutations'),
       completeness: await import('../../../stores/local-completeness'),
+      crud: await import('../../../actions/crud'),
     }
     const { appState, push, pull, stores } = d.mods
     appState.registerAppActions(
@@ -190,6 +192,39 @@ export class Device {
     this.enter()
     const { notes } = this.mods.stores
     this.mods.mutations.updateNotes([...notes.value, { id, name, order: notes.value.length }])
+  }
+
+  /** リーフを削除する（確認ダイアログの後の処理と同じ: `updateLeaves` で配列から外す） */
+  deleteLeaf(title: string): void {
+    this.enter()
+    const l = this.leaf(title)
+    this.mods.mutations.updateLeaves(this.mods.stores.leaves.value.filter((x) => x.id !== l.id))
+  }
+
+  /** リーフ名を変える（パンくずの改名 `saveEditBreadcrumb` と同じ: title と updatedAt を更新） */
+  renameLeaf(title: string, newTitle: string): void {
+    this.enter()
+    const l = this.leaf(title)
+    this.mods.mutations.updateLeaves(
+      this.mods.stores.leaves.value.map((x) =>
+        x.id === l.id ? { ...x, title: newTitle, updatedAt: this.world.clock.now() } : x
+      )
+    )
+  }
+
+  /** リーフを別のルートノートへ移す（移動モーダルの `moveLeafTo` ＝ `data` の実物） */
+  moveLeaf(title: string, destNoteName: string): void {
+    this.enter()
+    const l = this.leaf(title)
+    const dest = this.rootNote(destNoteName)
+    const r = this.mods.data.moveLeafTo(l, dest.id, (k: string) => k)
+    if (!r.success) throw new Error(`[device ${this.name}] move failed: ${title}`)
+  }
+
+  /** Priority（仮想リーフ）のバッジを変える（実物の `updatePriorityBadge`） */
+  setPriorityBadge(icon: string, color: string): void {
+    this.enter()
+    this.mods.crud.updatePriorityBadge(icon, color)
   }
 
   /** ノート内のリーフの並びを `titles` の順に変える（order の振り直し） */
