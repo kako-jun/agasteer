@@ -41,6 +41,34 @@ export function fakeTimeoutTimers(): void {
   vi.setSystemTime(now)
 }
 
+/**
+ * `fakeTimeoutTimers` を戻す。時刻は今の値のまま、`setTimeout` / `clearTimeout` は本物にする
+ * （fake-indexeddb は環境により `setTimeout(fn, 0)` で処理を進めるので、偽のままだと止まって、実行環境しだいで結果が揺れる）
+ */
+export function restoreTimeoutTimers(): void {
+  const now = Date.now()
+  vi.useRealTimers()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(now)
+}
+
+/**
+ * `fakeTimeoutTimers` の間、`p` が終わるまで 0ms の偽タイマーを回し続ける（時刻は進めない）。
+ * 偽の `setTimeout` に載った IndexedDB の処理が、環境によらず進むようにする
+ */
+export async function pump<T>(p: Promise<T>): Promise<T> {
+  let done = false
+  const guarded = p.finally(() => {
+    done = true
+  })
+  for (let i = 0; i < 20000 && !done; i++) {
+    await vi.advanceTimersByTimeAsync(0)
+    await settle(1)
+  }
+  if (!done) throw new Error('pump: 処理が終わらない')
+  return guarded
+}
+
 /** `crypto.randomUUID` を連番にする（`00000000-0000-4000-8000-000000000001` から） */
 export function installFixedRandom(): void {
   let n = 0

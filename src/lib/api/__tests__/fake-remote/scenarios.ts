@@ -23,6 +23,8 @@ import {
   TOKENS,
   appFiles,
   fakeTimeoutTimers,
+  pump,
+  restoreTimeoutTimers,
   seedBase,
   type Golden,
 } from './scenario-kit'
@@ -277,11 +279,14 @@ export const SCENARIOS: Scenario[] = [
       world.remote.dropResponse('updateRef')
       const hung = a.pushStart()
       // ref の更新（応答だけ返らない）まで進める
-      for (let i = 0; i < 200 && !world.wire.calls.some((c) => c.method === 'PATCH'); i++)
+      for (let i = 0; i < 20000 && !world.wire.calls.some((c) => c.method === 'PATCH'); i++) {
+        await vi.advanceTimersByTimeAsync(0)
         await settle(1)
+      }
       expect(world.wire.calls.some((c) => c.method === 'PATCH')).toBe(true)
       await vi.advanceTimersByTimeAsync(PUSH_TIMEOUT_MS + 1)
-      await hung
+      await pump(hung)
+      restoreTimeoutTimers()
       await rec.mark('A が Push（ref 更新の応答が来ないまま 30 秒でタイムアウト）')
       // リモートは進んでいる（Push は成功していた）が、A はそれを知らない
       const orphanHead = world.remote.headOf()!
