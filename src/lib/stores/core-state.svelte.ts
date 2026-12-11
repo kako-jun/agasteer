@@ -20,6 +20,7 @@
  */
 
 import type { Settings, Note, Leaf, Metadata, WorldType } from '../types'
+import { isSyncConfigured } from '../sync/sync-target'
 import type { Pane } from '../navigation'
 // 循環参照回避: data/index.tsではなく、直接storage/metadata-storageからインポート
 import {
@@ -334,6 +335,6 @@ export const rootNotes = {
 
 export const githubConfigured = {
   get value() {
-    return !!(settings.value.token && settings.value.repoName)
+    return isSyncConfigured(settings.value)
   },
 }

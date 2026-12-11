@@ -12,6 +12,7 @@
  * 早期 return させ、rehydrate 待機の観測に必要な最小限のモックで済ませる。
  */
 
+import { asRepoKeyForTest } from '../sync/sync-target'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 type ValueStore<T> = { value: T }
@@ -405,7 +406,7 @@ describe('アーカイブのキャッシュの保存に失敗した移動 (#321)
       removeItem: (k: string) => void backing.delete(k),
     })
     const real = await vi.importActual<typeof import('../data/storage')>('../data/storage')
-    await real.setCurrentRepo('owner/repo')
+    await real.setCurrentRepo(asRepoKeyForTest('owner/repo'))
     const data = await setup()
     vi.mocked(data.saveArchiveNotes).mockImplementation(real.saveArchiveNotes)
     vi.mocked(data.saveArchiveLeaves).mockImplementation(real.saveArchiveLeaves)
@@ -420,7 +421,7 @@ describe('アーカイブのキャッシュの保存に失敗した移動 (#321)
 
     await move()
 
-    expect(real.getPersistedCacheState('owner/repo').cacheBroken).toBe(true)
+    expect(real.getPersistedCacheState(asRepoKeyForTest('owner/repo')).cacheBroken).toBe(true)
     real.closeCurrentRepoDb()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()

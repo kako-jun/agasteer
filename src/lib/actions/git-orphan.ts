@@ -13,6 +13,7 @@ import { get } from 'svelte/store'
 import { _ } from '../i18n'
 // #317: バグレポート用診断ログ（記録専用）
 import { recordDiag } from '../diagnostics/record'
+import { getSyncTarget } from '../sync/sync-target'
 
 /**
  * #235: タイムアウトで UI をあきらめた後の orphan Push を観測する。
@@ -45,7 +46,7 @@ import { recordDiag } from '../diagnostics/record'
  *
  * リポ一致ガード: getPushInFlightAt / setPushInFlightAt / lastKnownCommitSha /
  * isStale はすべて「現在リポ」のスロットを対象とする（storage.ts の
- * currentRepoKey() は settings.repoName 基準）。タイムアウト後は UI ロックが
+ * currentRepoKey() は getSyncTarget(settings).key 基準）。タイムアウト後は UI ロックが
  * 解放されるため、settle 前にユーザーがリポを切り替え得る。そのまま書き込むと
  * 切替後の**新リポ**の同期状態に旧リポの SHA を混入させてしまうので、settle 時に
  * リポが変わっていたら warn ログのみで全書き込み（SHA・isStale・トースト・
@@ -55,14 +56,14 @@ import { recordDiag } from '../diagnostics/record'
  */
 export function observeOrphanPush(pushPromise: Promise<PushResult>, inFlightStamp: number): void {
   // リポ一致ガード用: タイムアウト時点のリポ識別子を控える
-  // （storage.ts の currentRepoKey() と同じ settings.repoName 基準）
-  const repoNameAtTimeout = settings.value.repoName
+  // （storage.ts の currentRepoKey() と同じ保存キー基準。綴りだけ違う同じリポへの変更は切替にしない）
+  const repoKeyAtTimeout = getSyncTarget(settings.value).key
   const startedAt = Date.now()
   const elapsedMs = () => Date.now() - startedAt
-  const isRepoSwitched = () => settings.value.repoName !== repoNameAtTimeout
+  const isRepoSwitched = () => getSyncTarget(settings.value).key !== repoKeyAtTimeout
   const warnRepoSwitched = () =>
     console.warn(
-      `Orphan push settled after repo switch (${repoNameAtTimeout} -> ${settings.value.repoName}); skipping all state updates`
+      `Orphan push settled after repo switch (${repoKeyAtTimeout} -> ${getSyncTarget(settings.value).key}); skipping all state updates`
     )
   const clearOwnInFlightFlag = () => {
     if (getPushInFlightAt() === inFlightStamp) {

@@ -12,6 +12,7 @@
  */
 
 import type { Settings } from '../types'
+import { getSyncTarget } from '../sync/sync-target'
 import { encodeArrayBufferToBase64 } from './media/base64'
 import {
   getMediaRepoFullName,
@@ -75,14 +76,15 @@ export type MediaFetchResult =
   | { ok: false; errorKind: MediaErrorKind; httpStatus?: number }
 
 /**
- * メディア機能が使える設定（token + `owner/repo` 形式の repoName）かを判定する。
+ * メディア機能が使える設定（GitHub と認識できる同期先 + token）かを判定する。
  * UI 側（添付フロー）が事前判定に使えるよう export する（#243 レビュー nit-3）。
+ * GitLab のメディアは PR 11 以降。それまで GitLab と認識された設定は未設定扱い（#378）
  */
 export function isMediaConfigured(settings: Settings): boolean {
-  // `owner/repo` 形式（owner・repo とも非空）だけを設定済みとみなす。
-  // 先頭スラッシュ（"/repo"）・末尾スラッシュ（"owner/"）は弾く
-  const slashIndex = settings.repoName.indexOf('/')
-  return Boolean(settings.token) && slashIndex > 0 && slashIndex < settings.repoName.length - 1
+  // GitHub の `owner/repo`（URL 形式でも可）だけを設定済みとみなす。
+  // 先頭スラッシュ（"/repo"）・末尾スラッシュ（"owner/"）・3 段以上は弾く
+  const target = getSyncTarget(settings)
+  return target.provider === 'github' && Boolean(settings.token)
 }
 
 // ============================================
@@ -126,7 +128,7 @@ export async function ensureMediaRepo(
   if (!isMediaConfigured(settings)) {
     return { ok: false, errorKind: 'not_configured' }
   }
-  const mediaRepo = mediaRepoFullName ?? getMediaRepoFullName(settings.repoName)
+  const mediaRepo = mediaRepoFullName ?? getMediaRepoFullName(getSyncTarget(settings).repoName)
   if (ensuredMediaRepos.has(mediaRepo)) {
     return { ok: true }
   }
@@ -214,7 +216,7 @@ export async function uploadMedia(file: File, settings: Settings): Promise<Media
     const data = await file.arrayBuffer()
     const hash = await sha256Hex(data)
     const filename = buildMediaFileName(new Date(), hash, file.name)
-    const url = buildRawMediaUrl(getMediaRepoFullName(settings.repoName), filename)
+    const url = buildRawMediaUrl(getMediaRepoFullName(getSyncTarget(settings).repoName), filename)
     item = {
       filename,
       url,

@@ -8,6 +8,7 @@
 import { tick } from 'svelte'
 import { get } from 'svelte/store'
 import { type Note, type Leaf, type Breadcrumb, type WorldType, type SearchMatch } from './types'
+import { isSyncConfigured } from './sync/sync-target'
 import type { Pane } from './navigation'
 import type { EditorPaneRef } from './editor/editor-pane-ref'
 import { waitForMatchingEditor } from './editor/wait-for-editor'
@@ -357,7 +358,7 @@ export async function handleWorldChange(world: WorldType, pane: Pane = 'left') {
   refreshBreadcrumbs()
 
   if (world === 'archive' && !isArchiveLoaded.value && !appState.isArchiveLoading) {
-    if (settings.value.token && settings.value.repoName) {
+    if (isSyncConfigured(settings.value)) {
       // #297 should5: rehydrateForRepo（リポ切替の直列化キュー含む）が実行中なら
       // 先に完了を待つ。待たずに進むと、IndexedDB の切替（setCurrentRepo）が
       // 途中の状態で loadArchiveCacheFromDB/pullArchive が走り、旧/新どちらの
@@ -366,10 +367,7 @@ export async function handleWorldChange(world: WorldType, pane: Pane = 'left') {
 
       // #297 must1/N-a: 待機中に、そのペインが archive 表示でなくなった、または
       // 設定が無効化された場合はここで打ち切る（再開の意味がない）。
-      if (
-        getWorldForPane(pane) !== 'archive' ||
-        !(settings.value.token && settings.value.repoName)
-      ) {
+      if (getWorldForPane(pane) !== 'archive' || !isSyncConfigured(settings.value)) {
         return
       }
 
@@ -798,7 +796,7 @@ export async function restoreStateFromUrl() {
     const rp: string | null = rightPath && appState.isDualPane ? rightPath : null
     const rightWorldInfo = rp ? extractWorldPrefix(rp) : { world: 'home' as const }
 
-    const hasArchiveConfig = !!(settings.value.token && settings.value.repoName)
+    const hasArchiveConfig = isSyncConfigured(settings.value)
     const leftNeedsWait =
       leftWorldInfo.world === 'archive' && !isArchiveLoaded.value && hasArchiveConfig
     const rightNeedsWait =

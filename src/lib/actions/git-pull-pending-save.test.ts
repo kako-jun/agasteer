@@ -6,6 +6,7 @@
  * 置き換えるのは GitHub API・UI・app-state だけ。
  */
 
+import { asRepoKeyForTest } from '../sync/sync-target'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import type { Leaf, Note } from '../types'
@@ -81,7 +82,7 @@ async function load() {
   const stores = await import('../stores')
   const { pullFromGitHub } = await import('./git-pull')
   stores.settings.value = { ...stores.settings.value, token: 't', repoName: REPO }
-  await storage.setCurrentRepo(REPO)
+  await storage.setCurrentRepo(asRepoKeyForTest(REPO))
   await storage.saveNotes([note])
   await storage.saveLeaves(cachedLeaves)
   return { storage, stores, pullFromGitHub }

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { asRepoKeyForTest } from '../sync/sync-target'
 
 // #297: rehydrateForRepo の直列化（実行中の再切替は最後の要求だけを適用し、
 // 中間の要求は破棄する）を縛る回帰テスト。
@@ -105,10 +106,10 @@ describe('rehydrate で読み込んだキャッシュの状態 (#321)', () => {
     mocks.loadLeaves.mockResolvedValue([])
     mocks.getPersistedMetadata.mockResolvedValue(null)
 
-    await rehydrateForRepo('repoIncomplete')
+    await rehydrateForRepo(asRepoKeyForTest('repoIncomplete'))
     expect(isLocalIncomplete()).toBe(true)
 
-    await rehydrateForRepo('repoComplete')
+    await rehydrateForRepo(asRepoKeyForTest('repoComplete'))
     expect(isLocalIncomplete()).toBe(false)
   })
 
@@ -119,9 +120,9 @@ describe('rehydrate で読み込んだキャッシュの状態 (#321)', () => {
     mocks.loadLeaves.mockResolvedValue([])
     mocks.getPersistedMetadata.mockResolvedValue(null)
 
-    await rehydrateForRepo('repoComplete')
+    await rehydrateForRepo(asRepoKeyForTest('repoComplete'))
     expect(getLocalCompleteness()).toBe('complete')
-    await rehydrateForRepo('repoUnknown')
+    await rehydrateForRepo(asRepoKeyForTest('repoUnknown'))
     expect(getLocalCompleteness()).toBe('unknown')
   })
 })
@@ -159,15 +160,15 @@ describe('rehydrateForRepo の直列化 (#297)', () => {
     })
 
     // repoA の rehydrate を開始（setCurrentRepo('repoA') の途中で止まる）
-    const promiseA = rehydrateForRepo('repoA')
+    const promiseA = rehydrateForRepo(asRepoKeyForTest('repoA'))
     await vi.waitFor(() => {
       expect(mocks.setCurrentRepo).toHaveBeenCalledTimes(1)
     })
     expect(mocks.setCurrentRepo).toHaveBeenNthCalledWith(1, 'repoA')
 
     // repoA 実行中に repoB → repoC の順で切替要求が来る（中間の repoB は破棄される想定）
-    const promiseB = rehydrateForRepo('repoB')
-    const promiseC = rehydrateForRepo('repoC')
+    const promiseB = rehydrateForRepo(asRepoKeyForTest('repoB'))
+    const promiseC = rehydrateForRepo(asRepoKeyForTest('repoC'))
 
     // 3つの呼び出し元 Promise は「最終適用の完了」で揃って resolve する仕様
     expect(promiseB).toBe(promiseA)
@@ -196,12 +197,12 @@ describe('rehydrateForRepo の直列化 (#297)', () => {
       }
     })
 
-    const promiseA = rehydrateForRepo('repoA')
+    const promiseA = rehydrateForRepo(asRepoKeyForTest('repoA'))
     await vi.waitFor(() => {
       expect(mocks.setCurrentRepo).toHaveBeenCalledTimes(1)
     })
 
-    rehydrateForRepo('repoD')
+    rehydrateForRepo(asRepoKeyForTest('repoD'))
 
     let waitResolved = false
     const waitPromise = waitForRehydrate().then(() => {
@@ -256,7 +257,7 @@ describe('rehydrateForRepo の例外耐性 (#297 must1/must2)', () => {
       return null
     })
 
-    const promiseA = rehydrateForRepo('repoA')
+    const promiseA = rehydrateForRepo(asRepoKeyForTest('repoA'))
     // 呼び出し元（例: handleSettingsChange の fire-and-forget rehydrate）は
     // 自前で .catch する契約。本テストの主眼はキュー処理なので同様に握る。
     promiseA.catch(() => {})
@@ -271,7 +272,7 @@ describe('rehydrateForRepo の例外耐性 (#297 must1/must2)', () => {
     expect(mocks.setCurrentRepo).toHaveBeenNthCalledWith(1, 'repoA')
 
     // repoA が止まっている間に repoB への切替要求が来る
-    rehydrateForRepo('repoB')
+    rehydrateForRepo(asRepoKeyForTest('repoB'))
 
     // repoA の getPersistedMetadata を失敗させる
     rejectRepoAMetadata(new Error('repoA metadata read failed'))
@@ -289,7 +290,7 @@ describe('rehydrateForRepo の例外耐性 (#297 must1/must2)', () => {
 
     // ゴースト適用の検知: 無関係な後続の rehydrateForRepo('repoD') が、
     // 残留した nextRehydrateKey のせいで余計な repoKey まで適用してしまわないこと
-    const promiseD = rehydrateForRepo('repoD')
+    const promiseD = rehydrateForRepo(asRepoKeyForTest('repoD'))
     await promiseD
     expect(mocks.setCurrentRepo).toHaveBeenCalledTimes(3)
     expect(mocks.setCurrentRepo).toHaveBeenNthCalledWith(3, 'repoD')
@@ -298,7 +299,7 @@ describe('rehydrateForRepo の例外耐性 (#297 must1/must2)', () => {
   it('must2: waitForRehydrate() はrehydrate失敗のrejectを外へ伝播させず、完了だけを待つ', async () => {
     mocks.getPersistedMetadata.mockRejectedValueOnce(new Error('boom'))
 
-    const promiseA = rehydrateForRepo('repoA')
+    const promiseA = rehydrateForRepo(asRepoKeyForTest('repoA'))
     // rehydrateForRepo 自体の Promise は reject する契約（呼び出し元の責務で処理）。
     // ここでは unhandled rejection を避けるためだけに握る。
     promiseA.catch(() => {})
@@ -341,7 +342,7 @@ describe('rehydrateForRepo の setCurrentRepo 失敗経路 (#297 T1)', () => {
         }
       })
 
-      const promiseA = rehydrateForRepo('repoA')
+      const promiseA = rehydrateForRepo(asRepoKeyForTest('repoA'))
       // setCurrentRepo失敗経路はapplyRehydrateForRepo内部でcatchされ、
       // 例外を再throwしない（早期returnのみ）ため、単独では reject しない契約。
       // 念のため unhandled rejection 対策として握っておく。
@@ -353,7 +354,7 @@ describe('rehydrateForRepo の setCurrentRepo 失敗経路 (#297 T1)', () => {
       expect(mocks.setCurrentRepo).toHaveBeenNthCalledWith(1, 'repoA')
 
       // repoA の setCurrentRepo がまだ失敗する前に、次のキーをキューする
-      rehydrateForRepo('repoB')
+      rehydrateForRepo(asRepoKeyForTest('repoB'))
 
       // repoA の setCurrentRepo を失敗させる
       rejectRepoA(new Error('failed to open per-repo db'))
@@ -395,7 +396,7 @@ describe('rehydrateForRepo のガード解除（例外経路） (#297 T2)', () =
     try {
       mocks.getPersistedMetadata.mockRejectedValueOnce(new Error('boom'))
 
-      const promiseA = rehydrateForRepo('repoA')
+      const promiseA = rehydrateForRepo(asRepoKeyForTest('repoA'))
       promiseA.catch(() => {})
 
       // must1 は reject すること自体は検証済みなのでここでは前提としてのみ使う
@@ -445,7 +446,7 @@ describe('rehydrateForRepo のガード状態遷移とデータ最終性 (#297 T
     }
     mocks.loadNotes.mockImplementation(async () => notesByRepo[currentKey] ?? [])
 
-    const promiseA = rehydrateForRepo('repoA')
+    const promiseA = rehydrateForRepo(asRepoKeyForTest('repoA'))
     await vi.waitFor(() => {
       expect(mocks.setCurrentRepo).toHaveBeenCalledTimes(1)
     })
@@ -453,8 +454,8 @@ describe('rehydrateForRepo のガード状態遷移とデータ最終性 (#297 T
     expect(mocks.setRehydrating.mock.calls.map(([v]) => v)).toEqual([true])
 
     // repoA 実行中に repoB → repoC の順で切替要求（repoB は中間破棄される想定）
-    rehydrateForRepo('repoB')
-    rehydrateForRepo('repoC')
+    rehydrateForRepo(asRepoKeyForTest('repoB'))
+    rehydrateForRepo(asRepoKeyForTest('repoC'))
 
     resolveGateA()
     await promiseA
@@ -508,13 +509,13 @@ describe('rehydrateForRepo の二重送信 dedupe 非対応 (#297 T4)', () => {
       }
     })
 
-    const promiseA = rehydrateForRepo('repoA')
+    const promiseA = rehydrateForRepo(asRepoKeyForTest('repoA'))
     await vi.waitFor(() => {
       expect(mocks.setCurrentRepo).toHaveBeenCalledTimes(1)
     })
 
     // 実行中に同じ repoA を再要求（nit9: dedupe しない）
-    const promiseA2 = rehydrateForRepo('repoA')
+    const promiseA2 = rehydrateForRepo(asRepoKeyForTest('repoA'))
     expect(promiseA2).toBe(promiseA)
 
     resolveGateA()
@@ -555,13 +556,13 @@ describe('rehydrateForRepo の A実行中→B→A 分岐 (#297 T5)', () => {
       }
     })
 
-    const promiseA = rehydrateForRepo('repoA')
+    const promiseA = rehydrateForRepo(asRepoKeyForTest('repoA'))
     await vi.waitFor(() => {
       expect(mocks.setCurrentRepo).toHaveBeenCalledTimes(1)
     })
 
-    rehydrateForRepo('repoB')
-    const promiseA2 = rehydrateForRepo('repoA')
+    rehydrateForRepo(asRepoKeyForTest('repoB'))
+    const promiseA2 = rehydrateForRepo(asRepoKeyForTest('repoA'))
     expect(promiseA2).toBe(promiseA)
 
     resolveGateA()
@@ -609,7 +610,7 @@ describe('waitForRehydrate の追従 (#297 T7)', () => {
       if (repoKey === 'repoB') await gateB
     })
 
-    const promiseA = rehydrateForRepo('repoA')
+    const promiseA = rehydrateForRepo(asRepoKeyForTest('repoA'))
     await vi.waitFor(() => {
       expect(mocks.setCurrentRepo).toHaveBeenCalledTimes(1)
     })
@@ -619,7 +620,7 @@ describe('waitForRehydrate の追従 (#297 T7)', () => {
     // Promise の reaction は attach 順に実行されるため、これで
     // 「repoB 起動 → 内部ループの再チェック」の順序を保証できる。
     const chainedStartB = promiseA.then(() => {
-      rehydrateForRepo('repoB')
+      rehydrateForRepo(asRepoKeyForTest('repoB'))
     })
 
     let waitResolved = false
@@ -663,7 +664,7 @@ describe('rehydrateForRepo のログ出力 (#297 T10/T11)', () => {
   it('T10: 正常系ではconsole.errorが呼ばれない', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
-      await rehydrateForRepo('repoA')
+      await rehydrateForRepo(asRepoKeyForTest('repoA'))
       expect(errorSpy).not.toHaveBeenCalled()
     } finally {
       errorSpy.mockRestore()
@@ -676,7 +677,7 @@ describe('rehydrateForRepo のログ出力 (#297 T10/T11)', () => {
       const error = new Error('open failed')
       mocks.setCurrentRepo.mockRejectedValueOnce(error)
 
-      await rehydrateForRepo('repoA')
+      await rehydrateForRepo(asRepoKeyForTest('repoA'))
 
       expect(errorSpy).toHaveBeenCalledWith('Failed to open per-repo DB:', error)
     } finally {
@@ -690,7 +691,7 @@ describe('rehydrateForRepo のログ出力 (#297 T10/T11)', () => {
       const error = new Error('load failed')
       mocks.loadNotes.mockRejectedValueOnce(error)
 
-      await rehydrateForRepo('repoA')
+      await rehydrateForRepo(asRepoKeyForTest('repoA'))
 
       expect(errorSpy).toHaveBeenCalledWith('Failed to load cached data for new repo:', error)
     } finally {
@@ -704,7 +705,7 @@ describe('rehydrateForRepo のログ出力 (#297 T10/T11)', () => {
       const error = new Error('flush failed')
       mocks.flushPendingSaves.mockRejectedValueOnce(error)
 
-      await rehydrateForRepo('repoA')
+      await rehydrateForRepo(asRepoKeyForTest('repoA'))
 
       expect(errorSpy).toHaveBeenCalledWith(
         'Failed to flush pending saves before repo switch:',

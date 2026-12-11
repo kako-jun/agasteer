@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { asRepoKeyForTest } from '../sync/sync-target'
 
 // #332 E: リポ切替で、旧リポの保存に失敗して保留に戻った分を取り下げることを縛る。
 // auto-save は実物。保存関数だけモックして、失敗 → リポ切替 → 次の flush の書き込みを数える。
@@ -65,7 +66,7 @@ describe('リポ切替と、失敗して保留に戻った保存 (#332 E)', () =
     save.mockRejectedValueOnce(new Error('quota'))
     schedule()
     // 切替の先頭の flush で失敗し、保留に戻る
-    await rehydrateForRepo('repoB')
+    await rehydrateForRepo(asRepoKeyForTest('repoB'))
     expect(save).toHaveBeenCalledTimes(1)
     await autoSave.flushPendingSaves()
     expect(save).toHaveBeenCalledTimes(1)

@@ -12,6 +12,7 @@ import type { Pane } from './navigation'
 import type { PaneActions } from './stores'
 import { _ } from './i18n'
 import { shouldQueueRepoSync } from './sync/repo-sync-queue'
+import { getSyncTarget, isSyncConfigured } from './sync/sync-target'
 import { locale } from 'svelte-i18n'
 import {
   settings,
@@ -382,7 +383,11 @@ export function handleThemeChange(theme: typeof settings.value.theme) {
 }
 
 export function handleSettingsChange(payload: Partial<typeof settings.value>) {
-  const repoChanged = payload.repoName !== undefined && payload.repoName !== settings.value.repoName
+  // リポの切替かどうかは保存キーで決める（`.git`・末尾 `/`・`http`・ホストの大文字など、綴りだけ違う同じリポは切替にしない。#378）
+  const nextRepoKey =
+    payload.repoName !== undefined ? getSyncTarget({ repoName: payload.repoName }).key : null
+  const repoChanged =
+    payload.repoName !== undefined && nextRepoKey !== getSyncTarget(settings.value).key
   const tokenChanged = payload.token !== undefined && payload.token !== settings.value.token
   const next = { ...settings.value, ...payload }
   if (repoChanged) {
@@ -417,15 +422,15 @@ export function handleSettingsChange(payload: Partial<typeof settings.value>) {
     // 処理が新DBへ書き込みを行ってしまう。その場合は pendingRehydrateRepo に
     // 退避し、pull/push 完了時の runPendingRepoSyncIfIdle 経路で rehydrate
     // してから pending pull を走らせる。
-    if (payload.repoName) {
+    if (nextRepoKey) {
       // #206: 背景 Push 中も別の repo 切替は queue する
       const syncBusy =
         isPulling.value || isPushing.value || isPushingBackground.value || appState.isArchiveLoading
       if (syncBusy) {
-        appState.pendingRehydrateRepo = payload.repoName
+        appState.pendingRehydrateRepo = nextRepoKey
       } else {
         appState.pendingRehydrateRepo = null
-        rehydrateForRepo(payload.repoName).catch((error) => {
+        rehydrateForRepo(nextRepoKey).catch((error) => {
           console.error('Failed to rehydrate stores for new repo:', error)
         })
       }
@@ -458,7 +463,7 @@ export async function handleCloseSettings() {
     // 自前に rehydrateForRepo() を起動・await する経路とも衝突しない。
     await waitForRehydrate()
 
-    const hasValidConfig = !!(settings.value.token && settings.value.repoName)
+    const hasValidConfig = isSyncConfigured(settings.value)
     if (hasValidConfig) {
       if (
         shouldQueueRepoSync(

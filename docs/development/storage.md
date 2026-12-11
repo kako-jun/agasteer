@@ -71,12 +71,12 @@ Agasteerのデータ永続化スキーマについて説明します。
 
 `pushInFlightAt` は飛行中でない場合は JSON から **欠損** する（`null` ではなく undefined のため）。サンプルでは飛行中の時刻を示している。
 
-リポを切り替えると、`currentRepoKey`（`settings.repoName`）から対応するスロットが読み書きされる。別リポの同期状態は維持されるため、戻ってきたときに差分Pullを再利用できる。
+リポを切り替えると、`currentRepoKey`（`getSyncTarget(settings).key`。保存値が `owner/repo` でも URL でも GitHub では `owner/repo` を入力の大文字小文字のまま。認識できない値は生の値）から対応するスロットが読み書きされる。キーは `RepoKey`（ブランド型）で、`byRepo` の添え字・IndexedDB 名・キャッシュキーはこれだけを使う（#378・[gitlab-design.md](./gitlab-design.md) §1.9・§2.3）。別リポの同期状態は維持されるため、戻ってきたときに差分Pullを再利用できる。
 
 `metadata.notes` / `metadata.leaves` は件数に比例して増えるため localStorage には保存せず、IndexedDB の `agasteer/metadata` に保存する。
 
-- 起動時に `settings.repoName` が未設定の場合、`getPersistedDirtyFlag()` は `false` を返す（dirty復元はスキップ）。ユーザーが設定画面からリポを指定した後に改めて per-repo slot が参照される。
-- 起動直後にアプリは eager に `setCurrentRepo(settings.repoName)` を呼んで per-repo DB を開く。設定画面を開く前にノート/リーフ一覧を表示するためで、遅延オープンにするとホーム画面表示までブロックされるためこの方式を採用している。
+- 起動時に同期先（`settings.repoName`）が未設定の場合、`getPersistedDirtyFlag()` は `false` を返す（dirty復元はスキップ）。ユーザーが設定画面からリポを指定した後に改めて per-repo slot が参照される。
+- 起動直後にアプリは eager に `setCurrentRepo(getSyncTarget(settings).key)` を呼んで per-repo DB を開く。設定画面を開く前にノート/リーフ一覧を表示するためで、遅延オープンにするとホーム画面表示までブロックされるためこの方式を採用している。
 
 ### 保存タイミング
 
@@ -157,7 +157,7 @@ IndexedDBは**リポジトリ単位のDB**、**共有DB**、**metadata DB**の3�
 
 - **名前**: `agasteer/db/<sanitized>`（`<sanitized>` は `owner/repo` の `/` を `__` に置換したもの。例: `agasteer/db/kako-jun__notes`）
 - **用途**: そのリポから取得したノート・リーフのキャッシュ
-- **切り替え**: `settings.repoName` を変更すると旧DBを `close()` し、新リポ名から生成したDBを `open()` する（`rehydrateForRepo()`）
+- **切り替え**: 同期先の保存キーが変わると旧DBを `close()` し、新しいキーから生成したDBを `open()` する（`rehydrateForRepo()`）。綴りだけ違う同じリポ（`.git`・末尾 `/`・`http`・ホストの大文字）への変更は切替にしない
 - **オブジェクトストア**:
   - `notes`: ノートデータ（Home用）
   - `leaves`: リーフデータ（Home用）

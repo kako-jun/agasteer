@@ -114,13 +114,18 @@
   "settings": {
     "title": "設定",
     "qrCodeDescription": "スマホ用QRコード",
+    "sync": {
+      "unrecognizedUrl": "https://github.com/owner/repo の形で入れてください。",
+      "unsupportedHost": "対応している同期先は github.com です。",
+      "credentialsInUrl": "URL に認証情報を含めないでください。トークンはトークン欄に入れてください。"
+    },
     "github": {
       "title": "GitHub連携",
-      "repoName": "リポジトリ名（owner/repo）",
-      "repoPlaceholder": "owner/repo",
+      "repoName": "リポジトリの URL",
+      "repoPlaceholder": "https://github.com/owner/repo",
       "repoHelp": {
         "title": "リポジトリ名の確認方法",
-        "description": "GitHubでリポジトリを開き、URLから「ユーザー名/リポジトリ名」の形式で入力してください。"
+        "description": "GitHub でリポジトリを開き、ブラウザのアドレス欄の URL をそのまま貼ってください。"
       },
       "token": "GitHubトークン",
       "tokenPlaceholder": "ghp_...",

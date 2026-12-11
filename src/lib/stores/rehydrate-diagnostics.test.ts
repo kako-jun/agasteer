@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { asRepoKeyForTest } from '../sync/sync-target'
 
 // #317: rehydrate での lastKnownCommitSha 差し替えの診断記録。
 
@@ -113,7 +114,7 @@ describe('rehydrate-sha の記録 (#317)', () => {
   it('oldSha / newSha（どちらも SHA）を記録し、store は新しい値に差し替わる', async () => {
     lastKnownCommitSha.value = OLD
     mocks.getPersistedCommitSha.mockReturnValue(NEW)
-    await rehydrateForRepo('owner/repo')
+    await rehydrateForRepo(asRepoKeyForTest('owner/repo'))
     expect(diag.recordDiag).toHaveBeenCalledExactlyOnceWith('rehydrate-sha', {
       oldSha: OLD,
       newSha: NEW,
@@ -124,14 +125,14 @@ describe('rehydrate-sha の記録 (#317)', () => {
   it('旧値が null でも記録される（oldSha=null）', async () => {
     lastKnownCommitSha.value = null
     mocks.getPersistedCommitSha.mockReturnValue(NEW)
-    await rehydrateForRepo('owner/repo')
+    await rehydrateForRepo(asRepoKeyForTest('owner/repo'))
     expect(diag.recordDiag).toHaveBeenCalledWith('rehydrate-sha', { oldSha: null, newSha: NEW })
   })
 
   it('新値が null でも記録される（newSha=null）', async () => {
     lastKnownCommitSha.value = OLD
     mocks.getPersistedCommitSha.mockReturnValue(null)
-    await rehydrateForRepo('owner/repo')
+    await rehydrateForRepo(asRepoKeyForTest('owner/repo'))
     expect(diag.recordDiag).toHaveBeenCalledWith('rehydrate-sha', { oldSha: OLD, newSha: null })
   })
 
@@ -143,9 +144,9 @@ describe('rehydrate-sha の記録 (#317)', () => {
       if (k === 'repoA') await gateP
     })
     mocks.getPersistedCommitSha.mockReturnValue(NEW)
-    const p = rehydrateForRepo('repoA')
+    const p = rehydrateForRepo(asRepoKeyForTest('repoA'))
     await vi.waitFor(() => expect(mocks.setCurrentRepo).toHaveBeenCalledTimes(1))
-    void rehydrateForRepo('repoB')
+    void rehydrateForRepo(asRepoKeyForTest('repoB'))
     gate()
     await p
     expect(diag.recordDiag.mock.calls.filter((c) => c[0] === 'rehydrate-sha')).toHaveLength(1)
@@ -161,7 +162,7 @@ describe('rehydrate とアーカイブのメモリ (#332 D)', () => {
     archiveNotes.value = [{ id: 'n', name: 'old repo', order: 0 }] as never
     archiveLeaves.value = [{ id: 'l' }] as never
 
-    await rehydrateForRepo('owner/other')
+    await rehydrateForRepo(asRepoKeyForTest('owner/other'))
 
     expect(isArchiveLoaded.value).toBe(false)
     expect(archiveNotes.value).toEqual([])

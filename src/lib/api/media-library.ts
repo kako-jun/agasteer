@@ -12,6 +12,7 @@
  */
 
 import type { Settings } from '../types'
+import { getSyncTarget } from '../sync/sync-target'
 import {
   isMediaConfigured,
   fetchWithTimeout,
@@ -68,7 +69,7 @@ export async function listMediaAssets(settings: Settings): Promise<MediaListResu
   if (!isMediaConfigured(settings)) {
     return { ok: false, errorKind: 'not_configured' }
   }
-  const mediaRepo = getMediaRepoFullName(settings.repoName)
+  const mediaRepo = getMediaRepoFullName(getSyncTarget(settings).repoName)
   try {
     const provider = createHostingProvider(settings)
     const treeReq = provider.getTree(mediaRepo, 'HEAD', {}, { cache: 'no-store' })
@@ -120,7 +121,7 @@ export async function deleteMediaAsset(
   if (!isMediaConfigured(settings)) {
     return { ok: false, errorKind: 'not_configured' }
   }
-  const mediaRepo = getMediaRepoFullName(settings.repoName)
+  const mediaRepo = getMediaRepoFullName(getSyncTarget(settings).repoName)
   try {
     // #262: ユーザー起点の操作なのでチェーンは塞がないが、ストール時に
     // 削除ボタンが無期限にぶら下がらないよう同じ 30 秒で有限化する

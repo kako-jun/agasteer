@@ -1,5 +1,6 @@
 import { get } from 'svelte/store' // for svelte-i18n only
 import type { Note, Leaf, WorldType } from '../types'
+import { isSyncConfigured } from '../sync/sync-target'
 import type { Pane } from '../navigation'
 import { showPushToast, choiceAsync, alertAsync } from '../ui'
 import {
@@ -69,7 +70,7 @@ async function saveArchiveCache(): Promise<void> {
 async function loadArchiveForMove(): Promise<{ notes: Note[]; leaves: Leaf[] } | null> {
   const $settings = settings.value
   // GitHub設定がない場合は到達しないはず（ガラス効果でブロックされる）
-  if (!($settings.token && $settings.repoName)) return null
+  if (!isSyncConfigured($settings)) return null
   appState.isArchiveLoading = true
   try {
     if (!(await loadArchiveIntoStores())) return null

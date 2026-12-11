@@ -19,7 +19,14 @@ export type View = 'home' | 'settings' | 'edit' | 'note' | 'preview' | 'media'
 export type WorldType = 'home' | 'archive'
 
 export interface Settings {
+  /** GitHub のトークン（意味は今のまま） */
   token: string
+  /** GitLab（gitlab.com）のトークン。保存の土台だけ（#378）。画面と通信は PR 12 以降 */
+  gitlabToken?: string
+  /**
+   * 同期先の保存値。`owner/repo`（旧形式）か URL。**生のまま使わない**: 判別・キー・API のパスは
+   * `getSyncTarget(settings)`（`sync/sync-target.ts`）から取る（#378・設計書 §2.3）
+   */
   repoName: string
   repoHistory?: string[]
   theme: ThemeType

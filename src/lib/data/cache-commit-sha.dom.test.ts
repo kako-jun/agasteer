@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
+import { asRepoKeyForTest } from '../sync/sync-target'
 
 type Storage = typeof import('./storage')
 
@@ -39,7 +40,7 @@ async function openTab(memorySha: () => string | null): Promise<Storage> {
   vi.resetModules()
   const tab = await import('./storage')
   tab.setCacheCommitShaSource(memorySha)
-  await tab.setCurrentRepo(REPO)
+  await tab.setCurrentRepo(asRepoKeyForTest(REPO))
   return tab
 }
 
@@ -152,7 +153,7 @@ describe('基準コミットの書き込み', () => {
     vi.resetModules()
     const tab = await import('./storage')
     opened.push(tab)
-    await tab.setCurrentRepo(REPO)
+    await tab.setCurrentRepo(asRepoKeyForTest(REPO))
     await tab.saveNotes([note])
     expect(persisted()).toBe(Y)
   })

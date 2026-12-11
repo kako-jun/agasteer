@@ -8,6 +8,7 @@
 
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
+import { asRepoKeyForTest } from '../sync/sync-target'
 
 const REPO_KEY = 'owner/repo'
 const DB_NAME = 'agasteer/db/owner__repo'
@@ -101,7 +102,7 @@ describe('per-repo DB の v1→v2 移行', () => {
     v1Db.close()
 
     const { storage } = await loadModules()
-    await storage.setCurrentRepo(REPO_KEY)
+    await storage.setCurrentRepo(asRepoKeyForTest(REPO_KEY))
     const db = await storage.getCurrentDb()
 
     // v2 で新 store が存在する
@@ -118,7 +119,7 @@ describe('per-repo DB の v1→v2 移行', () => {
 
   it('接続保持中に上位バージョンの open が来ても blocked にならない（onversionchange で自ら閉じる）', async () => {
     const { storage } = await loadModules()
-    await storage.setCurrentRepo(REPO_KEY)
+    await storage.setCurrentRepo(asRepoKeyForTest(REPO_KEY))
     await storage.getCurrentDb() // v2 接続を握った状態にする
 
     let blocked = false
@@ -141,7 +142,7 @@ describe('per-repo DB の v1→v2 移行', () => {
 
   it('新規 DB でも全 6 store が揃う', async () => {
     const { storage } = await loadModules()
-    await storage.setCurrentRepo(REPO_KEY)
+    await storage.setCurrentRepo(asRepoKeyForTest(REPO_KEY))
     const db = await storage.getCurrentDb()
 
     expect(Array.from(db.objectStoreNames).sort()).toEqual(
@@ -156,7 +157,7 @@ describe('per-repo DB の v1→v2 移行', () => {
 describe('mediaPending アクセサ', () => {
   it('MediaPendingItem の put→get で ArrayBuffer が byte 単位で無傷に戻る', async () => {
     const { storage, mediaStorage } = await loadModules()
-    await storage.setCurrentRepo(REPO_KEY)
+    await storage.setCurrentRepo(asRepoKeyForTest(REPO_KEY))
 
     const bytes = new Uint8Array(256)
     for (let i = 0; i < bytes.length; i++) bytes[i] = i
@@ -173,7 +174,7 @@ describe('mediaPending アクセサ', () => {
 
   it('structured clone できない値の put は Promise reject になる', async () => {
     const { storage, mediaStorage } = await loadModules()
-    await storage.setCurrentRepo(REPO_KEY)
+    await storage.setCurrentRepo(asRepoKeyForTest(REPO_KEY))
 
     const bad = makePendingItem() as Record<string, unknown>
     bad.callback = () => {} // 関数は structured clone 不可
@@ -184,7 +185,7 @@ describe('mediaPending アクセサ', () => {
 
   it('getAllPendingMedia は挿入順に依らず enqueuedAt 昇順で返す', async () => {
     const { storage, mediaStorage } = await loadModules()
-    await storage.setCurrentRepo(REPO_KEY)
+    await storage.setCurrentRepo(asRepoKeyForTest(REPO_KEY))
 
     // キー順（a→b→c）と enqueuedAt 順が食い違うように入れる
     await mediaStorage.putPendingMedia(makePendingItem({ filename: 'a.png', enqueuedAt: 300 }))
@@ -197,7 +198,7 @@ describe('mediaPending アクセサ', () => {
 
   it('未存在キーの get は null を返す', async () => {
     const { storage, mediaStorage } = await loadModules()
-    await storage.setCurrentRepo(REPO_KEY)
+    await storage.setCurrentRepo(asRepoKeyForTest(REPO_KEY))
 
     expect(await mediaStorage.getPendingMedia('no-such-file.png')).toBeNull()
     expect(await mediaStorage.getCachedMedia('https://example.invalid/none')).toBeNull()
@@ -210,7 +211,7 @@ describe('mediaPending アクセサ', () => {
 describe('mediaCache アクセサ', () => {
   it('getAllCachedMediaMeta は url/size/lastAccessedAt のみで data を含まない', async () => {
     const { storage, mediaStorage } = await loadModules()
-    await storage.setCurrentRepo(REPO_KEY)
+    await storage.setCurrentRepo(asRepoKeyForTest(REPO_KEY))
 
     const url = 'https://raw.githubusercontent.com/owner/repo-media/main/x.png'
     await mediaStorage.putCachedMedia({

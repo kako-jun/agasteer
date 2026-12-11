@@ -67,6 +67,7 @@ import { get } from 'svelte/store'
 import { _ } from '../i18n'
 import { recordDiag } from '../diagnostics/record'
 import { runPendingRepoSyncIfIdle as runPendingRepoSyncIfIdleShared } from '../sync/repo-sync-queue'
+import { getSyncTarget, isSyncConfigured } from '../sync/sync-target'
 
 export async function runPendingRepoSyncIfIdle(): Promise<void> {
   // #297 should2: rehydrateForRepo 実行中なら先に完了を待ってからアイドル判定する。
@@ -76,7 +77,7 @@ export async function runPendingRepoSyncIfIdle(): Promise<void> {
   // ロックが奪われて canSync で黙って return する — キューにも積まれず Pull が消える。
   await waitForRehydrate()
 
-  const hasValidConfig = !!(settings.value.token && settings.value.repoName)
+  const hasValidConfig = isSyncConfigured(settings.value)
   await runPendingRepoSyncIfIdleShared(
     {
       isPulling: isPulling.value,
@@ -321,10 +322,10 @@ export async function pullFromGitHub(
 
     // #321: ここから取得が終わるまで手元は欠けうる。このタブの状態と、アプリが終了しても次の起動で
     // 区別できる永続の記録を、消す前に残す
-    const pullRepoName = settings.value.repoName
+    const pullRepoKey = getSyncTarget(settings.value).key
     // 失敗してキャッシュを書き戻すときの値。永続の記録かこのタブのどちらかが欠けうるなら、欠けうる
-    const brokenBefore = getPersistedCacheState(pullRepoName).cacheBroken || isLocalIncomplete()
-    setPersistedCacheBroken(pullRepoName, true)
+    const brokenBefore = getPersistedCacheState(pullRepoKey).cacheBroken || isLocalIncomplete()
+    setPersistedCacheBroken(pullRepoKey, true)
     setLocalCacheBroken(true)
 
     // #394: リモートの metadata.json が壊れていたときに、ID・order・バッジを引き継ぐための手元の構造。
@@ -429,7 +430,7 @@ export async function pullFromGitHub(
     if (result.success) {
       // #321: 手元は全件そろった（下の保存が失敗しても、メモリは完全）
       markLocalPulled()
-      setPersistedPulledOnce(pullRepoName)
+      setPersistedPulledOnce(pullRepoKey)
       forgetNotifiedMergeFailure()
       appState.isPullCompleted = true
       appState.selectedIndexLeft = 0
@@ -506,7 +507,7 @@ export async function pullFromGitHub(
         leavesResult.status === 'fulfilled' &&
         archiveResults.every((r) => r.status === 'fulfilled')
       ) {
-        setPersistedCacheBroken(pullRepoName, false)
+        setPersistedCacheBroken(pullRepoKey, false)
       }
 
       await tick()
@@ -557,7 +558,7 @@ export async function pullFromGitHub(
         try {
           await restoreFromBackup(backup)
           // 手元もバックアップ（＝Pull 前のキャッシュ）に戻す。pulledOnce は変えない
-          setPersistedCacheBroken(pullRepoName, brokenBefore)
+          setPersistedCacheBroken(pullRepoKey, brokenBefore)
           setLocalCacheBroken(brokenBefore)
           notes.value = backup.notes
           leaves.value = backup.leaves

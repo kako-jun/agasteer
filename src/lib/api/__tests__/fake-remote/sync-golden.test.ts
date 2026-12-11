@@ -49,9 +49,17 @@ import { Device, type World } from './device'
 
 /**
  * `settings.repoName` に入れる保存値の形。どの形でも、GitHub への通信は同じ（ゴールデンは 1 つ）。
- * 設計書 §4.2・§3.6。URL 形式は `parseSyncUrl`（PR 6a）が入るまで解釈されないので、まだ足さない。
+ * 設計書 §4.2・§3.6。URL の形（`parseSyncUrl`・PR 6a で解釈）でも、手元の保存キーは `owner/repo` のまま
+ * なので、全シナリオが `owner/repo` のときと同じゴールデンになる（1 バイトも違わない）。
  */
-const REPO_FORMS: { label: string; value: string }[] = [{ label: 'owner/repo', value: REPO }]
+const REPO_FORMS: { label: string; value: string }[] = [
+  { label: 'owner/repo', value: REPO },
+  { label: 'URL', value: `https://github.com/${REPO}` },
+  {
+    label: '綴りの違う URL（http・大文字のホスト・.git・末尾 /）',
+    value: `http://GitHub.com/${REPO}.git/`,
+  },
+]
 
 let world: World
 
@@ -92,12 +100,4 @@ describe.each(REPO_FORMS)('通信ゴールデン（保存値: $label）', ({ val
     },
     SCENARIO_TIMEOUT_MS
   )
-})
-
-// 保存値が URL の形のときも同じゴールデンになること（1 バイトも違わない）を確かめる行。
-// URL 形式は PR 6a（parseSyncUrl・getSyncTarget）で解釈されるようになる。それまでは
-// settings.repoName に URL を入れると API の URL が壊れるので、ここでは走らせられない。
-// PR 6a は REPO_FORMS に { label: 'URL', value: 'https://github.com/owner/repo' } を足すだけでよい。
-describe('保存値が URL の形のとき', () => {
-  it.todo('全シナリオが owner/repo のときと同じゴールデンになる（PR 6a で REPO_FORMS に足す）')
 })

@@ -13,6 +13,7 @@
  */
 
 import { recordDiag } from '../diagnostics/record'
+import type { RepoKey } from '../sync/sync-target'
 import {
   notes,
   leaves,
@@ -56,7 +57,7 @@ import { waitForPendingMediaInserts } from '../api/media/insert-phase'
  * 初回（キャッシュなし）の場合はストアが空のままになり、
  * 既存の Pull ロジックが commitSha=null を見て初回 Pull を実行する。
  */
-async function applyRehydrateForRepo(repoKey: string): Promise<void> {
+async function applyRehydrateForRepo(repoKey: RepoKey): Promise<void> {
   // #254: 添付フローの挿入フェーズが進行中なら着地を待つ。待たずにクリアすると、
   // アップロード済みメディアへの参照テキストが旧リポの store/DB に載る前に消え、
   // メディアが孤児化する（push/pull preflight と同じレースのリポ切替版）。
@@ -95,9 +96,9 @@ async function applyRehydrateForRepo(repoKey: string): Promise<void> {
 
   // #297 nit8: この時点で既に次の切替要求（nextRehydrateKey）が来ていれば、
   // repoKey はもう最終適用対象ではないと確定している（次の周回で最終キーに
-  // 対してこの続きが行われる）。settings.repoName は切替操作の時点で既に
+  // 対してこの続きが行われる）。設定のリポ（保存キー）は切替操作の時点で既に
   // 最終リポを指しているため、これより先の getPersistedCommitSha() /
-  // getPersistedMetadata() は「repoKey の」ではなく「settings.repoName（＝
+  // getPersistedMetadata() は「repoKey の」ではなく「現在の設定の保存キー（＝
   // 最終リポ）の」スロットを読んでしまい、この中間 repoKey の notes/leaves と
   // 食い違う SHA/metadata が一瞬 store に混線する。無駄な IndexedDB 読み出しも
   // 合わせて避けるため、ここで打ち切る（最終適用時に全状態が揃うので安全）。
@@ -146,7 +147,7 @@ async function applyRehydrateForRepo(repoKey: string): Promise<void> {
 let rehydrateInFlight: Promise<void> | null = null
 // 実行中にさらに要求された repoKey。呼び出しのたびに上書きするので、
 // 常に「最後に要求された repoKey」だけが残り、中間の要求は破棄される。
-let nextRehydrateKey: string | null = null
+let nextRehydrateKey: RepoKey | null = null
 
 /**
  * rehydrateForRepo を直列化して実行する（#297）。
@@ -178,7 +179,7 @@ let nextRehydrateKey: string | null = null
  * 適用され得るが、2回目は1回目と同じ内容の再適用になるだけで無害。
  * キュー消費ロジックを単純に保つことを優先する。
  */
-export function rehydrateForRepo(repoKey: string): Promise<void> {
+export function rehydrateForRepo(repoKey: RepoKey): Promise<void> {
   if (rehydrateInFlight) {
     nextRehydrateKey = repoKey
     return rehydrateInFlight

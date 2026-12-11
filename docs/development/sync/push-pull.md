@@ -892,7 +892,7 @@ Pull の開始時は、バックアップ（`createBackup()`、IndexedDB を読�
 
 設定画面を閉じるときに**Pullが実行されるのは、リポジトリまたはトークンが変更された場合、もしくはインポートが行われた場合のみ**（`handleCloseSettings()`）。テーマやツール名だけの変更ではPullは実行されない。
 
-さらに、**トークンまたはリポジトリ名が空の場合**（`hasValidConfig = false`）は**Pullを実行せず、初回Pull前の状態に戻す**（`isPullCompleted = false` → `isFirstPriorityFetched = false` + `resetForRepoSwitch()` + `archiveLeafStatsStore.reset()`）。これにより、設定が不完全な状態でデータ操作が行われることを防ぐ。
+さらに、**トークンまたはリポジトリ名が空・認識できない場合**（`hasValidConfig = false`。`isSyncConfigured` が偽）は**Pullを実行せず、初回Pull前の状態に戻す**（`isPullCompleted = false` → `isFirstPriorityFetched = false` + `resetForRepoSwitch()` + `archiveLeafStatsStore.reset()`）。これにより、設定が不完全な状態でデータ操作が行われることを防ぐ。
 
 Pull/Push（背景Push含む）/アーカイブロード中に設定画面を閉じた場合は、即時Pullではなく**予約Pull**に切り替える。`pendingRepoSync = true` を立て、進行中の同期処理が完了した直後に、最新の `settings.repoName` / `settings.token` に対して `pullFromGitHub(false)` を1回だけ自動実行する。
 
@@ -929,7 +929,11 @@ Pull/Push（背景Push含む）/アーカイブロード中に設定画面を閉
 
 ```typescript
 // pane-actions-factory.svelte.ts handleSettingsChange() 内（要旨）
-const repoChanged = payload.repoName !== undefined && payload.repoName !== settings.value.repoName
+// 切替かどうかは保存キーで決める（綴りだけ違う同じリポは切替にしない。#378）
+const nextRepoKey =
+  payload.repoName !== undefined ? getSyncTarget({ repoName: payload.repoName }).key : null
+const repoChanged =
+  payload.repoName !== undefined && nextRepoKey !== getSyncTarget(settings.value).key
 const tokenChanged = payload.token !== undefined && payload.token !== settings.value.token
 if (repoChanged) {
   appState.isPullCompleted = false
@@ -1041,7 +1045,7 @@ sequenceDiagram
     User->>Settings: リポジトリ名を「new/repo」に変更
     Settings->>HSC: onSettingsChange({ repoName: "new/repo" })
 
-    Note over HSC: repoChanged =<br/>payload.repoName !== undefined &&<br/>payload.repoName !== $settings.repoName<br/>→ true
+    Note over HSC: repoChanged =<br/>payload.repoName !== undefined &&<br/>保存キー(payload.repoName) !== 保存キー(settings)<br/>→ true
     HSC->>HSC: isPullCompleted = false
     HSC->>HSC: isFirstPriorityFetched = false
     HSC->>HSC: repoChangePending = true
@@ -1063,10 +1067,10 @@ sequenceDiagram
     opt payload.repoName が設定されている（repoChanged=trueでも空文字なら不成立）
         alt isPulling/isPushing/isPushingBackground/isArchiveLoadingがすべてfalse
             HSC->>HSC: pendingRehydrateRepo = null
-            HSC->>RH: rehydrateForRepo(payload.repoName)<br/>fire-and-forget（await せず、失敗は catch でログのみ）
+            HSC->>RH: rehydrateForRepo(保存キー)<br/>fire-and-forget（await せず、失敗は catch でログのみ）
             Note over RH: setCurrentRepo()でIndexedDB切替<br/>新リポのnotes/leavesをロード<br/>lastKnownCommitSha・metadata・<br/>lastPulledPushCountを新リポの<br/>スロットから復元（#131/#297）
         else Pull/Push(背景含む)/ArchiveLoadのいずれかがtrue
-            HSC->>HSC: pendingRehydrateRepo = payload.repoName<br/>（消化するのは HCS のアイドル分岐と<br/>runPendingRepoSyncIfIdle（git-pull.ts、予約pull直前）だけ<br/>（無効設定でのクローズ時は rehydrate せず破棄）。<br/>PFG自体は消化しない、#297 S-c）
+            HSC->>HSC: pendingRehydrateRepo = 保存キー<br/>（消化するのは HCS のアイドル分岐と<br/>runPendingRepoSyncIfIdle（git-pull.ts、予約pull直前）だけ<br/>（無効設定でのクローズ時は rehydrate せず破棄）。<br/>PFG自体は消化しない、#297 S-c）
         end
     end
 
@@ -1328,7 +1332,7 @@ flowchart TD
 
     CheckFlags -->|どちらかtrue| WaitRehydrate[await waitForRehydrate<br/>#297 should2<br/>shouldQueueRepoSync 判定より前に置く]
 
-    WaitRehydrate --> CheckValid{hasValidConfig?<br/>token && repoName}
+    WaitRehydrate --> CheckValid{hasValidConfig?<br/>isSyncConfigured}
 
     CheckValid -->|No: 設定が不完全| SetNotCompleted["isPullCompleted = false<br/>pendingRepoSync = false<br/>repoChangePending = false<br/>pendingRehydrateRepo = null"]
     SetNotCompleted --> CheckReset

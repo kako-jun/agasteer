@@ -61,6 +61,7 @@ import {
   type WorldSnapshot,
 } from '../sync/three-way-merge'
 import { MERGE_COMPARE_TIMEOUT_MS, MERGE_HEAD_CHECK_TIMEOUT_MS } from '../sync/constants'
+import { getSyncTarget, type RepoKey } from '../sync/sync-target'
 import { appState, appActions } from '../app-state.svelte'
 
 /** 自動マージしない理由（ダイアログに表示する） */
@@ -470,8 +471,11 @@ async function persistFromMemory(): Promise<boolean> {
  * 反映で書き始める前に立てた「欠けうる」の記録を、IndexedDB がメモリと同じ内容になったら解く。
  * 保存できなければ残る（次の起動では、マージも無人の自動 Push もせず、Pull し直す）
  */
-async function settleCacheRecord(repoName: string, persisted: Promise<boolean>): Promise<void> {
-  if (await persisted) setPersistedCacheBroken(repoName, false)
+async function settleCacheRecord(
+  repoKey: RepoKey | null,
+  persisted: Promise<boolean>
+): Promise<void> {
+  if (await persisted) setPersistedCacheBroken(repoKey, false)
 }
 
 /**
@@ -531,14 +535,14 @@ export async function applyConflictMerge(
   const headSha = await fetchHeadWithTimeout(settings)
   if (headSha === null) return { status: 'failed', reason: 'remote' }
   if (headSha !== plan.remoteSha) return { status: 'changed', side: 'remote' }
-  const repoName = settings.repoName
+  const repoKey = getSyncTarget(settings).key
   const home = withUnsaveable(plan.home.merged)
   const localChanged = () =>
     readLocal().fingerprint !== plan.localFingerprint || isComposingOnMergedLeaf(plan, home.leaves)
   if (localChanged()) return { status: 'changed', side: 'local' }
 
   // ---- 先に IndexedDB へ保存する ----
-  setPersistedCacheBroken(repoName, true)
+  setPersistedCacheBroken(repoKey, true)
   const results = await Promise.allSettled([
     saveNotes(home.notes),
     saveLeaves(home.leaves),
@@ -549,13 +553,13 @@ export async function applyConflictMerge(
   const failed = results.find((r) => r.status === 'rejected')
   if (failed) {
     console.error('Failed to persist merged data:', (failed as PromiseRejectedResult).reason)
-    await settleCacheRecord(repoName, persistFromMemory())
+    await settleCacheRecord(repoKey, persistFromMemory())
     return { status: 'failed', reason: 'save' }
   }
   // 保存を待つ間にローカルが変わっていたら反映しない。IndexedDB はマージ結果を書いた後
   // なので、メモリ（＝実際の手元の内容）に戻しておく
   if (localChanged()) {
-    await settleCacheRecord(repoName, persistFromMemory())
+    await settleCacheRecord(repoKey, persistFromMemory())
     return { status: 'changed', side: 'local' }
   }
 
@@ -643,6 +647,6 @@ export async function applyConflictMerge(
       syncLeafEditors(leaf.id, leaf.content, undefined, { undoable: false })
     }
   }
-  await settleCacheRecord(repoName, persisted)
+  await settleCacheRecord(repoKey, persisted)
   return { status: 'applied' }
 }

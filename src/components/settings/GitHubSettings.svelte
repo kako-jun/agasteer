@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { _, locale } from '../../lib/i18n'
   import type { Settings } from '../../lib/types'
   import EyeIcon from '../icons/EyeIcon.svelte'
@@ -19,6 +19,7 @@
     normalizeAutoPushIntervalSec,
     normalizeRemoteCheckIntervalMin,
   } from '../../lib/sync/intervals'
+  import { getSyncTarget, parseSyncUrl } from '../../lib/sync/sync-target'
 
   interface Props {
     settings: Settings
@@ -29,7 +30,7 @@
 
   let { settings, onSettingsChange, isTesting = false, onTestConnection }: Props = $props()
 
-  type TextSettingKey = 'repoName' | 'token'
+  type TextSettingKey = 'token'
 
   const SETUP_GUIDE_BASE = 'https://github.com/kako-jun/agasteer/blob/main/docs/user-guide'
 
@@ -66,7 +67,40 @@
   // トークンを平文で表示中か。コンポーネント破棄（設定を閉じる）で false に戻る
   let tokenVisible = $state(false)
 
-  let initialRepoName = ''
+  // リポジトリ欄の入力中の文字。打っている途中では設定に書かない（確定＝blur・Enter・履歴の選択で書く。
+  // URL は打つ途中でも認識できる形になるので、1 打鍵ごとに書くとリポの切替が走ってしまう。#378・設計書 §3.1）
+  let repoDraft = $state(untrack(() => settings.repoName || ''))
+  let repoEditing = $state(false)
+  let initialRepoKey: string | null = null
+
+  /** 欄の下の案内（確定できなかった値・今の保存値が認識できないとき）。入力中は出さない */
+  let repoHint = $derived.by(() => {
+    if (repoEditing || repoDraft.trim() === '') return null
+    const parsed = parseSyncUrl(repoDraft)
+    if (!('error' in parsed)) return null
+    if (parsed.error === 'credentials') return 'settings.sync.credentialsInUrl'
+    if (parsed.error === 'unsupportedHost') return 'settings.sync.unsupportedHost'
+    return 'settings.sync.unrecognizedUrl'
+  })
+
+  /** 「リポジトリを開く」リンク。入力された URL（旧形式は GitHub の URL に直したもの）。認識できない値では出さない */
+  let repoLinkUrl = $derived.by(() => {
+    const parsed = parseSyncUrl(settings.repoName || '')
+    return 'error' in parsed ? null : parsed.url
+  })
+
+  function repoKeyOf(value: string | undefined): string | null {
+    return getSyncTarget({ repoName: value ?? '' }).key
+  }
+
+  /** 履歴に同じリポ（保存キーが同じ）が無ければ先頭に足す。綴りだけ違う重複を作らない */
+  function addToHistory(value: string) {
+    const key = repoKeyOf(value)
+    if (!value || repoHistory.some((h) => repoKeyOf(h) === key)) return
+    const updated = [value, ...repoHistory]
+    settings.repoHistory = updated
+    onSettingsChange({ repoHistory: updated })
+  }
 
   // Combo-box state
   let dropdownOpen = $state(false)
@@ -75,34 +109,54 @@
   let repoHistory = $derived(settings.repoHistory || [])
 
   onMount(() => {
-    initialRepoName = settings.repoName || ''
+    initialRepoKey = repoKeyOf(settings.repoName)
 
     // Ensure current repoName is in history
-    if (settings.repoName && !(settings.repoHistory || []).includes(settings.repoName)) {
-      const updated = [settings.repoName, ...(settings.repoHistory || [])]
-      settings.repoHistory = updated
-      onSettingsChange({ repoHistory: updated })
+    if (settings.repoName) addToHistory(settings.repoName)
+
+    // 入力中のまま設定を閉じても、打った値を確定する（blur が来ない閉じ方がある）
+    return () => {
+      if (repoEditing) commitRepo()
     }
   })
 
-  let repoChanged = $derived(initialRepoName !== '' && settings.repoName !== initialRepoName)
+  let repoChanged = $derived(
+    initialRepoKey !== null && repoKeyOf(settings.repoName) !== initialRepoKey
+  )
 
   function handleRepoInput(event: Event) {
-    const value = (event.target as HTMLInputElement).value
-    onSettingsChange({ repoName: value })
+    repoDraft = (event.target as HTMLInputElement).value
+    repoEditing = true
   }
 
-  function handleRepoBlur() {
-    // Add to history on blur if non-empty and not already present
-    if (settings.repoName && !repoHistory.includes(settings.repoName)) {
-      const updated = [settings.repoName, ...repoHistory]
-      settings.repoHistory = updated
-      onSettingsChange({ repoHistory: updated })
+  /**
+   * 入力の確定。認識できた値だけを設定に書く（認識できない値・認証情報つきの URL は書かず、欄に残して案内を出す）。
+   * 書く値: URL は正規形（https・小文字のホスト・`.git`/クエリ/末尾 `/` なし）。URL でない `owner/repo` は
+   * 打った形のまま（読みの互換 R1。URL への書き換えは R2）。空にしたときは空を書く
+   */
+  function commitRepo() {
+    repoEditing = false
+    const text = repoDraft.trim()
+    if (text === '') {
+      repoDraft = ''
+      if (settings.repoName !== '') onSettingsChange({ repoName: '' })
+      return
     }
+    const parsed = parseSyncUrl(text)
+    if ('error' in parsed) return
+    const value = parsed.legacy ? text : parsed.url
+    repoDraft = value
+    if (value !== settings.repoName) onSettingsChange({ repoName: value })
+    addToHistory(value)
+  }
+
+  function handleRepoKeydown(event: KeyboardEvent) {
+    if (event.key === 'Enter') commitRepo()
   }
 
   function selectRepo(repo: string) {
-    onSettingsChange({ repoName: repo })
+    repoDraft = repo
+    commitRepo()
     dropdownOpen = false
   }
 
@@ -286,9 +340,10 @@
           <input
             id="repo-name"
             type="text"
-            value={settings.repoName}
+            value={repoDraft}
             oninput={handleRepoInput}
-            onblur={handleRepoBlur}
+            onblur={commitRepo}
+            onkeydown={handleRepoKeydown}
             placeholder={$_('settings.github.repoPlaceholder')}
           />
           {#if repoHistory.length > 0}
@@ -314,9 +369,9 @@
               </svg>
             </button>
           {/if}
-          {#if settings.repoName}
+          {#if repoLinkUrl}
             <a
-              href="https://github.com/{settings.repoName}"
+              href={repoLinkUrl}
               target="_blank"
               rel="noopener noreferrer"
               class="repo-link-button"
@@ -343,7 +398,10 @@
         {#if dropdownOpen && repoHistory.length > 0}
           <ul class="dropdown-list">
             {#each repoHistory as repo}
-              <li class="dropdown-item" class:active={repo === settings.repoName}>
+              <li
+                class="dropdown-item"
+                class:active={repoKeyOf(repo) === repoKeyOf(settings.repoName)}
+              >
                 <button type="button" class="dropdown-item-select" onclick={() => selectRepo(repo)}>
                   {repo}
                 </button>
@@ -373,6 +431,9 @@
           </ul>
         {/if}
       </div>
+      {#if repoHint}
+        <div class="repo-change-warning">{$_(repoHint)}</div>
+      {/if}
       {#if repoChanged}
         <div class="repo-change-warning">
           {$_('settings.github.repoChangeWarning')}

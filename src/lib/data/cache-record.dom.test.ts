@@ -2,6 +2,7 @@
 /**
  * #321: キャッシュの状態は独立した2つの真偽値。記録が無いのは「Pull がまだ無い・欠けていない」。
  */
+import { asRepoKeyForTest } from '../sync/sync-target'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getPersistedCacheState, setPersistedCacheBroken, setPersistedPulledOnce } from './storage'
 
@@ -18,17 +19,17 @@ describe('pulledOnce / cacheBroken の記録', () => {
         byRepo: { 'o/r': { isDirty: true, lastKnownCommitSha: 'x' } },
       })
     )
-    expect(getPersistedCacheState('o/r')).toEqual(state(false, false))
+    expect(getPersistedCacheState(asRepoKeyForTest('o/r'))).toEqual(state(false, false))
   })
 
   it('2つは独立に保存でき、他のリポに影響しない', () => {
-    setPersistedCacheBroken('o/r', true)
-    expect(getPersistedCacheState('o/r')).toEqual(state(false, true))
-    setPersistedPulledOnce('o/r')
-    expect(getPersistedCacheState('o/r')).toEqual(state(true, true))
-    setPersistedCacheBroken('o/r', false)
-    expect(getPersistedCacheState('o/r')).toEqual(state(true, false))
-    expect(getPersistedCacheState('o/other')).toEqual(state(false, false))
+    setPersistedCacheBroken(asRepoKeyForTest('o/r'), true)
+    expect(getPersistedCacheState(asRepoKeyForTest('o/r'))).toEqual(state(false, true))
+    setPersistedPulledOnce(asRepoKeyForTest('o/r'))
+    expect(getPersistedCacheState(asRepoKeyForTest('o/r'))).toEqual(state(true, true))
+    setPersistedCacheBroken(asRepoKeyForTest('o/r'), false)
+    expect(getPersistedCacheState(asRepoKeyForTest('o/r'))).toEqual(state(true, false))
+    expect(getPersistedCacheState(asRepoKeyForTest('o/other'))).toEqual(state(false, false))
   })
 })
 
@@ -40,10 +41,10 @@ describe('pulledOnce の世代（#332 D）', () => {
       'agasteer',
       JSON.stringify({ settings: {}, byRepo: { 'o/r': { isDirty: false, pulledOnce: true } } })
     )
-    expect(getPersistedCacheState('o/r')).toEqual(state(false, false))
+    expect(getPersistedCacheState(asRepoKeyForTest('o/r'))).toEqual(state(false, false))
     // Pull の成功で、現行の世代の記録ができる
-    setPersistedPulledOnce('o/r')
-    expect(getPersistedCacheState('o/r')).toEqual(state(true, false))
+    setPersistedPulledOnce(asRepoKeyForTest('o/r'))
+    expect(getPersistedCacheState(asRepoKeyForTest('o/r'))).toEqual(state(true, false))
   })
 })
 
@@ -62,7 +63,7 @@ describe('旧キャッシュの端末の起動判定（#332 D）', () => {
         staleResult: { status: 'up_to_date' },
         cache: {
           wasDirty: false,
-          ...getPersistedCacheState('o/r'),
+          ...getPersistedCacheState(asRepoKeyForTest('o/r')),
           notes: [],
           leaves: [],
           metadata: { version: 1, notes: {}, leaves: {}, pushCount: 1 },
@@ -71,7 +72,7 @@ describe('旧キャッシュの端末の起動判定（#332 D）', () => {
       } as never)
     expect(decide()).toBe(false)
     // 更新後の Pull が成功すれば、次の起動からは省ける
-    setPersistedPulledOnce('o/r')
+    setPersistedPulledOnce(asRepoKeyForTest('o/r'))
     expect(decide()).toBe(true)
   })
 })

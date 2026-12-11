@@ -107,7 +107,7 @@ GitHub APIのレート制限（5,000回/時間）内であれば費用は発生�
 
 1. GitHub Tokenが正しいか
 2. トークンにノートのリポジトリへの書き込み権限があるか（Fine-grained なら Contents: Read and write、Classic なら `repo` スコープ）
-3. リポジトリ名が `owner/repo` 形式で正しいか
+3. リポジトリの URL（`https://github.com/owner/repo`。`owner/repo` 形式も読めます）が正しいか
 4. トークンの有効期限が切れていないか
 
 > **📎 添付が失敗する場合**: 添付は別リポジトリ `{リポジトリ名}-media` に保存され、最小権限の Fine-grained トークンでは自動作成できず `HTTP 403` になります。トークンの選び方は [GitHub連携セットアップガイド](./github-setup.md#2-personal-access-tokenを取得する) を参照してください。

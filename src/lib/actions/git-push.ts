@@ -68,6 +68,7 @@ import { _ } from '../i18n'
 // 数値発散を防ぐため）。AbortController を fetch 層まで通すコストは大きいので採らず、
 // Promise.race による上限制御 + pushInFlightAt 経由の救済機構（applyStaleResult）に委ねる。
 import { MERGE_MAX_AUTO_ATTEMPTS, PUSH_TIMEOUT_MS } from '../sync/constants'
+import { getSyncTarget, type RepoKey } from '../sync/sync-target'
 import { observeOrphanPush } from './git-orphan'
 import { describeStaleCheckFailure } from './stale-check-failure'
 // #317: バグレポート用診断ログ（記録専用。既存の制御フローには影響しない）
@@ -97,13 +98,13 @@ let pushProgressGeneration = 0
 
 /**
  * #321: Push 成功後、キャッシュが欠けうるという記録が残っていれば、全件（読み込み済みならアーカイブも）を
- * 保存し直して解く。repoName は Push を始めたリポ（ストアと現在の DB は、保留中のリポ切替の
+ * 保存し直して解く。repoKey は Push を始めたリポの保存キー（ストアと現在の DB は、保留中のリポ切替の
  * rehydrate まで同じリポ）
  */
-async function recoverPersistedCache(repoName: string): Promise<void> {
+async function recoverPersistedCache(repoKey: RepoKey | null): Promise<void> {
   // ここで下ろすのは cacheBroken だけ。pulledOnce は Pull の成功と、dirty でない Push の成功（下の
   // 成功時の後処理）で立つ
-  if (!getPersistedCacheState(repoName).cacheBroken) return
+  if (!getPersistedCacheState(repoKey).cacheBroken) return
   try {
     await Promise.all([
       saveNotes(notes.value),
@@ -112,7 +113,7 @@ async function recoverPersistedCache(repoName: string): Promise<void> {
         ? [saveArchiveNotes(archiveNotes.value), saveArchiveLeaves(archiveLeaves.value)]
         : []),
     ])
-    setPersistedCacheBroken(repoName, false)
+    setPersistedCacheBroken(repoKey, false)
   } catch (e) {
     console.error('Failed to persist cache after push:', e)
   }
@@ -198,7 +199,7 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
 
   // #321: この Push のリポ名。送信中に設定でリポを切り替えても、切替の読み込みは保留になるので、
   // 結果の記録はこのリポに行う
-  const pushRepoName = settings.value.repoName
+  const pushRepoKey = getSyncTarget(settings.value).key
 
   // 即座にロック取得（この後の非同期処理中にPullが開始されるのを防止）
   // 不変条件: ロック取得は canSync 直後・全 await の前に行う。
@@ -562,7 +563,7 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       // 保存し直してから解く（保存できなければ残し、次の起動で Pull し直す）
       forgetNotifiedMergeFailure()
       markLocalPushed()
-      await recoverPersistedCache(pushRepoName)
+      await recoverPersistedCache(pushRepoKey)
 
       recordDiag('push-success', {
         commitSha: result.commitSha ?? null,
@@ -621,7 +622,7 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         // 端末の固定 snapshot そのものなので、同じ状態になる
         if (!isDirty.value) {
           markLocalPulled()
-          setPersistedPulledOnce(pushRepoName)
+          setPersistedPulledOnce(pushRepoKey)
         }
         lastPushTime.value = Date.now() // 自動Push用に最終Push時刻を記録
         // Push成功後にリモートから最新のpushCountを取得して更新（統計表示用）

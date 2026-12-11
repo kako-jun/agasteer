@@ -50,6 +50,7 @@ import {
   type ArchiveReadOptions,
 } from './github/pull-archive'
 import { readPulledMetadata, resolvePullBase, type PullErrorCodes } from './github/pull-base'
+import { getSyncTarget } from '../sync/sync-target'
 import {
   PUSH_STAGE_REFS,
   PUSH_STAGE_BASE_TREE,
@@ -645,7 +646,12 @@ export async function pushAllWithTreeAPI(
     const newCommitSha = committed.commitSha
 
     // #317: 診断ログ用に ref を読み直して PATCH した SHA と照合（記録専用・await しない）
-    void recordRefVerification(settings.repoName, settings.token, branch, newCommitSha)
+    void recordRefVerification(
+      getSyncTarget(settings).repoName,
+      settings.token,
+      branch,
+      newCommitSha
+    )
 
     return {
       success: true,
