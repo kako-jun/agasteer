@@ -332,7 +332,7 @@ export const BASE_SCENARIOS: Scenario[] = [
       b.edit('b', 'b1\nFROM-B\nb3\n')
       // どちらも同じ親（base）から送る。ref の更新を 1 件ずつ通して、順序を決める
       const gate = world.remote.hold('updateRef')
-      // 1 台ずつ始め、ref の更新の門に着いてから次の端末を始める（着く順を A・B・C に固定する。同時に始めると、
+      // 1 台ずつ始め、ref の更新の門に着いてから次の端末を始める（着く順を A・B に固定する。同時に始めると、
       // 着く順がまれに入れ替わり、先着の端末が変わる）
       const pa = a.pushStart()
       await gate.arrived(1)
@@ -387,8 +387,7 @@ export const BASE_SCENARIOS: Scenario[] = [
       b.edit('b', 'b1\nFROM-B\nb3\n')
       c.edit('c', 'c1\nFROM-C\nc3\n')
       const gate = world.remote.hold('updateRef')
-      // 1 台ずつ始め、ref の更新の門に着いてから次の端末を始める（着く順を A・B・C に固定する。同時に始めると、
-      // 着く順がまれに入れ替わり、先着の端末が変わる）
+      // 1 台ずつ始めて着く順を A・B・C に固定する（理由は T31 のコメント）
       const pa = a.pushStart()
       await gate.arrived(1)
       const pb = b.pushStart()
@@ -439,8 +438,7 @@ export const BASE_SCENARIOS: Scenario[] = [
       a.edit('a', 'a1\nFROM-A\na3\n')
       b.edit('a', 'a1\nFROM-B\na3\n')
       const gate = world.remote.hold('updateRef')
-      // 1 台ずつ始め、ref の更新の門に着いてから次の端末を始める（着く順を A・B・C に固定する。同時に始めると、
-      // 着く順がまれに入れ替わり、先着の端末が変わる）
+      // 1 台ずつ始めて着く順を A・B に固定する（理由は T31 のコメント）
       const pa = a.pushStart()
       await gate.arrived(1)
       const pb = b.pushStart()
@@ -483,8 +481,7 @@ export const BASE_SCENARIOS: Scenario[] = [
       a.edit('a', 'a1\nFROM-A\na3\n')
       b.edit('b', 'b1\nFROM-B\nb3\n')
       const gate = world.remote.hold('updateRef')
-      // 1 台ずつ始め、ref の更新の門に着いてから次の端末を始める（着く順を A・B・C に固定する。同時に始めると、
-      // 着く順がまれに入れ替わり、先着の端末が変わる）
+      // 1 台ずつ始めて着く順を A・B に固定する（理由は T31 のコメント）
       const pa = a.pushStart({ unattended: true })
       await gate.arrived(1)
       const pb = b.pushStart({ unattended: true })
