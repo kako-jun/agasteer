@@ -1,0 +1,86 @@
+/**
+ * 契約テストの下ごしらえ・後始末に使う GitHub REST の薄い呼び出し。
+ * アプリの経路（src/lib/api/github.ts）は使わない（テスト対象と準備を分けるため）。
+ */
+const API = 'https://api.github.com'
+
+function headers(token: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  }
+}
+
+async function call(
+  token: string,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<Response> {
+  return fetch(`${API}${path}`, {
+    method,
+    headers: headers(token),
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store',
+  })
+}
+
+export async function getDefaultBranch(token: string, repo: string): Promise<string> {
+  const res = await call(token, 'GET', `/repos/${repo}`)
+  if (!res.ok) throw new Error(`リポ情報を取得できません（HTTP ${res.status}）`)
+  const json = (await res.json()) as { default_branch?: string }
+  return json.default_branch || 'main'
+}
+
+/** ブランチ先頭のコミット SHA。無ければ（空リポ含む）null */
+export async function getBranchHead(
+  token: string,
+  repo: string,
+  branch: string
+): Promise<string | null> {
+  const res = await call(token, 'GET', `/repos/${repo}/git/ref/heads/${branch}`)
+  if (res.status === 404 || res.status === 409) return null
+  if (!res.ok) throw new Error(`ブランチ先頭を取得できません（HTTP ${res.status}）`)
+  const json = (await res.json()) as { object: { sha: string } }
+  return json.object.sha
+}
+
+/** 既定ブランチから使い捨てブランチを作る */
+export async function createBranchFromDefault(
+  token: string,
+  repo: string,
+  name: string
+): Promise<void> {
+  const base = await getDefaultBranch(token, repo)
+  const sha = await getBranchHead(token, repo, base)
+  if (!sha) {
+    throw new Error(
+      'テスト用リポが空です。READMEなど何か 1 ファイルを置いて既定ブランチを作ってから実行してください'
+    )
+  }
+  const res = await call(token, 'POST', `/repos/${repo}/git/refs`, {
+    ref: `refs/heads/${name}`,
+    sha,
+  })
+  if (!res.ok) throw new Error(`ブランチ ${name} を作れません（HTTP ${res.status}）`)
+}
+
+/** 使い捨てブランチを消す（既に無くてもよい） */
+export async function deleteBranch(token: string, repo: string, name: string): Promise<void> {
+  const res = await call(token, 'DELETE', `/repos/${repo}/git/refs/heads/${name}`)
+  if (!res.ok && res.status !== 404 && res.status !== 422) {
+    throw new Error(`ブランチ ${name} を消せません（HTTP ${res.status}）`)
+  }
+}
+
+/** contract-<日時>-<乱数> */
+export function makeBranchName(now: Date = new Date()): string {
+  const stamp = now
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d+Z$/, 'Z')
+  const rand = Math.random().toString(36).slice(2, 8)
+  return `contract-${stamp}-${rand}`
+}

@@ -34,6 +34,7 @@ import { postTreeWithRetry } from './github/create-tree'
 import { encodeContent, decodeBase64ToString } from './github/encoding'
 import { fetchGitHubContents, runWithConcurrency, validateGitHubSettings } from './github/http'
 import { createHostingProvider } from './hosting'
+import { getSyncBranch } from './github/sync-target'
 import { normalizeMetadata, normalizePulledMetadata, detectChanges } from './github/metadata'
 import { buildPushMetadata, buildTreeItems } from './github/push-tree'
 import { buildLeafFromTarget, buildWorldStructure, getLeafPriority } from './github/pull-map'
@@ -385,7 +386,7 @@ export async function pushAllWithTreeAPI(
       }
     }
     const repoData = await repoRes.json()
-    const branch = repoData.default_branch || 'main'
+    const branch = getSyncBranch(repoData.default_branch)
 
     // 2. 現在のブランチのHEADを取得
     // cache: 'no-store' は必須。キャッシュされたref値で push すると stale な parent の上に
@@ -883,7 +884,7 @@ export async function pullFromGitHub(
     }
 
     const repoData = await repoRes.json()
-    const defaultBranch = repoData.default_branch || 'main'
+    const defaultBranch = getSyncBranch(repoData.default_branch)
 
     // ref → コミット → tree を読み、Pull の基準コミットを確定する（#332 A: 1 つのコミットに固定）
     const base = await resolvePullBase(settings.repoName, defaultBranch, provider, HOME_PULL_CODES)
@@ -1142,7 +1143,7 @@ export async function fetchRemoteHeadSha(
       return { status: 'network_error', ...extra }
     }
     const repoData = await repoRes.json()
-    const branch = repoData.default_branch || 'main'
+    const branch = getSyncBranch(repoData.default_branch)
 
     const refReq = provider.getRef(settings.repoName, branch, { cache: 'no-store', ...abort })
     const refRes = await fetch(refReq.url, refReq.init)
@@ -1414,7 +1415,7 @@ export async function pullArchive(
     }
 
     const repoData = await repoRes.json()
-    const defaultBranch = repoData.default_branch || 'main'
+    const defaultBranch = getSyncBranch(repoData.default_branch)
 
     // ref → コミット → tree を読み、基準コミットを確定する（#332 A: 1 つのコミットに固定）
     const base = await resolvePullBase(
