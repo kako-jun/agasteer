@@ -53,7 +53,7 @@
           "n": 5,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/trees/fce8a84d2fc2ab7964877905996fac07b078b485?recursive=1",
+          "url": "https://api.github.com/repos/owner/repo/git/trees/49127a9ba461a03d4e220dec23f0d17cfb321d2f?recursive=1",
           "headers": {
             "authorization": "Bearer tok-A"
           },
@@ -64,7 +64,7 @@
           "n": 6,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/blobs/c57888c6f435cbe64cdd44eff8ead436c862dcfc",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/3eeae7f7ba68853716cb57740fcbe8f7d7f2af54",
           "headers": {
             "authorization": "Bearer tok-A"
           },
@@ -74,7 +74,7 @@
           "n": 7,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/Home/c.md?t=1767225600000&ref=fce8a84d2fc2ab7964877905996fac07b078b485",
+          "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/Home/c.md?t=1767225600000&ref=49127a9ba461a03d4e220dec23f0d17cfb321d2f",
           "headers": {
             "accept": "application/vnd.github.raw",
             "authorization": "Bearer tok-A"
@@ -85,7 +85,7 @@
           "n": 8,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/Work/a.md?t=1767225600000&ref=fce8a84d2fc2ab7964877905996fac07b078b485",
+          "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/Work/a.md?t=1767225600000&ref=49127a9ba461a03d4e220dec23f0d17cfb321d2f",
           "headers": {
             "accept": "application/vnd.github.raw",
             "authorization": "Bearer tok-A"
@@ -96,7 +96,7 @@
           "n": 9,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/Work/b.md?t=1767225600000&ref=fce8a84d2fc2ab7964877905996fac07b078b485",
+          "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/Work/b.md?t=1767225600000&ref=49127a9ba461a03d4e220dec23f0d17cfb321d2f",
           "headers": {
             "accept": "application/vnd.github.raw",
             "authorization": "Bearer tok-A"
@@ -169,7 +169,7 @@
           "n": 14,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/trees/83063041b65554138a858480ebb08c537dce6220?recursive=1",
+          "url": "https://api.github.com/repos/owner/repo/git/trees/a4c17d8a91c8a601b7be9aede230b3e1e8cde99e?recursive=1",
           "headers": {
             "authorization": "Bearer tok-A"
           },
@@ -204,10 +204,10 @@
   ],
   "final": {
     "remote": {
-      "head": "83063041b65554138a858480ebb08c537dce6220",
+      "head": "a4c17d8a91c8a601b7be9aede230b3e1e8cde99e",
       "history": [
-        "83063041b65554138a858480ebb08c537dce6220",
-        "fce8a84d2fc2ab7964877905996fac07b078b485"
+        "a4c17d8a91c8a601b7be9aede230b3e1e8cde99e",
+        "49127a9ba461a03d4e220dec23f0d17cfb321d2f"
       ],
       "files": {
         ".agasteer/notes/.gitkeep": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
@@ -228,7 +228,7 @@
     },
     "devices": {
       "A": {
-        "lastKnownCommitSha": "83063041b65554138a858480ebb08c537dce6220",
+        "lastKnownCommitSha": "a4c17d8a91c8a601b7be9aede230b3e1e8cde99e",
         "isDirty": false,
         "isStale": false,
         "completeness": "complete",

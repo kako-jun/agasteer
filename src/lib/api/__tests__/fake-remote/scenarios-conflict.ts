@@ -67,7 +67,9 @@ function advanceRemote(world: World, edits: Record<string, string | null>, messa
 /**
  * 競合の比較が終わって、マージを反映する直前の「リモート HEAD の確認」（`getRef`）で `fn` を呼ぶ
  * （n 回目の確認 = 1 から数える）。比較は `getTree` で始まるので、`getTree` の後の最初の `getRef` がそれ。
- * 反映前の確認より前の stale 判定の `getRef` には反応しない。返り値の関数で外す
+ * 反映前の確認より前の stale 判定の `getRef` には反応しない（Push が書き込む `createTree` の後も数えない）。
+ * アプリ側では `applyConflictMerge`（`conflict-merge.ts`）の `fetchHeadWithTimeout` → `fetchRemoteHeadSha`
+ * が、この `getRef` を呼ぶ。返り値の関数で外す
  */
 function onHeadCheck(world: World, fn: (n: number) => void): () => void {
   let armed = false
@@ -579,17 +581,41 @@ export const CONFLICT_SCENARIOS: Scenario[] = [
     title:
       'リモートの metadata.json が（ファイルとして）壊れている → Pull は初期値で続行する（現状）',
     async run({ world, repoName }) {
-      seedBase(world)
+      // Priority のバッジを持つ基準（壊れた Pull でバッジが消えることを見るため）
+      const files = appFiles(BASE_NOTES, BASE_LEAVES, 1)
+      const m = JSON.parse(files['.agasteer/notes/metadata.json'])
+      m.leaves['__priority__'] = {
+        id: '__priority__',
+        updatedAt: 0,
+        order: 0,
+        badgeIcon: 'star',
+        badgeColor: '#ff0000',
+      }
+      files['.agasteer/notes/metadata.json'] = JSON.stringify(m, null, 2)
+      world.remote.seed([files], 'seed: priority badge')
       const rec = new GoldenRecorder(world, 'T19-pull-broken', 'U05・#332')
       const a = await Device.create(world, 'A', TOKENS.A, repoName)
       await a.pull()
       await rec.mark('A が Pull')
+      const before = a.state()
+      expect(a.stores.metadata.value.leaves['__priority__']?.badgeIcon).toBe('star')
       advanceRemote(world, { '.agasteer/notes/metadata.json': 'not json' }, 'broken metadata')
       await a.pull()
       await rec.mark('A が Pull（リモートの metadata.json が JSON でない）')
       // 現状の挙動（直さない・特性化）: blob の SHA が tree と一致するのに JSON として読めないときだけ、
       // 初期値（空の metadata）で成功にする（pull-base.ts の `readPulledMetadata`）
+      // 不具合候補（kako-jun/agasteer#394 で扱う）: 構造が警告なしで静かに初期化される。
+      // 成功トーストだけが出て、ID の付け直し・Priority バッジの消失・order の振り直しが起きる。
+      // ここでは現状を固定する（直す PR が出たら、このゴールデンと expect の差分が意図した変更になる）
       expect(a.state().lastKnownCommitSha).toBe(world.remote.headOf())
+      expect(a.stores.metadata.value.leaves['__priority__']).toBeUndefined()
+      expect(before.leaves['Work/a'].order).toBe(0)
+      expect(before.leaves['Work/b'].order).toBe(1)
+      expect(a.state().leaves['Work/a'].order).toBe(1)
+      expect(a.state().leaves['Work/b'].order).toBe(2)
+      expect(a.state().leaves['Home/c'].order).toBe(0)
+      expect(a.state().notes.find((n) => n.name === 'Work')?.order).toBe(1)
+      expect(a.state().notes.find((n) => n.name === 'Home')?.order).toBe(0)
       expect(Object.keys(a.state().leaves).sort()).toEqual(['Home/c', 'Work/a', 'Work/b'])
       return rec.finish([a])
     },
@@ -707,16 +733,22 @@ export const CONFLICT_SCENARIOS: Scenario[] = [
         world.remote.dropResponse('getRef', 'hang')
       })
       fakeTimeoutTimers()
-      const hung = b.pushStart()
-      for (let i = 0; i < 20000 && !fired; i++) {
-        await vi.advanceTimersByTimeAsync(0)
-        await settle(1)
+      try {
+        const hung = b.pushStart()
+        // 比較が終わって HEAD 確認の応答が止まるまで、0ms の偽タイマーを回す（時刻は進めない）。
+        // 回数でなく実時間（`performance.now`。`Date` は偽の時計）で上限を切る
+        const startedAt = performance.now()
+        while (!fired && performance.now() - startedAt < 30_000) {
+          await vi.advanceTimersByTimeAsync(0)
+          await settle(1)
+        }
+        expect(fired).toBe(true)
+        await vi.advanceTimersByTimeAsync(MERGE_HEAD_CHECK_TIMEOUT_MS + 1)
+        await pump(hung)
+      } finally {
+        off()
+        restoreTimeoutTimers()
       }
-      expect(fired).toBe(true)
-      await vi.advanceTimersByTimeAsync(MERGE_HEAD_CHECK_TIMEOUT_MS + 1)
-      await pump(hung)
-      off()
-      restoreTimeoutTimers()
       await rec.mark('B が b を編集して Push（比較のあと HEAD 確認が応答しない → 10 秒で中止）')
       expect(world.remote.headOf()).toBe(head)
       expect(b.calls.filter((c) => c.method !== 'GET')).toEqual([])
