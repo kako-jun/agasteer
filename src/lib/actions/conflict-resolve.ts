@@ -38,6 +38,19 @@ export interface ResolveConflictParams {
   attempts?: { used: number }
   /** 無人の自動 Push から。同じ反映失敗が続く間は、同じ通知を出し直さない */
   unattended?: boolean
+  /**
+   * #399: 呼び出し元の直前のダイアログで、ユーザーがすでに「Push」（手元を優先して送る）を選んでいるとき、
+   * そのときのリモート HEAD。自動マージできず、判定の最後の stale のリモート HEAD がこの SHA のままなら、
+   * 同じ競合をもう一度聞かず `push` を返す。リモートがさらに進んでいたら（SHA が違う）従来どおり聞く。
+   * 「Push」を出せない状態（disablePush）では効かない
+   */
+  presetPushForRemoteSha?: string
+  /**
+   * #399: 出力。ダイアログを実際に出したとき、その時点で見せたリモート HEAD（比較のやり直しで変わった後の
+   * 最新値）を入れる。呼び出し元は、ユーザーが「Push」を選んだ内容と Push 本体の stale 判定を突き合わせる
+   * ために、元の staleResult ではなくこの値を使う（見せていない内容を黙って上書きしないため）
+   */
+  shownRemoteSha?: { value?: string }
 }
 
 /** 実行中の resolveConflict の数（通常は 0 か 1） */
@@ -114,6 +127,19 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
     params.disablePush === true ||
     (params.kind === 'stale-push' && staleResult?.status === 'check_failed') ||
     neverSynced
+  // #399: 直前の確認で「Push」を選んだ内容と同じリモートへの Push なので、聞き直さない
+  if (
+    params.presetPushForRemoteSha !== undefined &&
+    !disablePush &&
+    staleResult?.status === 'stale' &&
+    staleResult.remoteCommitSha === params.presetPushForRemoteSha
+  ) {
+    return 'push'
+  }
+  if (params.shownRemoteSha) {
+    params.shownRemoteSha.value =
+      staleResult?.status === 'stale' ? staleResult.remoteCommitSha : undefined
+  }
   const choice = await showConflictDialog({
     kind: params.kind,
     staleResult,

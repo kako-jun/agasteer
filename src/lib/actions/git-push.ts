@@ -133,6 +133,13 @@ export interface PushToGitHubOptions {
   unattended?: boolean
   /** #321: 自動マージして Push をやり直した回数。内部の再実行でだけ渡す */
   autoMergeCount?: number
+  /**
+   * #399: pull-dirty の確認で「Push」を選んだ直後の Push から渡す内部オプション。値はそのときのリモート HEAD。
+   * 入口の stale 判定が同じ HEAD で、自動マージもできないときは、同じ競合の確認（stale-push）をもう一度出さず
+   * 手元を優先して送る（選択は済んでいる）。リモートがさらに進んでいたら従来どおり聞く。
+   * 手動 Push・自動 Push・stale-push の「Push」では渡さない
+   */
+  confirmedPushRemoteSha?: string
   /** #387: 同時 Push で負けて取得し直した回数。内部の再実行でだけ渡す（上限 MERGE_MAX_AUTO_ATTEMPTS） */
   raceRetryCount?: number
 }
@@ -326,6 +333,7 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         settings: settings.value,
         attempts,
         unattended: options?.unattended === true,
+        presetPushForRemoteSha: options?.confirmedPushRemoteSha,
       })
 
       if (resolution === 'merged') {
