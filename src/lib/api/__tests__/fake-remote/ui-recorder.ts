@@ -32,13 +32,15 @@ interface Shared {
   confirms: boolean[]
   /** 詳細欄も記録するか（既存のゴールデンの形を変えないよう、シナリオが選ぶ） */
   details: boolean
+  /** 出たダイアログの選択肢（`drain` で消えない。シナリオの `expect` 用） */
+  shown: string[][]
 }
 
 const KEY = '__agasteerFakeRemoteUi__'
 
 function shared(): Shared {
   const g = globalThis as unknown as Record<string, Shared | undefined>
-  return (g[KEY] ??= { events: [], choices: [], confirms: [], details: false })
+  return (g[KEY] ??= { events: [], choices: [], confirms: [], details: false, shown: [] })
 }
 
 export const uiRecorder = {
@@ -49,6 +51,11 @@ export const uiRecorder = {
     s.choices.length = 0
     s.confirms.length = 0
     s.details = false
+    s.shown.length = 0
+  },
+  /** これまでに出た選択肢ダイアログの選択肢（値）。`drain`・`rec.mark` で消えない */
+  shownDialogs(): string[][] {
+    return shared().shown.map((o) => [...o])
   },
   /** 以後のダイアログの詳細欄（競合の種類・対象・行の一覧）も記録する（`reset` まで） */
   recordDetails(): void {
@@ -101,6 +108,7 @@ export function uiOverrides(): Record<string, unknown> {
       }
       const answer = s.choices.shift() as ChoiceAnswer
       const chose = typeof answer === 'function' ? await answer() : answer
+      s.shown.push(options.map((o) => o.value))
       s.events.push({
         kind: 'dialog',
         fn: 'choiceAsync',

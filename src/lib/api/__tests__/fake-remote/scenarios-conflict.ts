@@ -5,14 +5,18 @@
  * 2 端末で通し、全リクエストとトースト・ダイアログ・最終状態を `__golden__/<id>.json` と比べる）。
  * 状態は「GitHub で動いている今の挙動が仕様」の特性化。直さない。食い違いはここに書き、PR で報告する。
  */
-import { expect } from 'vitest'
-import { Device, type World } from './device'
+import { expect, vi } from 'vitest'
+import { MERGE_HEAD_CHECK_TIMEOUT_MS, MERGE_MAX_AUTO_ATTEMPTS } from '../../../sync/constants'
+import { Device, settle, type World } from './device'
 import {
   BASE_LEAVES,
   BASE_NOTES,
   GoldenRecorder,
   TOKENS,
   appFiles,
+  fakeTimeoutTimers,
+  pump,
+  restoreTimeoutTimers,
   seedBase,
   type SeedLeaf,
   type SeedNote,
@@ -48,11 +52,48 @@ const LONG_LEAVES: SeedLeaf[] = [
 ]
 const THREE_NOTES: SeedNote[] = [...BASE_NOTES, { id: 'note-misc', name: 'Misc', order: 2 }]
 
+/** リモートの先頭にコミットを 1 つ足す（アプリを通さずリモートが進む）。値が null のファイルは消す */
+function advanceRemote(world: World, edits: Record<string, string | null>, message: string): void {
+  const head = world.remote.headOf()!
+  const files: Record<string, string> = {}
+  for (const path of world.remote.files(head).keys()) files[path] = world.remote.fileText(path)!
+  for (const [path, text] of Object.entries(edits)) {
+    if (text === null) delete files[path]
+    else files[path] = text
+  }
+  world.remote.seed([files], message)
+}
+
+/**
+ * 競合の比較が終わって、マージを反映する直前の「リモート HEAD の確認」（`getRef`）で `fn` を呼ぶ
+ * （n 回目の確認 = 1 から数える）。比較は `getTree` で始まるので、`getTree` の後の最初の `getRef` がそれ。
+ * 反映前の確認より前の stale 判定の `getRef` には反応しない。返り値の関数で外す
+ */
+function onHeadCheck(world: World, fn: (n: number) => void): () => void {
+  let armed = false
+  let n = 0
+  const offTree = world.remote.onBefore('getTree', () => {
+    armed = true
+  })
+  // 反映後の Push が tree を読んでから書き込む（`createTree`）までは、確認ではない
+  const offWrite = world.remote.onBefore('createTree', () => {
+    armed = false
+  })
+  const offRef = world.remote.onBefore('getRef', () => {
+    if (!armed) return
+    armed = false
+    fn(++n)
+  })
+  return () => {
+    offTree()
+    offWrite()
+    offRef()
+  }
+}
+
 /** ダイアログの選択肢（値）の並び */
 function dialogOptions(): string[][] {
-  return uiRecorder
-    .peek()
-    .flatMap((e) => (e.kind === 'dialog' && e.fn === 'choiceAsync' ? [e.options] : []))
+  return uiRecorder.shownDialogs()
 }
 
 export const CONFLICT_SCENARIOS: Scenario[] = [
@@ -393,6 +434,368 @@ export const CONFLICT_SCENARIOS: Scenario[] = [
       expect(meta(world).leaves['__priority__']?.badgeIcon).toBe('star')
       expect(read(world, 'Work/b.md')).toBe('b1\nB2\nb3\n')
       expect(dialogOptions()).toEqual([])
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T15',
+    title: '未 Push のアーカイブ移動×リモートの home 編集 → 両立（アーカイブの内容が消えない）',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T15', '#332 D')
+      const [a, b] = await twoDevices(world, repoName, rec)
+      world.clock.advance(60_000)
+      a.edit('b', 'b1\nFROM-A\nb3\n')
+      await a.push()
+      await rec.mark('A が b を編集して Push')
+      world.clock.advance(60_000)
+      await b.archiveLeaf('a')
+      await rec.mark(
+        'B が a をアーカイブへ移動（まだ Push しない。アーカイブは最後に同期したコミットで読む）'
+      )
+      await b.push()
+      await rec.mark('B が Push（stale → アーカイブも含めて自動マージ → 再 Push）')
+      expect(read(world, 'Work/a.md')).toBeNull()
+      expect(world.remote.fileText('.agasteer/archive/Work/a.md')).toBe('a1\na2\na3\n')
+      expect(read(world, 'Work/b.md')).toBe('b1\nFROM-A\nb3\n')
+      expect(b.archiveState()).toEqual({ 'Work/a': 'a1\na2\na3\n' })
+      expect(dialogOptions()).toEqual([])
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T16',
+    title: 'アーカイブ使用端末の Push で、他端末が追加したアーカイブの内容が巻き戻らない',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T16', '#332 D・G20')
+      const [a, b] = await twoDevices(world, repoName, rec)
+      world.clock.advance(60_000)
+      await b.archiveLeaf('b')
+      await b.push()
+      await rec.mark('B（アーカイブ使用）が b をアーカイブへ移して Push')
+      world.clock.advance(60_000)
+      await a.pull()
+      await a.archiveLeaf('a')
+      await a.push()
+      await rec.mark(
+        'A が Pull し、a をアーカイブへ移して Push（アーカイブは A の追加ぶんを足して送る）'
+      )
+      expect(world.remote.fileText('.agasteer/archive/Work/a.md')).toBe('a1\na2\na3\n')
+      expect(world.remote.fileText('.agasteer/archive/Work/b.md')).toBe('b1\nb2\nb3\n')
+      world.clock.advance(60_000)
+      b.edit('c', 'c1\nC-B\nc3\n')
+      await b.push()
+      await rec.mark('B が c を編集して Push（stale → アーカイブも含めて自動マージ → 再 Push）')
+      // B は A の追加（a）を知らないまま Push したが、リモートのアーカイブは巻き戻らない
+      expect(world.remote.fileText('.agasteer/archive/Work/a.md')).toBe('a1\na2\na3\n')
+      expect(world.remote.fileText('.agasteer/archive/Work/b.md')).toBe('b1\nb2\nb3\n')
+      expect(b.archiveState()).toEqual({ 'Work/a': 'a1\na2\na3\n', 'Work/b': 'b1\nb2\nb3\n' })
+      expect(dialogOptions()).toEqual([])
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T17',
+    title: 'アーカイブ未使用端末の Push は、リモートのアーカイブを残す',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T17', 'G20')
+      const [a, b] = await twoDevices(world, repoName, rec)
+      world.clock.advance(60_000)
+      await b.archiveLeaf('b')
+      await b.push()
+      await rec.mark('B が b をアーカイブへ移して Push')
+      world.clock.advance(60_000)
+      a.edit('c', 'c1\nC-A\nc3\n')
+      await a.push()
+      await rec.mark(
+        'A（アーカイブを一度も開いていない）が c を編集して Push（stale → Home だけ自動マージ → 再 Push）'
+      )
+      expect(world.remote.fileText('.agasteer/archive/Work/b.md')).toBe('b1\nb2\nb3\n')
+      expect(read(world, 'Work/b.md')).toBeNull()
+      expect(read(world, 'Home/c.md')).toBe('c1\nC-A\nc3\n')
+      expect(dialogOptions()).toEqual([])
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T18',
+    title: 'metadata.json に ID の無いファイルが基準にある → 判定不能（untracked）のダイアログ',
+    async run({ world, repoName }) {
+      world.remote.seed(
+        [{ ...appFiles(BASE_NOTES, BASE_LEAVES, 1), '.agasteer/notes/Work/stray.md': 'stray\n' }],
+        'seed: untracked file'
+      )
+      const rec = new GoldenRecorder(world, 'T18', 'U05')
+      const [a, b] = await twoDevices(world, repoName, rec)
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      await a.push()
+      await rec.mark('A が a を編集して Push')
+      const head = world.remote.headOf()
+      world.clock.advance(60_000)
+      b.edit('b', 'b1\nFROM-B\nb3\n')
+      uiRecorder.answerChoice('cancel')
+      await b.push()
+      await rec.mark(
+        'B が b を編集して Push（stale → 判定不能 untracked → ダイアログ → キャンセル）'
+      )
+      expect(dialogOptions()).toEqual([['pull', 'push', 'cancel']])
+      expect(world.remote.headOf()).toBe(head)
+      expect(b.calls.filter((c) => c.method !== 'GET')).toEqual([])
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T19-merge',
+    title: 'リモートの metadata.json が壊れている → 比較は判定不能（metadataInvalid）のダイアログ',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T19-merge', 'U05・#332')
+      const [a, b] = await twoDevices(world, repoName, rec)
+      advanceRemote(
+        world,
+        { '.agasteer/notes/metadata.json': '{ "version": 1, ' },
+        'broken metadata'
+      )
+      const head = world.remote.headOf()
+      world.clock.advance(60_000)
+      b.edit('b', 'b1\nFROM-B\nb3\n')
+      uiRecorder.answerChoice('cancel')
+      await b.push()
+      await rec.mark(
+        'B が b を編集して Push（stale → リモートの metadata.json が壊れている → ダイアログ → キャンセル）'
+      )
+      expect(world.remote.headOf()).toBe(head)
+      expect(dialogOptions()).toEqual([['pull', 'push', 'cancel']])
+      expect(b.calls.filter((c) => c.method !== 'GET')).toEqual([])
+      expect(b.state().leaves['Work/b'].content).toBe('b1\nFROM-B\nb3\n')
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T19-pull-broken',
+    title:
+      'リモートの metadata.json が（ファイルとして）壊れている → Pull は初期値で続行する（現状）',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T19-pull-broken', 'U05・#332')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      await a.pull()
+      await rec.mark('A が Pull')
+      advanceRemote(world, { '.agasteer/notes/metadata.json': 'not json' }, 'broken metadata')
+      await a.pull()
+      await rec.mark('A が Pull（リモートの metadata.json が JSON でない）')
+      // 現状の挙動（直さない・特性化）: blob の SHA が tree と一致するのに JSON として読めないときだけ、
+      // 初期値（空の metadata）で成功にする（pull-base.ts の `readPulledMetadata`）
+      expect(a.state().lastKnownCommitSha).toBe(world.remote.headOf())
+      expect(Object.keys(a.state().leaves).sort()).toEqual(['Home/c', 'Work/a', 'Work/b'])
+      return rec.finish([a])
+    },
+  },
+  {
+    id: 'T19-pull-unreadable',
+    title: 'metadata.json の取得が失敗する → Pull は既定値で成功にせず、手元は不変',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T19-pull-unreadable', 'U05・#332')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      await a.pull()
+      await rec.mark('A が Pull')
+      const before = a.state()
+      advanceRemote(world, { '.agasteer/notes/Home/c.md': 'c1\nC-REMOTE\nc3\n' }, 'remote moves')
+      // Pull が最初に読む blob（metadata.json）だけを 500 にする
+      world.remote.failNext('getBlob', 500)
+      await a.pull()
+      await rec.mark('A が Pull（metadata.json の取得が 500）')
+      // 配列の並びは問わない（order の値が同じなら同じ）。失敗した Pull は何も変えない
+      const sorted = (st: ReturnType<Device['state']>) => ({
+        ...st,
+        notes: [...st.notes].sort((x, y) => x.order - y.order),
+      })
+      expect(sorted(a.state())).toEqual(sorted(before))
+      return rec.finish([a])
+    },
+  },
+  {
+    id: 'T20',
+    title: '比較の途中でリモートが進む → changed → stale 判定からやり直して反映',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T20', 'U08')
+      const [a, b] = await twoDevices(world, repoName, rec)
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      await a.push()
+      await rec.mark('A が a を編集して Push')
+      world.clock.advance(60_000)
+      b.edit('b', 'b1\nFROM-B\nb3\n')
+      let checks = 0
+      const off = onHeadCheck(world, (n) => {
+        checks = n
+        if (n === 1)
+          advanceRemote(
+            world,
+            { '.agasteer/notes/Home/c.md': 'c1\nC-REMOTE\nc3\n' },
+            'remote moves during compare'
+          )
+      })
+      await b.push()
+      off()
+      await rec.mark(
+        'B が b を編集して Push（比較の途中でリモートが進む → やり直して自動マージ → 再 Push）'
+      )
+      expect(read(world, 'Work/a.md')).toBe('a1\nFROM-A\na3\n')
+      expect(read(world, 'Work/b.md')).toBe('b1\nFROM-B\nb3\n')
+      // 反映前の確認は 2 回（1 回目はリモートが進んでいて `changed`、2 回目で反映）
+      expect(checks).toBe(2)
+      expect(read(world, 'Home/c.md')).toBe('c1\nC-REMOTE\nc3\n')
+      expect(b.state().leaves['Home/c'].content).toBe('c1\nC-REMOTE\nc3\n')
+      expect(dialogOptions()).toEqual([])
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T21-5xx',
+    title: '反映前の HEAD 確認が 5xx → mergeFailed。ストアも Push も不変',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T21-5xx', 'U10')
+      const [a, b] = await twoDevices(world, repoName, rec)
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      await a.push()
+      await rec.mark('A が a を編集して Push')
+      const head = world.remote.headOf()
+      world.clock.advance(60_000)
+      b.edit('b', 'b1\nFROM-B\nb3\n')
+      await b.flush()
+      const before = b.state()
+      const off = onHeadCheck(world, () => world.remote.failNext('getRef', 500))
+      await b.push()
+      off()
+      await rec.mark('B が b を編集して Push（比較のあと HEAD 確認が 500 → 反映せず中止）')
+      expect(world.remote.headOf()).toBe(head)
+      expect(b.calls.filter((c) => c.method !== 'GET')).toEqual([])
+      const { isStale: _s, ...after } = b.state()
+      const { isStale: _t, ...was } = before
+      expect(after).toEqual(was)
+      expect(b.state().lastKnownCommitSha).toBe(before.lastKnownCommitSha)
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T21-timeout',
+    title: '反映前の HEAD 確認が応答しない（タイムアウト）→ mergeFailed。ストアも Push も不変',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T21-timeout', 'U10')
+      const [a, b] = await twoDevices(world, repoName, rec)
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      await a.push()
+      await rec.mark('A が a を編集して Push')
+      const head = world.remote.headOf()
+      world.clock.advance(60_000)
+      b.edit('b', 'b1\nFROM-B\nb3\n')
+      await b.flush()
+      const before = b.state()
+      let fired = false
+      const off = onHeadCheck(world, () => {
+        fired = true
+        world.remote.dropResponse('getRef', 'hang')
+      })
+      fakeTimeoutTimers()
+      const hung = b.pushStart()
+      for (let i = 0; i < 20000 && !fired; i++) {
+        await vi.advanceTimersByTimeAsync(0)
+        await settle(1)
+      }
+      expect(fired).toBe(true)
+      await vi.advanceTimersByTimeAsync(MERGE_HEAD_CHECK_TIMEOUT_MS + 1)
+      await pump(hung)
+      off()
+      restoreTimeoutTimers()
+      await rec.mark('B が b を編集して Push（比較のあと HEAD 確認が応答しない → 10 秒で中止）')
+      expect(world.remote.headOf()).toBe(head)
+      expect(b.calls.filter((c) => c.method !== 'GET')).toEqual([])
+      expect(b.state().lastKnownCommitSha).toBe(before.lastKnownCommitSha)
+      expect(b.state().leaves['Work/b'].content).toBe('b1\nFROM-B\nb3\n')
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T22-ok',
+    title: '変化し続けるリモート: 2 回変わっても 3 回目の試行で反映できる（上限の手前）',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T22-ok', 'U09')
+      const [a, b] = await twoDevices(world, repoName, rec)
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      await a.push()
+      await rec.mark('A が a を編集して Push')
+      world.clock.advance(60_000)
+      b.edit('b', 'b1\nFROM-B\nb3\n')
+      let checks = 0
+      const off = onHeadCheck(world, (n) => {
+        checks = n
+        if (n <= MERGE_MAX_AUTO_ATTEMPTS - 1) {
+          advanceRemote(
+            world,
+            { '.agasteer/notes/Home/c.md': `c1\nC-REMOTE-${n}\nc3\n` },
+            `remote moves ${n}`
+          )
+        }
+      })
+      await b.push()
+      off()
+      await rec.mark(
+        'B が b を編集して Push（反映前の確認で 2 回リモートが進む → 3 回目で反映 → 再 Push）'
+      )
+      expect(checks).toBe(MERGE_MAX_AUTO_ATTEMPTS)
+      expect(read(world, 'Home/c.md')).toBe('c1\nC-REMOTE-2\nc3\n')
+      expect(read(world, 'Work/b.md')).toBe('b1\nFROM-B\nb3\n')
+      expect(dialogOptions()).toEqual([])
+      return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T22-limit',
+    title: '変化し続けるリモート: 試行が上限（3 回）に達すると keepsChanging のダイアログに戻る',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T22-limit', 'U09')
+      const [a, b] = await twoDevices(world, repoName, rec)
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      await a.push()
+      await rec.mark('A が a を編集して Push')
+      world.clock.advance(60_000)
+      b.edit('b', 'b1\nFROM-B\nb3\n')
+      await b.flush()
+      const before = b.state()
+      let checks = 0
+      const off = onHeadCheck(world, (n) => {
+        checks = n
+        advanceRemote(
+          world,
+          { '.agasteer/notes/Home/c.md': `c1\nC-REMOTE-${n}\nc3\n` },
+          `remote moves ${n}`
+        )
+      })
+      uiRecorder.answerChoice('cancel')
+      await b.push()
+      off()
+      await rec.mark(
+        'B が b を編集して Push（反映前の確認のたびにリモートが進む → 3 回で諦めてダイアログ → キャンセル）'
+      )
+      expect(checks).toBe(MERGE_MAX_AUTO_ATTEMPTS)
+      expect(dialogOptions()).toEqual([['pull', 'push', 'cancel']])
+      expect(b.calls.filter((c) => c.method !== 'GET')).toEqual([])
+      expect(b.state().leaves['Work/b'].content).toBe('b1\nFROM-B\nb3\n')
+      expect(b.state().lastKnownCommitSha).toBe(before.lastKnownCommitSha)
       return rec.finish([a, b])
     },
   },
