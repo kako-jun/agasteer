@@ -345,6 +345,16 @@ Push ハング復旧 `push-hang`）で、共通の入口 `resolveConflict()`（`
 
 `pull-dirty` と `startup-dirty` の「Pull 上書き」は、衝突した範囲だけをリモートにする（[「Pull で上書き」](#pull-で上書きは衝突した範囲だけをリモートに360-t27)）。
 
+**`pull-dirty` で「Push」を選んだあとの Push は、入口の `stale-push` を聞き直さない（#399）。** 「Push」は手元を優先して送るという選択なので、
+同じ競合をもう一度聞くのは二重の確認になる。`pullFromGitHub` は `pushToGitHub({ confirmedPushRemoteSha })`（そのときのリモート HEAD）を渡し、
+Push 本体は `resolveConflict` の `presetPushForRemoteSha` に引き継ぐ。決まりは次のとおり。
+
+- 比較 → 自動マージは従来どおり先に試す（マージできれば、聞かずに反映して Push をやり直す）
+- 自動マージできず、判定の最後の stale のリモート HEAD が渡された SHA と同じなら、ダイアログを出さず `push`（手元を優先して送る）
+- リモートがその後さらに進んでいた（SHA が違う）ときは、新しい競合なので従来どおり 3 択を出す
+- 「Push」を出せない状態（一度も同期していない stale・判定不能）では効かず、従来どおり聞く
+- 他の経路（手動 Push・自動 Push・`stale-push` ダイアログ自身の「Push」）は変えない（印を渡さない）
+
 どの経路も、続きの Push / Pull を呼ぶ前に自分のロックを解放する（それぞれが自分でロックを取るため、二重ロック・相互待ちにならない）。
 解決中（比較・ダイアログ・マージ反映の間）は `isResolvingConflict()`（`conflict-resolve.ts`）が true になり、push-hang はロックを取ってから
 解放するまでを app-state 側のフラグでも覆う。visibility 復帰時のハング検出と push-hang の入口は、解決中なら何もしない

@@ -226,7 +226,11 @@ export async function pullFromGitHub(
         // Push first: isPullingロックを解放してPush→Pull
         isPulling.value = false
         lockReleased = true
-        await appActions.pushToGitHub()
+        // #399: 「Push」はここで選び済み。Push 本体の入口で同じ競合をもう一度聞かない
+        await appActions.pushToGitHub({
+          confirmedPushRemoteSha:
+            staleResult.status === 'stale' ? staleResult.remoteCommitSha : undefined,
+        })
         // Push後に再度Pull（再帰呼び出し）
         return pullFromGitHub(false, onCancel)
       }

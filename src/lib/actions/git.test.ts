@@ -2328,6 +2328,57 @@ describe('競合時の自動マージ (#321)', () => {
     expect(stores.isStale.value).toBe(true)
   })
 
+  // #399: pull-dirty で「Push」を選んだ Push は、入口の stale-push をもう一度聞かない
+  it('pull-dirty で「Push」を選ぶと、そのときのリモート HEAD を渡して Push を呼ぶ（#399）', async () => {
+    mergeMocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+    // 1 回目が pull-dirty の「Push」。Push 後の Pull のやり直しで出る確認はキャンセルする
+    mocks.choiceAsync.mockResolvedValueOnce('push').mockResolvedValueOnce('cancel')
+    mocks.pushToGitHub.mockResolvedValue(undefined)
+    mocks.getPersistedDirtyFlag.mockReturnValue(false)
+
+    await pullFromGitHub(false, undefined, stale)
+
+    expect(mocks.choiceAsync.mock.calls[0][0]).toContain('modal.unsavedChangesChoice')
+    expect(mocks.pushToGitHub).toHaveBeenCalledWith({ confirmedPushRemoteSha: 'remote-sha' })
+    mocks.pushToGitHub.mockReset()
+  })
+
+  it('Push: 選択済み（confirmedPushRemoteSha）で同じリモート HEAD・競合なら、聞き直さず送る（#399）', async () => {
+    mergeMocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+
+    await pushToGitHub({ confirmedPushRemoteSha: 'remote-sha' })
+
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(mocks.executePush).toHaveBeenCalledTimes(1)
+  })
+
+  it('Push: 選択済みでも、リモートがさらに進んでいたら従来どおり聞く（#399）', async () => {
+    mergeMocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+    mocks.choiceAsync.mockResolvedValue('cancel')
+
+    await pushToGitHub({ confirmedPushRemoteSha: 'older-remote-sha' })
+
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.executePush).not.toHaveBeenCalled()
+  })
+
+  it('Push: 選択済みでも、自動マージできるなら従来どおり自動マージの流れに乗る（#399）', async () => {
+    await pushToGitHub({ confirmedPushRemoteSha: 'remote-sha' })
+
+    expect(mergeMocks.applyConflictMerge).toHaveBeenCalledWith(plan, stores.settings.value)
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(mocks.pushToGitHub).toHaveBeenCalledTimes(1)
+  })
+
+  it('Push: 手動 Push（選択済みの印なし）は従来どおり聞く（#399）', async () => {
+    mergeMocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+    mocks.choiceAsync.mockResolvedValue('cancel')
+
+    await pushToGitHub()
+
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+  })
+
   it('Pull: 聞かずに反映して Pull を完了する（全件の取り直しはしない）', async () => {
     appState.isPullCompleted = false
 
