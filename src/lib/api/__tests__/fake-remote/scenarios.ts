@@ -330,8 +330,10 @@ export const BASE_SCENARIOS: Scenario[] = [
       const pb = b.pushStart()
       await gate.arrived(2)
       const order = world.wire.calls.filter((c) => c.method === 'PATCH').map((c) => c.device)
+      // 先着の Push が完全に終わる（着地後の後続の通信まで）のを待ってから、次を通す。`settle()` の回数で待つと、
+      // 後続の通信と次の端末の通信の前後がまれに入れ替わる
       gate.releaseNext()
-      await settle()
+      await pa
       const aCommit = world.remote.headOf()!
       // 先着（A）の ref 更新が通った。後着（B）の更新は非 fast-forward として 422 になり、
       // B は取得し直して再マージ → 再 Push する（再 Push の ref 更新は門を開けて通す）
@@ -382,14 +384,14 @@ export const BASE_SCENARIOS: Scenario[] = [
       const pc = c.pushStart()
       await gate.arrived(3)
       // ref の更新を 1 件ずつ通して、順序を決める（待ち行列の順は A・B・C）
-      gate.releaseNext() // A が着地する
-      await settle()
+      gate.releaseNext() // A が着地する（A の Push が完全に終わるまで待つ。`settle()` の回数で待つと通信の前後がまれに入れ替わる）
+      await pa
       gate.releaseNext() // B は 422 → 取り込み直して再 Push（待ち行列は C・B'）
       await gate.arrived(2)
       gate.releaseNext() // C も 422 → 取り込み直して再 Push（待ち行列は B'・C'）
       await gate.arrived(2)
-      gate.releaseNext() // B' が着地する
-      await settle()
+      gate.releaseNext() // B' が着地する（B の Push が完全に終わるまで待つ）
+      await pb
       gate.releaseNext() // C' は B' の前の先端が親なので、もう一度 422（待ち行列は C''）
       await gate.arrived(1)
       gate.releaseAll() // C'' が着地して収束する
@@ -427,8 +429,10 @@ export const BASE_SCENARIOS: Scenario[] = [
       const pa = a.pushStart()
       const pb = b.pushStart()
       await gate.arrived(2)
+      // 先着の Push が完全に終わる（着地後の後続の通信まで）のを待ってから、次を通す。`settle()` の回数で待つと、
+      // 後続の通信と次の端末の通信の前後がまれに入れ替わる
       gate.releaseNext()
-      await settle()
+      await pa
       const aCommit = world.remote.headOf()!
       uiRecorder.answerChoice('push')
       gate.releaseNext()
@@ -467,8 +471,10 @@ export const BASE_SCENARIOS: Scenario[] = [
       const pa = a.pushStart({ unattended: true })
       const pb = b.pushStart({ unattended: true })
       await gate.arrived(2)
+      // 先着の Push が完全に終わる（着地後の後続の通信まで）のを待ってから、次を通す。`settle()` の回数で待つと、
+      // 後続の通信と次の端末の通信の前後がまれに入れ替わる
       gate.releaseNext()
-      await settle()
+      await pa
       const aCommit = world.remote.headOf()!
       gate.releaseNext()
       gate.releaseAll()
