@@ -11,7 +11,7 @@ Issue #360「GitLab を同期先に選べるようにする」の第2段階の�
 - 作成日: 2026-12-10。初版は第1段階（HostingProvider、#361）マージ後の main（`efc1887`）。
 - **改訂（同日）**: main の `5173cb6`（T13 #366・T37 #367・T27 #368・T38 #369 のマージ後）に合わせて見直した。反映したもの: 同期先を入力した URL から自動で決める（§3）、アイコン（§3.5）、`owner/repo` の期間限定の互換（§3.6）、4 件の修正後の挙動との整合（§1.3・§1.4・§1.6・§2・§4）、エラーコードの維持（§1.3）、実機プローブの手順書（付録 A）。
 - **独立レビューの反映（同日）**: `settings.repoName` を生のまま使う全箇所と再発防止（§2.3）、読みの互換と書き換えを 2 リリースに分ける（§3.6）、`gitlabToken` の暗号化と伏せ字（§3.2）、URL の入力の境界と確定のしかた（§3.1）、actions の順序（§1.2）、CDN の 429（§1.6）、5xx の扱い（E-3）、パリティ表 54 行と `D-` 番号（§1.10・§1.11）、`createHostingProvider` の移し先（§1.1）、PR 5・6 の完了条件と例外（§4）、プローブの項目の追加（付録 A）。
-- GitLab 側の根拠は公式ドキュメント（docs.gitlab.com・design.gitlab.com・handbook.gitlab.com）と、**認証なしで行った gitlab.com・api.github.com への実測**（下の「実測済みの事実」）。実トークンでの接続はしていない。確かめられなかったことは「未確認」と書いた。
+- GitLab 側の根拠は公式ドキュメント（docs.gitlab.com・design.gitlab.com・handbook.gitlab.com）と、**認証なしで行った gitlab.com・api.github.com への実測**（下の「実測済みの事実」）。実トークンでの接続（2026-12-10・12-11 の実機プローブ。結果は gitlab-probe-results.md）もした。確かめられなかったことは「未確認」と書いた。
 
 ## 0. 守る決定（kako-jun）
 
@@ -123,7 +123,7 @@ POST /projects/:id/repository/commits
 
 - **actions の順序**: `delete` をすべて先に、次に `update`、最後に `create` の順に並べる（同じ順の中はパスの昇順）。ファイルとディレクトリの入れ替え（`a.md` を消して `a.md/` の下に作る、またはその逆）や、大文字小文字だけのリネーム（`Memo.md` → `memo.md`）で、`create` が先に来ると「既にある」で失敗しうるため。**確認済み（実機プローブ C4、[gitlab-probe-results.md](./gitlab-probe-results.md)）**: actions は先頭から順に適用される。`create a.md/x.md` → `delete a.md` は 201 なのに `a.md/x.md` が作られず（黙って落ちる）、`delete a.md` → `create a.md/x.md` は期待どおり。大文字小文字だけのリネームは両順序とも通る。
 - **比べるのは blob だけ**: H0 の tree は `recursive=true` で読むので、`type: tree`（ディレクトリ）と `type: commit`（サブモジュール）のエントリも返る。差分は `type: blob` のエントリだけで取る。ディレクトリは Git が中身から決めるので action は要らない。サブモジュールはアプリが作らないもので、2 つの接頭辞の下にあれば GitHub の Push では作り直しで消える。GitLab では `delete` を出さず残す（差として記録するだけ。サブモジュールを `.agasteer/` に置く利用者は想定しない）。
-- **`.gitkeep`**: `content` を省いた `create` で空ファイルを作れるかは未確認（C4）。作れなければ `content: ""`・`encoding: base64` で送る（どちらでも結果は空の blob で、SHA は同じ）。
+- **`.gitkeep`**: `content` を省いた `create` で空ファイルを作れる（確認済み C20、201）。`content: ""`・`encoding: base64` でも 201 で、結果は空の blob（SHA は同じ）。
 - **リネーム・移動**: `delete`＋`create` にする。`move` は v1 では使わない（送るバイト数は増えるが、取り違えの余地が無い。後で `move`＋`previous_path` の最適化を足しても結果の tree は同じ）。
 - **複数ファイル**: 1 コミットに全部入れる。GitHub と同じく 1 Push＝1 コミット。
 - **変更ゼロ**: 今の `hasAnyChanges` の早期 return をそのまま通る（空コミットは作らない）。
@@ -177,7 +177,7 @@ T37 で、手動 Push はリモートの状態（stale 判定）が取れない�
 - **空リポの判定**: GitLab は `GET /projects/:id` の `empty_repo` で決める（Push も Pull も最初にこの応答を読むので、リクエストは増えない）。`empty_repo: false` なのにブランチが 404 なら、空とは見なさず失敗（E-1005）にする。GitHub は 404/409 を空とみなすが、GitLab でブランチ名の誤りや権限不足を空扱いにすると、Pull が「空の成功」を返して手元が消えうるので、確かな方だけを使う。GitHub 側は変えない。
 - **空リポへの最初の Push**: GitHub は `.gitkeep` だけの初期コミット → 本体のコミットの 2 つを作る。GitLab は `start_sha` も `force` も付けずに `branch`＝`default_branch ?? 'main'` へ 1 コミットで、**ルートの `.gitkeep` を含めた**全ファイルを `create` する。できあがるファイルの集合は GitHub と同じ（契約テストで両方の最終ファイル一覧を比べられる）。空リポへの最初のコミットは**作れる**（確認済み C2。`start_sha`・`force` なしで 201、`parent_ids: []`、`.gitkeep` は `content` 省略で空ファイルになる）。空リポの `default_branch` は `"main"`、`GET /repository/branches/main` は 404、ブランチ一覧は 200 `[]`（C16）。`main` 以外のブランチ名で最初のコミットを作ると**既定ブランチがそのブランチに変わり、自動で保護される**ので、必ず `default_branch` の値を使う。作れなかった場合の案は不要になったが、念のため残す: 作れなかった場合は、空リポを検知した時点で「README 付きで作り直すか、何かファイルを 1 つ置いてください」と出す（初回だけの体感差）。
 - **T38（#369）との関係で、空の判定の誤りは前より重くなった**: 一度も同期していない端末（`lastKnownCommitSha` が null）は、リモートが空（`empty_repository` → `up_to_date`）なら**比較せずに最初の Push が通る**。中身があれば `stale` で Pull が先になる。したがって GitLab で「中身のあるリモートを空と誤判定する」と、初めての端末がリモートを手元の内容で置き換えてしまう。上の「`empty_repo: true` のときだけ空、ブランチ 404 だけでは空にしない」はこのための規則で、緩めない。逆向きの誤り（空なのに中身ありと判定）は、Pull して空を取り込むだけで害は無い。
-- **全ファイルを削除したあとの空 tree**: GitHub は空 tree SHA（`4b825dc…`）で判定している。GitLab は SHA を返さないので、**ルート（`path` なし）を `ref=<コミット SHA>` で読み、200 で 0 件のときだけ空**とする。404 は空と推論せず失敗にする（#326・#332 の「読めないのに空扱い」で手元が消える事故を GitLab で再現させない）。空 tree のコミット自体は作れる（C3、201）が、ルートが 200 `[]` になるかは**ツリーの読み取り権限が無く未確認**（再実行待ち）。もし 404 が返るなら、`GET /repository/commits/:sha` が 200 であることを確かめた場合に限り空とする。
+- **全ファイルを削除したあとの空 tree**: GitHub は空 tree SHA（`4b825dc…`）で判定している。GitLab は SHA を返さないので、**ルート（`path` なし）を `ref=<コミット SHA>` で読み、200 で 0 件のときだけ空**とする。404 は空と推論せず失敗にする（#326・#332 の「読めないのに空扱い」で手元が消える事故を GitLab で再現させない）。空 tree のコミットは作れ（C3、201）、**ルートのツリーは `ref` がコミット SHA でもブランチ名でも、通常・`recursive=true`・keyset のどれでも 200 `[]` だった（確認済み C3、2026-12-11）**。想定どおり。注意: 存在しない `path` を指定したツリーは 404（`404 invalid revision or path Not Found`）、存在しない `ref` も 404（`404 Tree Not Found`）なので、空の判定は必ず **`path` なしのルート**で行う。
 
 ### 1.5 ツリーのページ分割
 
@@ -238,7 +238,7 @@ GitLab.com の Free は**認証済みで 1 分 100 回**。今の Pull は「変
 ### 1.9 認証・指定・保存キー
 
 - **トークン**: Personal access token、スコープ `api`（`read_api` では書けない。`write_repository` は API に使えない）。ヘッダは `PRIVATE-TOKEN`（preflight の許可を実測済み）。URL には載せない。Project/Group access token も同じヘッダで動くが、GitLab.com では Premium 以上なので案内は Personal access token にする。
-- **期限**: 最長 1 年（既定）。接続テストのときに `GET /personal_access_tokens/self` で `expires_at` と `scopes` を読み、期限の日付と、`api` が無いことを表示する（C9: 細粒度のトークンでは 403 `insufficient_granular_scope`（`Personal Access Token: Read` が要る）で読めなかった。応答の形は未確認。読めなければ表示しないだけ）。**トークンの権限（確認済み C-token）**: 実機プローブで使ったトークンは、コミット・ブランチ・プロジェクトの書き込みと一部の読み取りは通ったが、ツリー・ファイル・blob・アーカイブの読み取りが 403 `insufficient_granular_scope`（`Repository: Read` が要る）だった。`api` スコープで足りるという前提は実機では未確認。細粒度のトークンを使う利用者のために、案内に必要な権限を載せる。接続テストは `GET /user`（細粒度では `User: Read` が要り 403）でなく、`GET /projects/:id` とツリーの 1 回の読み取りにし、`insufficient_granular_scope` は専用の文言で出し分ける。
+- **期限**: 最長 1 年（既定）。接続テストのときに `GET /personal_access_tokens/self` で `expires_at` と `scopes` を読み、期限の日付と、`api` が無いことを表示する（C9: 全権限のトークンで 2026-12-11 に再実行したが、`/personal_access_tokens/self` は 403 `insufficient_granular_scope` のままで、応答の形（`expires_at`・`scopes`）は未確認。`Personal Access Token: Read` を付けたトークンでないと読めない。読めなければ表示しないだけ）。**トークンの権限（確認済み C-token）**: 実機プローブで使ったトークンは、コミット・ブランチ・プロジェクトの書き込みと一部の読み取りは通ったが、ツリー・ファイル・blob・アーカイブの読み取りが 403 `insufficient_granular_scope`（`Repository: Read` が要る）だった。2026-12-11 に `Repository: Read` を足した全権限のトークンで再実行し、ツリー・ファイル・blob・アーカイブは読めた（C3・C6・C7・C15・C17・C19）。ただし全権限で実施したので、**最小権限の組は 2 本目のトークンで確定する**（`api` スコープの従来型で足りるかも未確認）。細粒度のトークンを使う利用者のために、案内に必要な権限を載せる。接続テストは `GET /user`（細粒度では `User: Read` が要り 403）でなく、`GET /projects/:id` とツリーの 1 回の読み取りにし、`insufficient_granular_scope` は専用の文言で出し分ける。
 - **保存**: トークンは今の GitHub トークンと同じ所（`localStorage` の `settings`）に同じ扱いで置く。安全度を変えない。
 - **ホスト**: v1 は gitlab.com だけ。同期先は入力した URL のホストで決める（§3.1）ので、それ以外のホストの URL は「対応していない同期先」として扱う。セルフホストは、インスタンスごとに CORS・版・レート制限が違い、体感を保証できないため。ただし保存キー・URL の判定・設定の形はホストを含めて作り、後から足すときに移行を要らなくする（§3.1 の「将来の自己ホスト型」）。
 - **プロジェクトの指定**: URL `https://gitlab.com/namespace/…/project`（2 階層以上。サブグループ可）で入れる。パスの各セグメントは `[A-Za-z0-9_.-]+`。API では `namespace/…/project` 全体を `encodeURIComponent` して `:id` に入れる（`/`→`%2F`）。数値 ID は受け付けない（URL の判定と保存キーに使えないため）。
@@ -265,7 +265,7 @@ GitLab.com の Free は**認証済みで 1 分 100 回**。今の Pull は「変
 | 11  | リポ作成（メディア）             | `POST /projects`（ノートと同じ namespace、private、README 付き）。失敗時は存在を再確認                           | 「同名あり」のステータスに依存しない                                        | なし                                  |
 | 12  | HEAD                             | `branches/:b` の `commit.id`                                                                                     | 対応する API                                                                | なし                                  |
 | 13  | commit → tree                    | 不要化。ツリーを `ref=<コミット SHA>` で直接読む                                                                 | 実測で SHA を ref に取れる                                                  | なし                                  |
-| 14  | 空 tree                          | ルートを SHA 指定で読み、200 で 0 件のときだけ空                                                                 | 読めないものを空と推論しない                                                | なし（C3 ツリー読み取りは再実行待ち） |
+| 14  | 空 tree                          | ルートを SHA 指定で読み、200 で 0 件のときだけ空                                                                 | 読めないものを空と推論しない                                                | なし（C3 は 200 `[]` で確認済み） |
 | 15  | ツリー全件                       | keyset・100 件ずつ最後まで。失敗は全体失敗、10 万件で打ち切り扱い                                                | 完全性の規律を保つ                                                          | なし（大きいと少し遅い）              |
 | 16  | エントリの形                     | `id` を `blobSha` に正規化                                                                                       | 上の層を共通にする                                                          | 内部                                  |
 | 17  | blob SHA                         | 同じ算法（SHA-1）。SHA-256 形式のリポは非対応                                                                    | Git の定義どおり                                                            | なし                                  |
@@ -663,11 +663,12 @@ T13・T37・T27・T38 の 4 PR は、修正と一緒に特性化テストを足�
 | 20  | C20 | `.gitkeep` を `content` 省略の `create` で作れるか（C4 の中で）                                                                                                         | §1.2                                              |
 | 21  | C21 | E-2 の Web の raw URL（`…/-/raw/main/{file}`）を、gitlab.com にログイン中のブラウザで開けるか（手で確かめる）                                                           | E-2                                               |
 
-**実施結果（2026-12-10、詳細は [gitlab-probe-results.md](./gitlab-probe-results.md)）**: 使ったトークンは `Repository: Read` が無く（ツリー・ファイル・blob・アーカイブが 403 `insufficient_granular_scope`）、読み取り系の一部がブロックされた。
+**実施結果（2026-12-10・12-11、詳細は [gitlab-probe-results.md](./gitlab-probe-results.md)）**: 12-10 のトークンは `Repository: Read` が無く読み取り系の一部が 403 `insufficient_granular_scope` だった。12-11 に全権限のトークンで、ブロックされた項目を再実行した。
 
-- **確認済み**: C1（保護ブランチの force は 400 で拒否）、C2・C16（空リポの最初のコミット・`default_branch: "main"`）、C4・C20（actions の誤り・順序・`.gitkeep`）、C5（上限 100・429 に CORS あり）、C8（直後の読み直しは古くならない）、C12・C18（統計・`repository_object_format`）、C14（同時は片方が 400）、C10（GitLab 側のみ。`..` は黙って解決される）。
-- **未確定（権限でブロック）**: C3（ルートのツリー）、C6・C7（アーカイブ・raw）、C9（`personal_access_tokens/self` が 403）、C15（keyset）、C17 の GET、C19 のツリー。
+- **確認済み**: C1（保護ブランチの force は 400 で拒否）、C2・C16（空リポの最初のコミット・`default_branch: "main"`）、C3（空 tree のルートは 200 `[]`）、C4・C20（actions の誤り・順序・`.gitkeep`）、C5（上限 100・429 に CORS あり）、C6（アーカイブ zip の全ファイルが blob SHA と一致）、C7（raw blob が 1 バイトも変わらない）、C8（直後の読み直しは古くならない）、C12・C18（統計・`repository_object_format`）、C14（同時は片方が 400）、C10（GitLab 側のみ。`..` は黙って解決される）、C15（keyset が `Link` で最後まで続く。`per_page=200` も通る）、C17（preflight 許可・認証つき raw が読めてバイト一致）、C19（新しい SHA のツリーが直後に 200）。
+- **未確定**: C9（`personal_access_tokens/self` が全権限のトークンでも 403。`Personal Access Token: Read` が要る）。
 - **未実施**: C11（一時プロジェクトの作成は今回の条件の外）、C21（手作業）、C10 の GitHub 側（トークンなし）。
+- **トークンの権限**: 12-11 の再実行は全権限のトークンで行った。最小権限は 2 本目で確定する。
 
 ### 5.2 リスクの一覧
 
