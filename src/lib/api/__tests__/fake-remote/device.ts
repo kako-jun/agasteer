@@ -135,6 +135,23 @@ export class Device {
     await settle()
   }
 
+  /**
+   * 設定（リポ名）を localStorage にも保存する。本番は設定の変更が保存される。保存しないと、あとの保存
+   * （dirty フラグなど）で「現在リポ名の控え」が空になり、以降 Push 飛行中フラグなどが保存されない。
+   * 既存のシナリオ（ゴールデン）を変えないよう、必要なシナリオだけが呼ぶ（既定では保存しない）
+   */
+  persistSettings(): void {
+    this.enter()
+    this.mods.data.saveSettings(this.mods.stores.settings.value)
+  }
+
+  /** 起動時の Pull（`pullFromGitHub(true)`）。dirty な手元があれば startup-dirty になる。`onCancel` は起動時のキャンセル処理 */
+  async pullStartup(onCancel?: () => Promise<void>): Promise<void> {
+    this.enter()
+    await this.mods.pull.pullFromGitHub(true, onCancel)
+    await settle()
+  }
+
   async push(options?: Parameters<Mods['push']['pushToGitHub']>[0]): Promise<void> {
     this.enter()
     await this.mods.push.pushToGitHub(options)

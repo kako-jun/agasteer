@@ -25,7 +25,7 @@ import { uiRecorder } from './ui-recorder'
 import type { Scenario } from './scenarios'
 
 /** 2 端末を作り、どちらも Pull して共通の基準にそろえる */
-async function twoDevices(
+export async function twoDevices(
   world: World,
   repoName: string,
   rec: GoldenRecorder
@@ -40,12 +40,12 @@ async function twoDevices(
   return [a, b]
 }
 
-const read = (world: World, path: string) => world.remote.fileText(`.agasteer/notes/${path}`)
-const meta = (world: World) => JSON.parse(read(world, 'metadata.json')!)
+export const read = (world: World, path: string) => world.remote.fileText(`.agasteer/notes/${path}`)
+export const meta = (world: World) => JSON.parse(read(world, 'metadata.json')!)
 
 /** 離れた行の編集を作るための 7 行のリーフ */
 const LONG = 'l1\nl2\nl3\nl4\nl5\nl6\nl7\n'
-const LONG_LEAVES: SeedLeaf[] = [
+export const LONG_LEAVES: SeedLeaf[] = [
   { id: 'leaf-a', note: 'Work', title: 'a', content: LONG, order: 0 },
   { id: 'leaf-b', note: 'Work', title: 'b', content: 'b1\nb2\nb3\n', order: 1 },
   { id: 'leaf-c', note: 'Home', title: 'c', content: 'c1\nc2\nc3\n', order: 0 },
@@ -53,7 +53,11 @@ const LONG_LEAVES: SeedLeaf[] = [
 const THREE_NOTES: SeedNote[] = [...BASE_NOTES, { id: 'note-misc', name: 'Misc', order: 2 }]
 
 /** リモートの先頭にコミットを 1 つ足す（アプリを通さずリモートが進む）。値が null のファイルは消す */
-function advanceRemote(world: World, edits: Record<string, string | null>, message: string): void {
+export function advanceRemote(
+  world: World,
+  edits: Record<string, string | null>,
+  message: string
+): void {
   const head = world.remote.headOf()!
   const files: Record<string, string> = {}
   for (const path of world.remote.files(head).keys()) files[path] = world.remote.fileText(path)!
@@ -94,7 +98,7 @@ function onHeadCheck(world: World, fn: (n: number) => void): () => void {
 }
 
 /** ダイアログの選択肢（値）の並び */
-function dialogOptions(): string[][] {
+export function dialogOptions(): string[][] {
   return uiRecorder.shownDialogs()
 }
 
