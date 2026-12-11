@@ -6,7 +6,7 @@
  */
 import type { Settings } from '../types'
 import { fetchRemoteHeadSha } from '../api/github'
-import { createHostingProvider } from '../api/hosting'
+import { createSyncRemote } from '../api/remote'
 import { recordDiag } from './record'
 
 export async function recordStaleExtras(
@@ -27,16 +27,14 @@ export async function recordStaleExtras(
     }
 
     // リモート HEAD コミットの親 SHA と日時（誰がいつ積んだ HEAD かの手掛かり）
-    const req = createHostingProvider(settings).getCommit(settings.repoName, detectedRemoteSha, {
+    const commit = await createSyncRemote(settings).getCommitInfo(detectedRemoteSha, {
       cache: 'no-store',
     })
-    const res = await fetch(req.url, req.init)
-    if (!res.ok) return
-    const commit = await res.json()
+    if (commit.kind === 'failed') return
     recordDiag('stale-remote-commit', {
       headSha: detectedRemoteSha,
-      parentSha: typeof commit?.parents?.[0]?.sha === 'string' ? commit.parents[0].sha : null,
-      commitDate: commit?.committer?.date,
+      parentSha: commit.parentSha,
+      commitDate: commit.committedAt,
     })
   } catch (e) {
     console.warn('diagnostics: stale extras failed', e)

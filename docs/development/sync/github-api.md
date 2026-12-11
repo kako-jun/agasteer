@@ -6,9 +6,31 @@ AgasteerのGitHub API統合について説明します。
 
 Personal Access Tokenによるベーシック認証。`Authorization: Bearer {token}`ヘッダーを使用します。
 
-## ホスティング層（#360）
+## 同期先の窓口 `SyncRemote`（#360 PR 5・#377）
 
-同期・診断・メディア同期は、GitHub API の URL とヘッダーを直接書かず `src/lib/api/hosting/` の `HostingProvider`（`createHostingProvider(settings)`）で組み立てます。各メソッド（`getRepo` / `getRef` / `getCommit` / `getTree` / `getBlob` / `getContents` / `createTree` / `createCommit` / `updateRef` / `putContents` / `deleteContents` など）は fetch を実行せず `{ url, init }` を返し、実行・タイムアウト・レート制限判定・ステータス分岐は従来どおり呼び出し側が行います。現状の実装は GitHub のみ（`GitHubProvider`）で、リクエストの URL・ヘッダー・メソッドは抽象化前と同じです。応答 JSON の形は GitHub のままです。
+同期（Push・Pull・競合比較のスナップショット・stale 判定・接続テスト・診断）が同期先と話す手順は、`src/lib/api/remote/` の `SyncRemote` に閉じています。上の層（`api/github.ts` のオーケストレーション、`actions/`、`diagnostics/`）は `createSyncRemote(settings)` で得た `SyncRemote` だけを呼びます。現状の実装は GitHub のみ（`GithubRemote`、`remote/github-remote.ts`）で、GitHub API を直接呼ぶ手順（URL・ヘッダー・順序・本文・タイムアウト）は抽象化前と同じです（通信ゴールデン `api/__tests__/fake-remote/__golden__/` が 1 バイトも変わらないことで確認）。
+
+| 操作                                               | 内容                                                                                                                     |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `getRepoInfo`                                      | リポジトリ情報から同期先ブランチ（既定ブランチ）を得る                                                                   |
+| `getHead`                                          | ブランチの先端。`ok`（コミット SHA）・`empty`（ブランチが無い＝空リポジトリ）・`failed`                                  |
+| `readTree`                                         | コミットの tree を全件読む。全件読めたときだけ `ready`。`empty`（全ファイル削除）・`failed`（`truncated` を含む）        |
+| `readBlob` / `readFileAtCommit` / `readFileAtHead` | blob の元のバイト列 / コミットを固定したファイル本文（Pull のリーフ）/ ブランチ先端のファイル本文（pushCount 用）        |
+| `getCommitInfo`                                    | コミットの親 SHA と日時（stale 診断）                                                                                    |
+| `initEmptyRepo`                                    | 空リポジトリへの最初のコミット（GitHub は Git Data API が使えるようにするため必要）                                      |
+| `commitTree`                                       | Push の本体。tree 作成（422 は 1 回だけ再送）→ commit → ref 更新（fast-forward のみ）。段階ごとに `onStage` で進捗を通知 |
+| `verifyHead`                                       | Push 直後に先端を読み直す（記録専用）                                                                                    |
+| `checkConnection`                                  | 接続テスト（認証 → リポジトリ参照）                                                                                      |
+
+- **応答の正規化**: GitHub の応答の形（`object.sha`・`tree.sha`・`truncated`・`X-RateLimit-*`）は `GithubRemote` の中だけで読みます。失敗は `RemoteFailure`（`http`＝ステータス＋レート制限と判定できたときだけ `rateLimitInfo`／`truncated`／`malformed`＝本文が壊れている／`treeMissing`）に正規化して返します。422（非 fast-forward）の判別（#396 の `isNotFastForwardBody`）も `GithubRemote` の中に残し、共通の結果には `raced` として出ます。
+- **E コードと i18n キー**は `SyncRemote` では決めません。`api/github.ts`・`github/pull-base.ts` が「段階（repo / ref / commit / tree / blob）× 失敗の種類」から、従来と同じコードを選びます（同じ段階では同じ番号）。
+- **`readTree` のオプション**: GitHub は手順が 3 通りあります。Pull は commit SHA で tree を直接読み（`route: 'direct'`。404/409 のときだけコミットを読んで空 tree か確かめる）、Push と競合比較は commit → tree の順に読みます（`route: 'via-commit'`。Push は空 tree を読まない＝`emptyTree: 'skip'`、競合比較は読む＝`'read'`）。リクエストの順序を変えないための指定で、tree SHA を持たない同期先は無視できます。
+- **import 制限**: リクエストを組み立てる低水準（`api/hosting/`）と tree 作成の再送（`api/github/create-tree.ts`）を import してよいのは、`api/remote/` とメディアの 3 ファイル（`media.ts`・`media-library.ts`・`media/history.ts`。PR 11 で移し替え）だけです。ESLint はこのリポに無いので、`api/remote/import-boundary.test.ts` が静的に検査します。
+- 旧実装の単一ファイル保存（`saveToGitHub`・`fetchCurrentSha`）は GitHub 専用の操作（`GithubRemote.putFile` / `getFileSha`）を直接使い、`SyncRemote` には含めません。
+
+### ホスティング層（リクエストの組み立て）
+
+`GithubRemote` とメディア同期は、GitHub API の URL とヘッダーを直接書かず `src/lib/api/hosting/` の `HostingProvider`（`createHostingProvider(settings)`）で組み立てます。各メソッド（`getRepo` / `getRef` / `getCommit` / `getTree` / `getBlob` / `getContents` / `createTree` / `createCommit` / `updateRef` / `putContents` / `deleteContents` など）は fetch を実行せず `{ url, init }` を返し、実行・タイムアウト・レート制限判定・ステータス分岐は呼び出し側が行います。GitLab は `HostingProvider` を実装せず、`SyncRemote` だけを実装します（設計書 gitlab-design.md §1.1）。
 
 ---
 
@@ -293,7 +315,7 @@ UI活性化（ノート作成可能）
 
 ### Pull の読み込み規則（#332 A）
 
-Pull（`pullFromGitHub` / `pullArchive`）は、**1 つのコミットの完全な状態を全部読めた時だけ成功**とします。失敗した読み込みを空や既定値の成功にしません。共通処理は `src/lib/api/github/pull-base.ts`、競合比較用の `fetchCommitSnapshot`（`snapshot.ts`）と同じ規律です。
+Pull（`pullFromGitHub` / `pullArchive`）は、**1 つのコミットの完全な状態を全部読めた時だけ成功**とします。失敗した読み込みを空や既定値の成功にしません。共通処理は `src/lib/api/github/pull-base.ts`（`SyncRemote` 経由で読む）、競合比較用の `fetchCommitSnapshot`（`snapshot.ts`）と同じ規律です。
 
 1. ブランチの ref を必須で読み、コミット SHA（C）を得る（`pullArchive` も C を返す。`pullArchive` に `commitSha` を渡したときは ref を読まず、そのコミットを C とする。#332 D）
 2. tree は **C を指定**して読む（`/git/trees/{C}?recursive=1`）。本文は Contents API に `?ref={C}` を付けて読む。読んでいる間にブランチが進んでも、別コミットの内容は混ざらない

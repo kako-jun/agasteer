@@ -1,12 +1,10 @@
 /**
- * GitHub API 低レベル HTTP ヘルパー（副作用層）
+ * 同期の並列ワーカー・設定検証（GitHub 設定）
  *
- * Contents API の fetch・並列ワーカー・設定検証をまとめる。
- * github.ts から純移動（Phase 2）。振る舞いは不変。
+ * Contents API の fetch は `api/remote/github-remote.ts` に移した（#377）。
  */
 
 import type { Settings } from '../../types'
-import { GitHubProvider } from '../hosting'
 
 /**
  * 複数アイテムを並列上限付きで処理する
@@ -46,23 +44,4 @@ export function validateGitHubSettings(settings: Settings): { valid: boolean; er
     return { valid: false, errorKey: 'github.invalidRepoName' }
   }
   return { valid: true }
-}
-
-/**
- * GitHub Contents APIを呼ぶヘルパー関数（キャッシュバスター付き）
- */
-export async function fetchGitHubContents(
-  path: string,
-  repoName: string,
-  token: string,
-  options?: { raw?: boolean; ref?: string }
-) {
-  // ref にコミット SHA を渡すと、そのコミットの本文を読む（ブランチ先頭が進んでも混ざらない）
-  // RawモードはBase64デコードを省きレスポンスサイズを抑える
-  const req = new GitHubProvider(token).getContents(repoName, path, {
-    cacheBust: true,
-    raw: options?.raw,
-    ref: options?.ref,
-  })
-  return fetch(req.url, req.init)
 }

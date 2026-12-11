@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest'
 
-import { fetchGitHubContents, runWithConcurrency, validateGitHubSettings } from './http'
+import { runWithConcurrency, validateGitHubSettings } from './http'
+import { fetchGitHubContents } from '../remote/github-remote'
 import type { Settings } from '../../types'
 
 afterEach(() => {
