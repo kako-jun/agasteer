@@ -195,6 +195,32 @@ describe('GitHubWire: 応答の形（アプリ本体が読むもの）', () => {
     expect((await wire.fetch(`${API}`, { headers: AUTH })).status).toBe(404)
   })
 
+  it('リポジトリ名の大文字小文字は区別しない。別のリポジトリへの要求は別の操作名で数える', async () => {
+    const { remote, wire } = setup()
+    remote.putFile('a.md', new Uint8Array(), 'init')
+    const upper = await wire.fetch('https://api.github.com/repos/Owner/REPO/git/ref/heads/main', {
+      headers: AUTH,
+    })
+    expect(upper.status).toBe(200)
+    expect(
+      (await wire.fetch('https://api.github.com/repos/Owner/Repo', { headers: AUTH })).status
+    ).toBe(200)
+    await wire.fetch('https://api.github.com/repos/someone/else', { headers: AUTH })
+    expect(remote.opCounts.get('otherRepo')).toBe(1)
+    expect(remote.opCounts.get('getRepo')).toBe(1)
+    // Request オブジェクトで渡されても同じ経路になる
+    const viaRequest = await wire.fetch(new Request(`${API}/git/ref/heads/main`, { headers: AUTH }))
+    expect(viaRequest.status).toBe(200)
+  })
+
+  it('存在しない ref の PATCH は 422（実 GitHub の記憶。アプリは呼ばない）', async () => {
+    const { remote, send } = setup()
+    remote.putFile('a.md', new Uint8Array(), 'init')
+    const head = remote.headOf()!
+    const res = await send('PATCH', '/git/refs/heads/nope', { sha: head, force: true })
+    expect(res.status).toBe(422)
+  })
+
   it('アプリが呼ばない経路は黙って成功にせず、落とす', async () => {
     const { wire } = setup()
     await expect(

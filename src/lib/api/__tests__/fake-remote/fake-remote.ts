@@ -21,6 +21,7 @@ import { createHash } from 'node:crypto'
 export type RemoteOp =
   | 'getUser'
   | 'getRepo'
+  | 'otherRepo'
   | 'getRef'
   | 'updateRef'
   | 'getCommit'
@@ -402,12 +403,13 @@ export class FakeRemote {
 
   /**
    * ref を動かす。force なしは fast-forward のときだけ（GitHub の `Update is not a fast forward`）。
-   * 存在しないブランチへの更新は not_found。
+   * 存在しないブランチへの更新は 422（実 GitHub は `Reference does not exist`。記憶に基づく。アプリは呼ばない。
+   * 実機の契約テスト T71〜T77 で突き合わせる）。
    */
   updateRef(branch: string, sha: string, force: boolean): void {
     if (!this.commits.has(sha)) throw new RemoteError('unprocessable', 'Object does not exist')
     const cur = this.refs.get(branch)
-    if (!cur) throw new RemoteError('not_found', 'Reference does not exist')
+    if (!cur) throw new RemoteError('unprocessable', 'Reference does not exist')
     if (!force && !this.isAncestor(cur, sha)) {
       throw new RemoteError('not_fast_forward', 'Update is not a fast forward')
     }

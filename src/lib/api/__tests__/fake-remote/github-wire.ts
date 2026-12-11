@@ -92,9 +92,15 @@ export function createGitHubWire(options: GitHubWireOptions): GitHubWire {
       seq = 0
     },
     async fetch(input, init) {
-      const url = typeof input === 'string' ? input : input.toString()
-      const method = (init?.method ?? 'GET').toUpperCase()
-      const headers = normalizeHeaders(init?.headers)
+      // アプリは文字列の URL しか渡さない。`Request` が来ても壊れないよう `.url` / `.method` を使う
+      const url =
+        typeof input === 'string' ? input : input instanceof Request ? input.url : input.toString()
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : 'GET')
+      ).toUpperCase()
+      const headers = normalizeHeaders(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined)
+      )
       const rawBody = typeof init?.body === 'string' ? init.body : undefined
       const token = headers.authorization?.replace(/^Bearer /i, '')
       const call: WireCall = {
@@ -162,12 +168,16 @@ function matchRoute(method: string, rawUrl: string, repo: string): Route | null 
   })
 
   if (path === '/user' && method === 'GET') return ok('getUser')
+  // リポジトリ名の大文字小文字は区別しない（GitHub と同じ。URL 形式の `Owner/Repo` でも同じ経路になる）
   const prefix = `/repos/${repo}`
-  if (path === prefix && method === 'GET') return ok('getRepo')
-  if (!path.startsWith(`${prefix}/`)) {
-    // 別のリポジトリ: 経路は GitHub として正しいので、404 を返せるように repo 欠落の印を付ける
+  const lowerPath = path.toLowerCase()
+  const lowerPrefix = prefix.toLowerCase()
+  if (lowerPath === lowerPrefix && method === 'GET') return ok('getRepo')
+  if (!lowerPath.startsWith(`${lowerPrefix}/`)) {
+    // 別のリポジトリ: 経路は GitHub として正しいので 404 を返す（`getRepo` とは別の操作名なので、
+    // `opCounts`・故障注入が混ざらない）
     const other = /^\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(path)
-    if (other) return { op: 'getRepo', params: { __otherRepo: '1' }, query, method }
+    if (other) return ok('otherRepo')
     return null
   }
   const rest = path.slice(prefix.length)
@@ -202,7 +212,7 @@ function execute(
   try {
     remote.checkToken(token)
     if (route.op === 'getUser') return json(200, { login: 'fake-user', id: 1 }, rate)
-    if (route.params.__otherRepo) throw new RemoteError('not_found', 'Not Found')
+    if (route.op === 'otherRepo') throw new RemoteError('not_found', 'Not Found')
     remote.checkRepo()
     const body = rawBody ? (JSON.parse(rawBody) as Record<string, any>) : {}
 
@@ -253,13 +263,16 @@ function execute(
       case 'getTree': {
         const treeSha = remote.resolveTreeish(route.params.sha)
         const { entries, truncated } = remote.listTree(treeSha)
-        // 空 tree の取得は 404（アプリのコメント・pull-base の分岐が前提にしている GitHub の挙動）
+        // 空 tree の取得は 404。根拠はアプリの既存コメントと pull-base の分岐、既存の `fetch-mock` だけで、
+        // 実 GitHub では未検証（実機の契約テスト T71〜T77 で突き合わせる）。
+        // なお `recursive` クエリは見ず常に再帰一覧を返す（アプリは常に `recursive=1` で呼ぶ）
         if (treeSha === EMPTY_TREE_SHA || entries.length === 0) {
           throw new RemoteError('not_found', 'Not Found')
         }
         return json(200, { sha: treeSha, tree: entries, truncated }, rate)
       }
       case 'createTree': {
+        // 応答は `sha` が確か。`tree: []` を返すのは偽の都合で、実 GitHub では未検証（T71〜T77 で突き合わせる）
         const sha = remote.createTree(body.tree ?? [])
         return json(201, { sha, tree: [], truncated: false }, rate)
       }
@@ -277,6 +290,7 @@ function execute(
         )
       }
       case 'getContents': {
+        // `ref` はコミットか tree の SHA だけ受ける（ブランチ名・タグ名は解決しない。アプリは SHA で呼ぶ）
         const ref = route.query.get('ref') ?? undefined
         const bytes = remote.readFile(route.params.path, ref)
         const raw = /application\/vnd\.github\.raw/.test(headers.accept ?? '')
@@ -299,6 +313,7 @@ function execute(
         )
       }
       case 'putContents': {
+        // 既存ファイルの更新でも `sha` を要求しない（実 GitHub は 422）。空リポジトリの初期化にしか使わない
         const content = Buffer.from(String(body.content ?? ''), 'base64')
         const commit = remote.putFile(
           route.params.path,

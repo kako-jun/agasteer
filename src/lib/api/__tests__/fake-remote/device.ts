@@ -11,7 +11,11 @@
  *
  * 端末の操作は逐次（同時に 2 端末は動かさない）。操作の前に `enter()` で、その端末の
  * IndexedDB と localStorage をグローバルに据える。2 端末が同時に Push する場面（T31）は、
- * ストアを通らない API 層（`pushAllWithTreeAPI`）を直接 2 本走らせて作る。
+ * `a.pushStart()` と `b.pushStart()`（どちらも実物の `pushToGitHub`＝ストア経由）を待たずに 2 本走らせ、
+ * `remote.hold('updateRef')` で ref の更新を 1 件ずつ通して作る。
+ *
+ * 注意: `pushStart()` は呼ぶたびに `enter()` するので、先に始めた端末の Push が後から IndexedDB・
+ * localStorage に書くと、あとから `enter()` した端末のほうへ入りうる（test-matrix §5.4 の既知の限界①）。
  */
 import { IDBFactory } from 'fake-indexeddb'
 import { vi } from 'vitest'

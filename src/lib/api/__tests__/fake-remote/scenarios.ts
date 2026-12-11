@@ -340,7 +340,8 @@ export const SCENARIOS: Scenario[] = [
       await rec.mark('先着だった A がもう一度 Push（次の stale 判定）')
       // 現状の挙動（直さない・特性化）: 先着の A のコミットはオブジェクトとして残るが、ブランチの履歴には無い。
       // A は自分のコミットを「同期済みの基準」と信じているので、次の stale 判定の 3 方向比較は A の編集を
-      // 基準に含めてしまい、リモートの（A の編集を持たない）内容を採る。A の編集は黙って消える
+      // 基準に含めてしまい、リモートの（A の編集を持たない）内容を採る。A の編集は黙って消える。
+      // 不具合は kako-jun/agasteer#387 で追跡中。直す PR が出たら、このゴールデンの差分が意図した変更になる
       expect(world.remote.hasCommit(aCommit)).toBe(true)
       expect(world.remote.history()).not.toContain(aCommit)
       expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\na2\na3\n')
