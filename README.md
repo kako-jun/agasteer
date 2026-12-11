@@ -69,12 +69,12 @@ With Agasteer, free yourself from the fear of data loss.
 In an age where AI reads and writes files, don't trade your freedom for convenience.
 Shopping lists, AI prompts, movie watchlists - write them all in Agasteer.
 
-- **Standard Markdown** - Edit directly on the remote Git repository, use as input for any AI service
+- **Standard Markdown** - Edit right in the remote repository, and use it as input for any AI service
 - **Just .md files** - Open in VSCode, view diffs and history, usable 10 years from now
 
 ### Lightweight, Fast, Transparent
 
-No intermediate server. No ads. Browser communicates directly with the remote Git repository API.
+No intermediate server. No ads. Your browser talks directly to the remote repository's API.
 Start your simple, transparent note-taking experience with Agasteer.
 
 - **Open Source** - [View the code](https://github.com/kako-jun/agasteer)
