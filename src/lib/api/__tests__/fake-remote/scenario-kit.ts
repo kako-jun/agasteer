@@ -17,7 +17,7 @@ import { uiRecorder } from './ui-recorder'
 export const T0 = Date.UTC(2026, 0, 1)
 
 export const REPO = 'owner/repo'
-export const TOKENS = { A: 'tok-A', B: 'tok-B' } as const
+export const TOKENS = { A: 'tok-A', B: 'tok-B', C: 'tok-C' } as const
 
 /** `Date` だけを固定の時計にする（タイマーは本物のまま。IndexedDB のスケジューラを止めない） */
 export function installClock(): World['clock'] {
@@ -90,7 +90,7 @@ export function createWorld(
   const wire = createGitHubWire({
     remote,
     repo: REPO,
-    deviceByToken: { [TOKENS.A]: 'A', [TOKENS.B]: 'B' },
+    deviceByToken: { [TOKENS.A]: 'A', [TOKENS.B]: 'B', [TOKENS.C]: 'C' },
   })
   vi.stubGlobal('fetch', wire.fetch)
   uiRecorder.reset()

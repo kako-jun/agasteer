@@ -76,6 +76,8 @@ export const DIAG_SCHEMA = {
     noteCount: 'int',
     leafCount: 'int',
   },
+  /** #387: ref の更新が非 fast-forward で拒否された（同時 Push で負けた）。retried = これまでの再試行回数 */
+  'push-raced': { stamp: 'int', retried: 'int' },
   /**
    * Push の失敗。stage: result-error = 応答は返ったが失敗（errorCode / httpStatus / rateLimited を併記）、
    * rejected = executePush が reject した（原因の文字列は記録しない）

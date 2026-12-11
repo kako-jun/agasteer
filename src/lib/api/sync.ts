@@ -28,6 +28,8 @@ export interface PushResult {
   commitSha?: string
   /** Push開始時に読んだ親コミット SHA（診断ログ用、#317） */
   parentSha?: string
+  /** #387: 同時 Push で他の端末が先に着地した（非 fast-forward）。取得し直して再マージする競合 */
+  raced?: boolean
 }
 
 /**
@@ -142,6 +144,7 @@ export async function executePush(options: ExecutePushOptions): Promise<PushResu
     metadataOnlyChanged: result.metadataOnlyChanged,
     commitSha: result.commitSha,
     parentSha: result.parentSha,
+    raced: result.raced,
   }
 }
 

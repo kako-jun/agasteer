@@ -220,8 +220,7 @@
             "content-type": "application/json"
           },
           "body": {
-            "sha": "7ee826789e7d5b85ef95b8b259eb210c13327e6e",
-            "force": true
+            "sha": "7ee826789e7d5b85ef95b8b259eb210c13327e6e"
           },
           "status": 200
         },

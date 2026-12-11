@@ -67,7 +67,7 @@ import { _ } from '../i18n'
 // #204: Push タイムアウト定数は sync/constants.ts に集約（docs / 実装 / コメントの
 // 数値発散を防ぐため）。AbortController を fetch 層まで通すコストは大きいので採らず、
 // Promise.race による上限制御 + pushInFlightAt 経由の救済機構（applyStaleResult）に委ねる。
-import { PUSH_TIMEOUT_MS } from '../sync/constants'
+import { MERGE_MAX_AUTO_ATTEMPTS, PUSH_TIMEOUT_MS } from '../sync/constants'
 import { observeOrphanPush } from './git-orphan'
 import { describeStaleCheckFailure } from './stale-check-failure'
 // #317: バグレポート用診断ログ（記録専用。既存の制御フローには影響しない）
@@ -133,6 +133,8 @@ export interface PushToGitHubOptions {
   unattended?: boolean
   /** #321: 自動マージして Push をやり直した回数。内部の再実行でだけ渡す */
   autoMergeCount?: number
+  /** #387: 同時 Push で負けて取得し直した回数。内部の再実行でだけ渡す（上限 MERGE_MAX_AUTO_ATTEMPTS） */
+  raceRetryCount?: number
 }
 
 /**
@@ -412,6 +414,8 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
   // ====================================================================
   // Phase 2: background — UI は編集可能、送信は裏で続ける
   // ====================================================================
+  // #387: 同時 Push で負けたときの再実行の指示（Phase 2 の finally でロックを解いたあとに実行する）
+  let raceRetry: { raceRetryCount: number } | null = null
   try {
     // #204: Push 全体に 30 秒のタイムアウトを設ける。Promise.race の loser 側
     // （setTimeout）はタイムアウト未発火なら clearTimeout でクリーンアップする
@@ -492,6 +496,25 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       throw e
     } finally {
       if (timeoutId !== undefined) clearTimeout(timeoutId)
+    }
+
+    // #387: ref の更新が非 fast-forward で拒否された（同時 Push で他の端末が先に着地）。
+    // 失敗として止めず、取得し直して stale と同じ流れ（比較 → 自動マージ → 再 Push、できなければ
+    // 3 択ダイアログ）に乗せる。lastKnownCommitSha は更新しない（先着のコミットを基準に誤信しない。
+    // 手元の基準は Pull 済みの X のままなので、再 Push の入口の stale 判定が先着を検出する）。
+    // 応答は返っているので in-flight フラグは解除する。上限を超えたら従来の失敗として通知する
+    if (result.raced === true) {
+      const retried = options?.raceRetryCount ?? 0
+      setPushInFlightAt(undefined)
+      recordDiag('inflight-clear', { stamp: pushInFlightStamp, reason: 'response' })
+      recordDiag('push-raced', { stamp: pushInFlightStamp, retried })
+      if (retried < MERGE_MAX_AUTO_ATTEMPTS) {
+        clearPushToast()
+        raceRetry = { raceRetryCount: retried + 1 }
+        return
+      }
+      // 上限到達: 一般の失敗として扱う（データは手元に残り dirty のまま）
+      result = { ...result, message: 'github.branchUpdateFailed', errorCode: 'E-1016' }
     }
 
     // 結果を通知（GitHub APIのメッセージキーを翻訳、変更件数を含める）
@@ -595,5 +618,14 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
     // runPendingRepoSyncIfIdle は preflight finally でも呼ぶため、pull-first 再帰経路では
     // 計 3 回発火するが、内部 idle 判定で no-op になるため冪等。
     await runPendingRepoSyncIfIdle()
+    // #387: 負けた Push の再実行。ロックを解いたあとで呼ぶ（stale 判定 → 自動マージ → Push をやり直す）。
+    // 誰も操作していないので、無人発火かどうか・自動マージの回数は引き継ぐ
+    if (raceRetry) {
+      await appActions.pushToGitHub({
+        unattended: options?.unattended,
+        autoMergeCount: options?.autoMergeCount,
+        raceRetryCount: raceRetry.raceRetryCount,
+      })
+    }
   }
 }
