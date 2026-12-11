@@ -485,7 +485,7 @@
     "devices": {
       "A": {
         "lastKnownCommitSha": "c3628523a16d937e99112efe2e0c8cc3d23a2550",
-        "isDirty": true,
+        "isDirty": false,
         "isStale": false,
         "completeness": "complete",
         "pushCount": 1,

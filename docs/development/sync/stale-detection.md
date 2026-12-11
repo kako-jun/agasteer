@@ -84,7 +84,7 @@ Push成功後は、Push APIの戻り値から新しいcommit SHAを取得して`
 
 併せて`fetchRemotePushCount`でリモートの最新pushCountを取得し、`lastPulledPushCount.value`と`metadata.value.pushCount`の両方をこの値に追従させます（noChangesのときは行いません）。`metadata.value.pushCount`は前述の`staleEditDiagnostic`（衝突ダイアログのローカルpushCount表示）が参照する値のため、ここを更新しないとPull済み時点の値のまま凍結され、実際の乖離より大きく誇張されて表示されます（#293。経緯は`git-push.ts`のコード内コメント参照）。
 
-**noChangesケースでも更新する:** Push対象の差分がなく`github.noChanges`が返った場合でも、戻り値の`commitSha`（現在のリモートHEAD）で`lastKnownCommitSha`を更新する。これを怠るとSHAがドリフトし、次回のstaleチェックで誤検出（pull/push選択ダイアログの誤表示）を引き起こす。一方、スナップショット更新とダーティクリアはnoChangesでは行わない（後述の設計原則に基づく）。
+**noChangesケースでも更新する:** Push対象の差分がなく`github.noChanges`が返った場合でも、戻り値の`commitSha`（現在のリモートHEAD）で`lastKnownCommitSha`を更新する。これを怠るとSHAがドリフトし、次回のstaleチェックで誤検出（pull/push選択ダイアログの誤表示）を引き起こす。併せて、固定 snapshot（live state ではない）でベースラインを揃えて dirty を再計算する（#400）。noChanges は「snapshot がリモートと同じ内容」なので、救済で SHA だけ揃えた orphan のあとでも dirty が残らない。`pushCount`の取得は行わない。
 
 ### 動作フロー
 
@@ -243,7 +243,7 @@ preflight から `applyStaleResult()` を丸ごと呼ばないのは、stale + c
 
 **なぜSHA更新のみでスナップショットを更新しないか:**
 
-Push API呼び出し後〜スリープ前にユーザーが追加編集した場合を考慮。スナップショットを現在の状態で更新すると、push時点で送信されていない編集がベースラインに吸収され、次回pushで送信されなくなる。SHA更新のみにすることで、追加編集がダーティとして残り、次回pushで正しく送信される。push済みの内容との差分がなければno-op pushになるため安全。
+Push API呼び出し後〜スリープ前にユーザーが追加編集した場合を考慮。スナップショットを現在の状態で更新すると、push時点で送信されていない編集がベースラインに吸収され、次回pushで送信されなくなる。SHA更新のみにすることで、追加編集がダーティとして残り、次回pushで正しく送信される。push済みの内容との差分がなければno-op pushになるため安全。no-op push（noChanges）で終わったときは、その時点の固定 snapshot がリモートと同じなので、その snapshot でベースラインを揃える（live state ではないので、追加編集は吸収されず dirty のまま。#400）。
 
 **up_to_date時の処理:**
 

@@ -293,7 +293,9 @@ describe('pushToGitHub stale handling', () => {
     expect(stores.lastKnownCommitSha.value).toBe('remote-sha')
     expect(stores.isStale.value).toBe(false)
     expect(mocks.clearAllChanges).not.toHaveBeenCalled()
-    expect(mocks.setLastPushedSnapshot).not.toHaveBeenCalled()
+    // #400: noChanges も固定 snapshot でベースラインを揃える（live state ではない）
+    expect(mocks.setLastPushedSnapshot).toHaveBeenCalledTimes(1)
+    expect(mocks.refreshDirtyState).toHaveBeenCalledTimes(1)
   })
 
   it('flushAllEditors is invoked before flushPendingSaves on push (#186)', async () => {
@@ -679,6 +681,43 @@ describe('pushToGitHub Phase 2成功時のmetadata.pushCount追従 (#293)', () =
 
     expect(stores.metadata.value.pushCount).toBe(5)
     expect(stores.metadata.value.version).toBe(42)
+  })
+
+  it('noChanges（リモートと同じ内容）なら固定 snapshot でベースラインを揃えて dirty を解除する（#400）', async () => {
+    // orphan の遅延成功などでリモートは既に手元と同じ内容。ベースラインが古いままだと dirty が残る
+    stores.isDirty.value = true
+    mocks.refreshDirtyState.mockImplementationOnce(() => {
+      stores.isDirty.value = false
+    })
+    mocks.executePush.mockResolvedValue(pushNoChangesResult)
+
+    await pushToGitHub()
+
+    expect(mocks.setLastPushedSnapshot).toHaveBeenCalledTimes(1)
+    const [snapNotes, snapLeaves] = mocks.setLastPushedSnapshot.mock.calls[0]
+    expect(snapNotes).toEqual([{ id: 'note-1', name: 'Note', parentId: null, order: 0 }])
+    expect(snapLeaves).toEqual([{ id: 'leaf-1', noteId: 'note-1', content: 'orig', order: 0 }])
+    expect(mocks.refreshDirtyState).toHaveBeenCalledTimes(1)
+    expect(stores.isDirty.value).toBe(false)
+    expect(mocks.clearAllChanges).not.toHaveBeenCalled()
+    // pushCount は変わっていないので取得しない
+    expect(mocks.fetchRemotePushCount).not.toHaveBeenCalled()
+  })
+
+  it('noChanges の await 中に追記した編集は snapshot に吸収されず dirty として残る（#400）', async () => {
+    mocks.executePush.mockImplementationOnce(async () => {
+      stores.leaves.value = [{ id: 'leaf-1', noteId: 'note-1', content: 'orig + new', order: 0 }]
+      return pushNoChangesResult
+    })
+    mocks.refreshDirtyState.mockImplementationOnce(() => {
+      stores.isDirty.value = true
+    })
+
+    await pushToGitHub()
+
+    const [, snapLeaves] = mocks.setLastPushedSnapshot.mock.calls[0]
+    expect(snapLeaves).toEqual([{ id: 'leaf-1', noteId: 'note-1', content: 'orig', order: 0 }])
+    expect(stores.isDirty.value).toBe(true)
   })
 
   it('noChangesでもlastKnownCommitSha/isStaleは従来どおり更新されるが、metadata.value.pushCountはそれとは独立して不変（回帰確認）', async () => {
