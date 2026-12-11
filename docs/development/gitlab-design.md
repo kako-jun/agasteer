@@ -596,6 +596,13 @@ GitLab の URL が認識されるのは PR 12 から（それまで `parseSyncUr
 - **`initEmptyRepo`**: GitHub は空リポに Contents API で最初のファイルを置かないと Git Data API が使えない（§1.4）。GitLab は最初のコミットに含める（不要）ので、PR 9 で「何もしない」結果を返す形にするか、`commitTree` の中に畳むかを決める。
 - **移さなかったもの**: メディア 3 ファイル（PR 11）。純粋層（`paths`・`pull-map`・`push-tree`・`metadata`・`sha`・`encoding`・`tree-error`）。`api/github/create-tree.ts` と `sync-target.ts` は `api/github/` に残し、`GithubRemote` が使う（契約テストの `setBranchOverrideForTest` の置き場を変えない）。`validateGitHubSettings` の置き換えは PR 6a。旧実装の `saveToGitHub`・`fetchCurrentSha` は `GithubRemote` の GitHub 専用の操作（`putFile`・`getFileSha`）を直接使う。
 - **ESLint の import 制限の代わり**: このリポには ESLint が無い（依存を足さない）ので、`api/remote/import-boundary.test.ts`（vitest）が、`api/hosting/` と `api/github/create-tree` を import してよいファイル（`api/remote/`・メディア 3 ファイル）を静的に検査する。同じテストが、GitHub の応答の形（`object.sha`・`tree.sha`・`truncated`・`x-ratelimit`）が上の層に無いことも grep で確かめる（§2.2 の 1）。
+- **GitHub の正常応答では挙動は変わらない。次の形の本文のときだけ安全側に変わる**（GitHub では起きない応答。CHANGELOG は挙動不変のまま。`remote/behavior-edges.test.ts` と `github-remote.test.ts` で固定）:
+  - D1 Push: base commit の応答に `tree.sha` が無い。旧は空 tree として続行した（`baseTreeSha` が undefined だと tree の読み込みを丸ごと飛ばし、`base_tree` なしで tree を作るので、リモートの全ファイルを消すコミットができる危険があった。#326 が塞いだ型の欠陥）。新は例外で中止（E-1017）。
+  - D2 stale 判定（`fetchRemoteHeadSha`）: ref 応答に `object.sha` が無い。旧は `success`（`commitSha` が undefined）、新は `network_error`。
+  - D3 Push: ref 応答に `object` はあるが `sha` が無い。旧は undefined のまま進み `/git/commits/undefined` の 404 で E-1007、新は E-1017。
+  - D4 競合比較（`fetchCommitSnapshot`）: blob 応答に `content` が無い。旧は空文字として成功、新は失敗（リーフ本文は `network`、metadata.json は `metadataInvalid`）。
+- **PR 8・9 で型に足すもの**（この PR では未使用の先取りを作らない）: §1.2 の GitLab の Push は、H0 の tree と目標の tree の差分から actions を出し、成功時に応答の `parent_ids` が H0 でなければ `lastKnownCommitSha` を据え置く。そのため PR 8 で、`CommitTreePlan` に H0 の tree（`baseEntries` 相当）を、`CommitTreeResult` の ok に `parentSha` を足す。
+- **PR 8 で整理するもの**: `readTree` の `route`・`emptyTree`・`knownTreeSha` と、`initEmptyRepo` の `treeSha` は GitHub の手順の差を保つための指定・値で、GitLab は使わない。GitLab 版を足すときに、GitHub 専用の部分を `GithubRemote` の内側へ寄せられるか見直す。リクエストの形（Push の読み取りの共有ヘッダ）は `RemoteRequestOptions.duringPush`（Push の手順の中の読み取り、という意味だけ）にして、ヘッダの付与は `GithubRemote` の内部に閉じた。
 - **確かめたこと**: 通信ゴールデン（`fake-remote/__golden__/*.json`）は無変更で一致。既存の特性化テスト・単体テストは期待値を変えていない（変えたのは import 先 1 か所＝`http.test.ts` の `fetchGitHubContents` の import 元）。
 
 ### 4.1 偽リモート（test-matrix §5 との整合）

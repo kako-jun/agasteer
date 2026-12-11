@@ -239,3 +239,145 @@ describe('その他', () => {
     expect(await remote().checkConnection()).toEqual({ kind: 'ok' })
   })
 })
+
+const RATE = { status: 403, headers: { 'X-RateLimit-Remaining': '0' } }
+
+describe('分岐の固定（#377）', () => {
+  it('via-commit: commit 応答に tree.sha が無ければ malformed（commit 段階）', async () => {
+    queue.push(json({ tree: {} }))
+    expect(await remote().readTree('c1', { route: 'via-commit', emptyTree: 'skip' })).toEqual({
+      kind: 'failed',
+      stage: 'commit',
+      failure: { kind: 'malformed', httpStatus: 200 },
+    })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('direct: tree 取得が 403 レート制限なら tree 段階の制限失敗（コミットは読まない）', async () => {
+    queue.push(json({}, RATE))
+    const r = await remote().readTree('c1', { route: 'direct' })
+    expect(r).toMatchObject({ kind: 'failed', stage: 'tree' })
+    if (r.kind === 'failed') expect(isRateLimitedFailure(r.failure)).toBe(true)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('direct: 404 のあとのコミット取得が 403 レート制限なら commit 段階の制限失敗', async () => {
+    queue.push(json({}, { status: 404 }), json({}, RATE))
+    const r = await remote().readTree('c1', { route: 'direct' })
+    expect(r).toMatchObject({ kind: 'failed', stage: 'commit' })
+    if (r.kind === 'failed') expect(isRateLimitedFailure(r.failure)).toBe(true)
+  })
+
+  it('direct: 404 のあとのコミット取得が !ok なら commit 段階の http 失敗', async () => {
+    queue.push(json({}, { status: 409 }), json({}, { status: 500 }))
+    expect(await remote().readTree('c1', { route: 'direct' })).toEqual({
+      kind: 'failed',
+      stage: 'commit',
+      failure: { kind: 'http', httpStatus: 500 },
+    })
+  })
+
+  it("via-commit: emptyTree: 'read' は空 tree も読みに行く", async () => {
+    queue.push(json({ tree: { sha: EMPTY_TREE_SHA } }), json({ truncated: false, tree: [] }))
+    const r = await remote().readTree('c1', { route: 'via-commit', emptyTree: 'read' })
+    expect(r).toMatchObject({ kind: 'ready', entries: [] })
+    expect(calls[1].url).toContain(`/git/trees/${EMPTY_TREE_SHA}`)
+  })
+
+  it('getRepoInfo: 既定ブランチ（無ければ main）と、失敗', async () => {
+    queue.push(json({ default_branch: 'dev' }), json({}), json({}, { status: 404 }))
+    expect(await remote().getRepoInfo()).toEqual({ kind: 'ok', branch: 'dev' })
+    expect(await remote().getRepoInfo()).toEqual({ kind: 'ok', branch: 'main' })
+    expect(await remote().getRepoInfo()).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+  })
+
+  it('initEmptyRepo: 初期コミットと tree の SHA / 失敗', async () => {
+    queue.push(json({ commit: { sha: 'c0', tree: { sha: 't0' } } }), json({}, { status: 500 }))
+    expect(await remote().initEmptyRepo()).toEqual({ kind: 'ok', commitSha: 'c0', treeSha: 't0' })
+    expect(calls[0].method).toBe('PUT')
+    expect(await remote().initEmptyRepo()).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 500 },
+    })
+  })
+
+  it('readFileAtCommit: 本文 / 失敗', async () => {
+    queue.push(new Response('body'), json({}, { status: 404 }))
+    expect(await remote().readFileAtCommit('c', { path: 'p.md', sha: 's' })).toEqual({
+      kind: 'ok',
+      text: 'body',
+    })
+    expect(calls[0].url).toContain('ref=c')
+    expect(await remote().readFileAtCommit('c', { path: 'p.md', sha: 's' })).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+  })
+
+  it('readFileAtHead: content が無ければ malformed / 本文を復号 / 失敗', async () => {
+    queue.push(json({}), json({ content: b64('{"a":1}') }), json({}, { status: 404 }))
+    expect(await remote().readFileAtHead('m.json')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'malformed', httpStatus: 200 },
+    })
+    expect(await remote().readFileAtHead('m.json')).toEqual({ kind: 'ok', text: '{"a":1}' })
+    expect(await remote().readFileAtHead('m.json')).toMatchObject({ kind: 'failed' })
+  })
+
+  it('getFileSha / putFile（旧実装用）', async () => {
+    queue.push(json({ sha: 'fs' }), json({}, { status: 404 }), new Error('net'))
+    expect(await remote().getFileSha('p')).toBe('fs')
+    expect(await remote().getFileSha('p')).toBeNull()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await remote().getFileSha('p')).toBeNull()
+    queue.push(json({}), json({}, { status: 500 }), new Error('net'))
+    expect(await remote().putFile('p', '{}')).toBe(true)
+    expect(await remote().putFile('p', '{}')).toBe(false)
+    expect(await remote().putFile('p', '{}')).toBe(false)
+  })
+
+  it('readBlob: 403 でもレート制限でなければ rateLimitInfo は付かない', async () => {
+    queue.push(json({}, { status: 403 }))
+    expect(await remote().readBlob('s')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 403 },
+    })
+  })
+
+  describe('commitTree の失敗', () => {
+    const plan = { branch: 'main', baseCommitSha: 'b', entries: [], startedAt: Date.now() }
+
+    it('tree 段階: 500 と 403 レート制限', async () => {
+      queue.push(json({}, { status: 500 }))
+      expect(await remote().commitTree(plan)).toEqual({
+        kind: 'failed',
+        stage: 'tree',
+        failure: { kind: 'http', httpStatus: 500 },
+      })
+      queue.push(json({}, RATE))
+      const r = await remote().commitTree(plan)
+      expect(r).toMatchObject({ kind: 'failed', stage: 'tree' })
+      if (r.kind === 'failed') expect(isRateLimitedFailure(r.failure)).toBe(true)
+    })
+
+    it('commit 段階: 403 レート制限', async () => {
+      queue.push(json({ sha: 'T' }), json({}, RATE))
+      const r = await remote().commitTree(plan)
+      expect(r).toMatchObject({ kind: 'failed', stage: 'commit' })
+      if (r.kind === 'failed') expect(isRateLimitedFailure(r.failure)).toBe(true)
+    })
+
+    it('ref 更新が 422 で本文が JSON でなければ raced を付けない', async () => {
+      queue.push(json({ sha: 'T' }), json({ sha: 'C' }), new Response('not json', { status: 422 }))
+      const r = await remote().commitTree(plan)
+      expect(r).toEqual({
+        kind: 'failed',
+        stage: 'ref',
+        failure: { kind: 'http', httpStatus: 422 },
+      })
+    })
+  })
+})

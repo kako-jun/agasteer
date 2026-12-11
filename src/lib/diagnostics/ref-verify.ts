@@ -4,6 +4,7 @@
  * github.ts の PATCH 直後に呼ばれ、ref を読み直して PATCH した SHA との一致を
  * 記録する。記録専用: 不一致でも失敗しても Push の成否には一切影響しない。
  * api 層の github.ts との循環 import を避けるため、依存は同期先の窓口（api/remote）のみ。
+ * `api/remote/index.ts` の re-export 経由で GitHub 版（github-remote）も読み込まれるが、github.ts には依存しない。
  */
 import { createSyncRemote } from '../api/remote'
 import { recordDiag } from './record'

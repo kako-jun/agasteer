@@ -11,7 +11,12 @@
  */
 
 import type { Settings } from '../../types'
-import { GitHubProvider, createHostingProvider, type HostingProvider } from '../hosting'
+import {
+  GitHubProvider,
+  createHostingProvider,
+  type HostingProvider,
+  type RequestExtras,
+} from '../hosting'
 import { parseRateLimitResponse } from '../github/rate-limit'
 import { postTreeWithRetry } from '../github/create-tree'
 import { getSyncBranch } from '../github/sync-target'
@@ -85,12 +90,23 @@ export class GithubRemote implements SyncRemote {
     this.provider = createHostingProvider(settings)
   }
 
+  /**
+   * 呼び出し側の指定を、リクエストの組み立てへの追加指定にする。
+   * `duringPush` の読み取りは、Push が従来 GET にも Content-Type: application/json を付けていた
+   * 共有ヘッダを使うので、同じヘッダにする（通信を変えない）。リクエストの形はここで決める
+   */
+  private ext(options?: RemoteRequestOptions): RequestExtras | undefined {
+    if (!options) return undefined
+    const { duringPush, ...rest } = options
+    return duringPush ? { ...rest, contentType: true } : rest
+  }
+
   private get repo(): string {
     return this.settings.repoName
   }
 
   async getRepoInfo(options?: RemoteRequestOptions): Promise<RepoInfoResult> {
-    const req = this.provider.getRepo(this.repo, options)
+    const req = this.provider.getRepo(this.repo, this.ext(options))
     const res = await fetch(req.url, req.init)
     if (!res.ok) return { kind: 'failed', failure: httpFailure(res) }
     const data = await res.json()
@@ -99,7 +115,7 @@ export class GithubRemote implements SyncRemote {
 
   async getHead(branch: string, options?: RemoteRequestOptions): Promise<HeadResult> {
     // cache: 'no-store' は呼び出し側が必ず渡す。キャッシュされた ref 値で動くと stale 検出や push が狂う
-    const req = this.provider.getRef(this.repo, branch, options)
+    const req = this.provider.getRef(this.repo, branch, this.ext(options))
     const res = await fetch(req.url, req.init)
     // 404: ブランチが無い / 409: Git Repository is empty（GitHub APIの仕様）→ 空リポジトリ。
     // 403・429 はここに来ないので、レート制限の判定と順序を入れ替えても結果は同じ
@@ -125,7 +141,12 @@ export class GithubRemote implements SyncRemote {
     commitSha: string,
     extras: RemoteRequestOptions
   ): Promise<ReadTreeResult> {
-    const treeReq = this.provider.getTree(this.repo, commitSha, { recursive: true }, extras)
+    const treeReq = this.provider.getTree(
+      this.repo,
+      commitSha,
+      { recursive: true },
+      this.ext(extras)
+    )
     const treeRes = await fetch(treeReq.url, treeReq.init)
     const treeRate = parseRateLimitResponse(treeRes)
     if (treeRate.isRateLimited) {
@@ -134,7 +155,7 @@ export class GithubRemote implements SyncRemote {
 
     if (treeRes.status === 404 || treeRes.status === 409) {
       // 空 tree は取得すると 404 になり得る。そのコミットの tree が空 tree のときだけ空の成功にする
-      const commitReq = this.provider.getCommit(this.repo, commitSha, extras)
+      const commitReq = this.provider.getCommit(this.repo, commitSha, this.ext(extras))
       const commitRes = await fetch(commitReq.url, commitReq.init)
       if (!commitRes.ok) {
         return { kind: 'failed', stage: 'commit', failure: httpFailure(commitRes) }
@@ -159,7 +180,7 @@ export class GithubRemote implements SyncRemote {
   ): Promise<ReadTreeResult> {
     let treeSha = knownTreeSha
     if (!treeSha) {
-      const commitReq = this.provider.getCommit(this.repo, commitSha, extras)
+      const commitReq = this.provider.getCommit(this.repo, commitSha, this.ext(extras))
       const commitRes = await fetch(commitReq.url, commitReq.init)
       if (!commitRes.ok) {
         return { kind: 'failed', stage: 'commit', failure: httpFailure(commitRes) }
@@ -177,7 +198,7 @@ export class GithubRemote implements SyncRemote {
     // 空 tree の取得は 404 になり得る。保持するファイルは無いので、取得せず続行する（#326）
     if (emptyTree === 'skip' && treeSha === EMPTY_TREE_SHA) return { kind: 'empty' }
 
-    const treeReq = this.provider.getTree(this.repo, treeSha, { recursive: true }, extras)
+    const treeReq = this.provider.getTree(this.repo, treeSha, { recursive: true }, this.ext(extras))
     const treeRes = await fetch(treeReq.url, treeReq.init)
     return this.parseTree(treeRes)
   }
@@ -195,14 +216,15 @@ export class GithubRemote implements SyncRemote {
   }
 
   async readBlob(blobSha: string, options?: RemoteRequestOptions): Promise<ReadBlobResult> {
-    const req = this.provider.getBlob(this.repo, blobSha, options)
+    const req = this.provider.getBlob(this.repo, blobSha, this.ext(options))
     const res = await fetch(req.url, req.init)
     if (!res.ok) return { kind: 'failed', failure: httpFailure(res) }
     try {
       // 元のバイト列を保つ（文字列に直すと BOM の除去や不正な UTF-8 の置換で内容が変わる）
       const data = await res.json()
       return { kind: 'ok', bytes: decodeBase64ToBytes(data.content) }
-    } catch {
+    } catch (e) {
+      console.warn('GithubRemote.readBlob: response body is unreadable:', e)
       return { kind: 'failed', failure: { kind: 'malformed', httpStatus: res.status } }
     }
   }
@@ -213,7 +235,7 @@ export class GithubRemote implements SyncRemote {
     options?: RemoteRequestOptions
   ): Promise<ReadFileResult> {
     const req = this.provider.getContents(this.repo, file.path, {
-      ...options,
+      ...this.ext(options),
       cacheBust: true,
       raw: true,
       ref: commitSha,
@@ -237,7 +259,7 @@ export class GithubRemote implements SyncRemote {
     commitSha: string,
     options?: RemoteRequestOptions
   ): Promise<CommitInfoResult> {
-    const req = this.provider.getCommit(this.repo, commitSha, options)
+    const req = this.provider.getCommit(this.repo, commitSha, this.ext(options))
     const res = await fetch(req.url, req.init)
     if (!res.ok) return { kind: 'failed', failure: httpFailure(res) }
     const commit = await res.json()
@@ -330,12 +352,12 @@ export class GithubRemote implements SyncRemote {
 
   async checkConnection(options?: RemoteRequestOptions): Promise<CheckConnectionResult> {
     // 認証確認
-    const userReq = this.provider.getUser(options)
+    const userReq = this.provider.getUser(this.ext(options))
     const userRes = await fetch(userReq.url, userReq.init)
     if (!userRes.ok) return { kind: 'failed', stage: 'user', failure: httpFailure(userRes) }
 
     // リポジトリ参照確認
-    const repoReq = this.provider.getRepo(this.repo, options)
+    const repoReq = this.provider.getRepo(this.repo, this.ext(options))
     const repoRes = await fetch(repoReq.url, repoReq.init)
     if (!repoRes.ok) return { kind: 'failed', stage: 'repo', failure: httpFailure(repoRes) }
     return { kind: 'ok' }

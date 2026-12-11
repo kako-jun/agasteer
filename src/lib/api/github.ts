@@ -366,8 +366,8 @@ export async function pushAllWithTreeAPI(
   }
 
   const remote = createSyncRemote(settings)
-  // Push は従来、全リクエストで Content-Type 付きの共有ヘッダを使っていた（GET にも付く）
-  const pushExtras = { contentType: true }
+  // Push の手順の中の読み取り（従来の共有ヘッダで送る。形は同期先の実装が決める）
+  const pushExtras = { duringPush: true }
 
   // POST /git/trees を再試行してよいかの判定に使う（#326）
   const pushStartedAt = Date.now()

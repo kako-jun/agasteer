@@ -76,24 +76,34 @@ describe('同期先の低水準の部品は api/remote/ の外から import し�
     expect(violations).toEqual([])
   })
 
-  it('GitHub の応答の形（object.sha・tree.sha・truncated・x-ratelimit）は、api/remote/ と純粋層の外に無い', () => {
-    // 純粋層（github/ の変換・解析）は応答の形を読まない。上の層が読んでいないことを確かめる
-    const patterns = [/\.object\??\.sha/, /\btree\??\.sha\b/, /\.truncated\b/, /x-ratelimit/i]
-    const scanned = files.filter((f) => {
-      const rel = toRel(f)
-      return (
-        /^lib\/(actions|stores|sync|diagnostics)\//.test(rel) ||
-        rel === 'lib/api/sync.ts' ||
-        rel === 'lib/api/github.ts' ||
-        rel === 'lib/api/github/snapshot.ts' ||
-        rel === 'lib/api/github/pull-base.ts' ||
-        rel === 'lib/api/github/pull-archive.ts'
-      )
-    })
+  it('GitHub の応答の形は、api/remote/・メディア 3 ファイル・テスト基盤の外（src 全体）に無い', () => {
+    // コメントを除いて検査する（説明文での言及は許す）。応答のプロパティを読む書き方を広く拾う
+    const patterns = [
+      /\.object\??\.sha/,
+      /\[\s*['"]object['"]\s*\]/,
+      /\btree\??\.sha\b/,
+      /\bcommit\??\.sha\b/,
+      /\.parents\b/,
+      /\.default_branch\b/,
+      /\.truncated\b/,
+      /x-ratelimit/i,
+    ]
+    const stripComments = (text: string) =>
+      text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
+    const exempt = [
+      /^lib\/api\/remote\//,
+      /^lib\/api\/media(\.ts|-library\.ts|\/history\.ts)$/,
+      /^lib\/api\/github\/rate-limit\.ts$/, // レスポンスヘッダの解析（純粋層）。remote が呼ぶ
+      /^lib\/media\/library-controller\.svelte\.ts$/, // メディアライブラリ自身の `truncated`（PR 11）
+      /^components\/views\/MediaLibraryView\.svelte$/,
+      /\/__tests__\//,
+    ]
     const hits: string[] = []
-    for (const file of scanned) {
-      const text = readFileSync(file, 'utf8')
-      for (const p of patterns) if (p.test(text)) hits.push(`${toRel(file)}: ${p}`)
+    for (const file of files) {
+      const rel = toRel(file)
+      if (exempt.some((re) => re.test(rel))) continue
+      const text = stripComments(readFileSync(file, 'utf8'))
+      for (const p of patterns) if (p.test(text)) hits.push(`${rel}: ${p}`)
     }
     expect(hits).toEqual([])
   })

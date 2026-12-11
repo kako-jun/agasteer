@@ -20,10 +20,10 @@ export interface RemoteRequestOptions {
   /** 打ち切り（競合比較の時間上限など） */
   signal?: AbortSignal
   /**
-   * ボディなしのリクエストにも Content-Type: application/json を付ける。
-   * Push が共有ヘッダを GET にも使っていた挙動を変えないための指定（GitHub 版が使う）
+   * Push の手順の中の読み取り。GitHub 版は、Push が従来使っていた共有ヘッダ
+   * （GET にも Content-Type を付ける）で送る。リクエストの形は同期先の実装が決める
    */
-  contentType?: boolean
+  duringPush?: boolean
 }
 
 /**
@@ -165,7 +165,11 @@ export interface SyncRemote {
   readTree(commitSha: string, options: ReadTreeOptions): Promise<ReadTreeResult>
   /** blob の元のバイト列（UTF-8 変換なし） */
   readBlob(blobSha: string, options?: RemoteRequestOptions): Promise<ReadBlobResult>
-  /** コミットを固定して、ファイルの本文を読む（Pull のリーフ・アーカイブ） */
+  /**
+   * コミットを固定して、ファイルの本文を読む（Pull のリーフ・アーカイブ）。
+   * `file.sha`（tree の blob SHA）は GitHub 版では使わない（path と commit で読む）。
+   * blob SHA で読む同期先（GitLab）のために渡す
+   */
   readFileAtCommit(
     commitSha: string,
     file: { path: string; sha: string },
