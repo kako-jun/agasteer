@@ -305,6 +305,62 @@ describe('pushAllWithTreeAPI: no-change short circuit', () => {
 })
 
 // ============================================
+// 既存の metadata.json が JSON として読めない（#394）
+// ============================================
+describe('pushAllWithTreeAPI: existing metadata.json is broken (#394)', () => {
+  const META_PATH = '.agasteer/notes/metadata.json'
+
+  /** blob の内容 text を tree の SHA として登録する（一致 = リモートのファイル自体が壊れている） */
+  async function stageWithMetadataBlob(text: string, treeSha: string | 'match') {
+    const sha = treeSha === 'match' ? await calculateGitBlobSha(text) : treeSha
+    stageExistingRepo({ treeEntries: [{ path: META_PATH, sha }] })
+    mock.on('GET', `/git/blobs/${sha}`, { json: { content: b64(text) } })
+    return sha
+  }
+
+  it.each(['not json{{{', 'null'])(
+    'rewrites it with defaults when the blob SHA matches the tree (%s)',
+    async (text) => {
+      await stageWithMetadataBlob(text, 'match')
+      stageWriteSequence({})
+      const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+      expect(res.success).toBe(true)
+      const items: any[] = mock.firstCall('POST', '/git/trees')!.body.tree
+      const meta = JSON.parse(items.find((i) => i.path === META_PATH).content)
+      // 壊れた値の pushCount は分からないので 0 から数える（0 -> 1）
+      expect(meta.pushCount).toBe(1)
+      expect(meta.notes.MyNote).toMatchObject({ id: 'note-1' })
+    }
+  )
+
+  it('still aborts with E-1010 when the blob SHA does not match the tree (possibly corrupted in transit)', async () => {
+    await stageWithMetadataBlob('not json{{{', 'some-other-sha')
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.success).toBe(false)
+    expect(res.errorCode).toBe('E-1010')
+    expect(mock.firstCall('POST', '/git/trees')).toBeUndefined()
+  })
+
+  it('still aborts with E-1010 when the blob response is unreadable (content missing)', async () => {
+    stageExistingRepo({ treeEntries: [{ path: META_PATH, sha: 'meta-sha' }] })
+    mock.on('GET', '/git/blobs/meta-sha', { json: {} })
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.success).toBe(false)
+    expect(res.errorCode).toBe('E-1010')
+    expect(mock.firstCall('POST', '/git/trees')).toBeUndefined()
+  })
+
+  it('still aborts with E-1010 when the blob content is not valid base64', async () => {
+    stageExistingRepo({ treeEntries: [{ path: META_PATH, sha: 'meta-sha' }] })
+    mock.on('GET', '/git/blobs/meta-sha', { json: { content: '%%%not base64%%%' } })
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+    expect(res.success).toBe(false)
+    expect(res.errorCode).toBe('E-1010')
+    expect(mock.firstCall('POST', '/git/trees')).toBeUndefined()
+  })
+})
+
+// ============================================
 // 空リポジトリ / 初回 push（ref 404|409）
 // ============================================
 describe('pushAllWithTreeAPI: empty repository', () => {

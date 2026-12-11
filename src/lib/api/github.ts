@@ -28,16 +28,17 @@ import {
   buildPath,
 } from './github/paths'
 import { parseRateLimitResponse, type RateLimitInfo } from './github/rate-limit'
-import { calculateGitBlobSha } from './github/sha'
+import { calculateGitBlobSha, calculateGitBlobShaFromBytes } from './github/sha'
 import { recordRefVerification } from '../diagnostics/ref-verify'
 import { postTreeWithRetry } from './github/create-tree'
-import { encodeContent, decodeBase64ToString } from './github/encoding'
+import { encodeContent, decodeBase64ToString, decodeBase64ToBytes } from './github/encoding'
 import { fetchGitHubContents, runWithConcurrency, validateGitHubSettings } from './github/http'
 import { createHostingProvider } from './hosting'
 import { getSyncBranch } from './github/sync-target'
 import { normalizeMetadata, normalizePulledMetadata, detectChanges } from './github/metadata'
 import { buildPushMetadata, buildTreeItems } from './github/push-tree'
 import { buildLeafFromTarget, buildWorldStructure, getLeafPriority } from './github/pull-map'
+import { carryOverLocalMetadata, type LocalStructure } from './github/pull-carry'
 import {
   prepareArchiveRead,
   emptyArchiveContent,
@@ -120,6 +121,11 @@ export interface PullResult {
   commitSha?: string
   /** PullOptions.archive を渡したときだけ。Home と同じコミットから読んだアーカイブ（#332 D） */
   archive?: ArchiveContent
+  /**
+   * リモートの metadata.json（Home またはアーカイブ）が壊れていたので、手元の構造
+   * （ID・order・バッジ）を引き継いだ（#394）。正常な Pull では付かない。警告トーストを出す
+   */
+  metadataRepaired?: true
 }
 
 /**
@@ -166,6 +172,11 @@ export interface PullOptions {
    * 取得量は従来と同じ。アーカイブ部分の失敗は Pull の失敗
    */
   archive?: ArchiveReadOptions
+  /**
+   * 手元の Home のノート・リーフ（と metadata）。リモートの metadata.json が壊れているときだけ使い、
+   * ID・order・バッジを引き継ぐ（#394）。省略時は初期値
+   */
+  local?: LocalStructure
 }
 
 // Pull のエラーコード（pull-base.ts の共通処理に渡す）
@@ -576,13 +587,27 @@ export async function pushAllWithTreeAPI(
           httpStatus: blobRes.status,
         }
       }
+      let metadataBytes: Uint8Array | undefined
       try {
         const blobData = await blobRes.json()
-        const decoded = decodeBase64ToString(blobData.content)
-        existingMetadata = JSON.parse(decoded)
+        metadataBytes = decodeBase64ToBytes(blobData.content)
+        existingMetadata = JSON.parse(new TextDecoder().decode(metadataBytes))
         currentPushCount = existingMetadata.pushCount || 0
       } catch (e) {
-        return { success: false, message: 'github.metadataFetchFailed', errorCode: 'E-1010' }
+        // #394: 受け取った内容が tree の指す blob と同一なら、リモートのファイル自体が壊れている。
+        // Pull は手元の構造を引き継いで成功にするので、ここで止めると、壊れたまま直せなくなる。
+        // 既定値（pushCount 0）で続行し、このあとの Push が metadata.json を正しい内容に書き直す。
+        // 同一でない（転送の破損かもしれない・応答が読めない）ときは従来どおり中止する
+        if (
+          metadataBytes &&
+          (await calculateGitBlobShaFromBytes(metadataBytes)) === metadataJsonSha
+        ) {
+          console.warn('metadata.json is invalid in the repository, rewriting it on this push')
+          existingMetadata = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
+          currentPushCount = 0
+        } else {
+          return { success: false, message: 'github.metadataFetchFailed', errorCode: 'E-1010' }
+        }
       }
     }
     // metadata.jsonがtreeにない場合 = 初回Push → currentPushCount=0のまま（正常）
@@ -942,6 +967,7 @@ export async function pullFromGitHub(
     // metadata.jsonをtreeから取得してBlob APIでパース（同一commitから読み取り）。
     // 取得できなければ Pull 全体を失敗にする（既定値の成功にしない）
     let metadata: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
+    let metadataRepaired = false
     const metadataEntry = entries.find((e) => e.type === 'blob' && e.path === NOTES_METADATA_PATH)
     if (metadataEntry) {
       const read = await readPulledMetadata(
@@ -952,7 +978,9 @@ export async function pullFromGitHub(
       )
       if ('failure' in read)
         return { ...read.failure, notes: [], leaves: [], metadata: defaultMetadata }
-      metadata = read.metadata
+      // 壊れているときは、本文だけリモートから取り込み、構造は手元を引き継ぐ（#394）
+      metadata = read.repaired ? carryOverLocalMetadata(options?.local, 'home') : read.metadata
+      metadataRepaired = read.repaired === true
     }
 
     // アーカイブも同じ tree から読み直す場合は、構造（metadata.json）をここで読む。
@@ -1104,6 +1132,7 @@ export async function pullFromGitHub(
 
     // orderでソート
     const sortedLeaves = leaves.sort((a, b) => a.order - b.order)
+    if (archivePlan && 'repaired' in archivePlan && archivePlan.repaired) metadataRepaired = true
 
     return {
       success: true,
@@ -1113,6 +1142,7 @@ export async function pullFromGitHub(
       metadata,
       commitSha: pullCommitSha,
       archive,
+      ...(metadataRepaired ? { metadataRepaired: true as const } : {}),
     }
   } catch (error) {
     console.error('GitHub pull error:', error)
@@ -1360,6 +1390,11 @@ export interface ArchivePullResult {
   httpStatus?: number
   /** 読み込んだコミットの SHA（空リポジトリでは undefined） */
   commitSha?: string
+  /**
+   * リモートの archive の metadata.json が壊れていたので初期値で読んだ（#394）。壊れていたときだけ付く。
+   * この経路は端末にキャッシュが無いときだけ走るので、引き継ぐ手元の構造は無い（初期値）。警告トーストを出す
+   */
+  metadataRepaired?: true
 }
 
 /**
@@ -1491,6 +1526,7 @@ export async function pullArchive(
       leaves: read.content.leaves,
       metadata: read.content.metadata,
       commitSha: archiveCommitSha,
+      ...(plan.repaired ? { metadataRepaired: true as const } : {}),
     }
   } catch (error) {
     console.error('GitHub archive pull error:', error)

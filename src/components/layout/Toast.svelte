@@ -1,7 +1,7 @@
 <script lang="ts">
   interface Props {
     pullMessage?: string
-    pullVariant?: 'success' | 'error' | ''
+    pullVariant?: 'success' | 'error' | 'warning' | ''
     pushMessage?: string
     pushVariant?: 'success' | 'error' | ''
     /** Push 中の残りステージ数（5→1）。null なら非表示（#238） */
@@ -24,6 +24,7 @@
         class="toast"
         class:success={pullVariant === 'success'}
         class:error={pullVariant === 'error'}
+        class:warning={pullVariant === 'warning'}
       >
         {pullMessage}
       </div>
@@ -120,6 +121,11 @@
     background: color-mix(in srgb, var(--error) 30%, var(--surface-1) 70%);
   }
 
+  /* #394: 警告（成功したが、気づいてほしいこと）。エラーより弱い色で、枠は太字にしない */
+  .toast.warning {
+    background: color-mix(in srgb, var(--error) 15%, var(--surface-1) 85%);
+  }
+
   /* ダークテーマ: 白い枠、黒い影、エラー時は直接エラー色 */
   :global([data-theme='dotsD']) .toast,
   :global([data-theme='dotsF']) .toast,
@@ -132,5 +138,12 @@
   :global([data-theme='dotsF']) .toast.error,
   :global([data-theme='greenboard']) .toast.error {
     background: var(--error);
+  }
+
+  /* #394: 警告もダークテーマでは、エラーより薄い色を直接重ねる（白い枠・白文字で読める濃さ） */
+  :global([data-theme='dotsD']) .toast.warning,
+  :global([data-theme='dotsF']) .toast.warning,
+  :global([data-theme='greenboard']) .toast.warning {
+    background: color-mix(in srgb, var(--error) 40%, var(--surface-1) 60%);
   }
 </style>

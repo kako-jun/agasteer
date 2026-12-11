@@ -199,13 +199,21 @@ async function readCommitTree(
 }
 
 export type MetadataReadResult =
-  | { ok: true; metadata: Metadata }
+  | {
+      ok: true
+      metadata: Metadata
+      /**
+       * ファイル自体が壊れていたので、中身は初期値（#394）。呼び出し側は、手元の構造を引き継ぐ
+       * （`carryOverLocalMetadata`）ことで静かな初期化を避け、警告を出す。正常に読めたときは付かない
+       */
+      repaired?: true
+    }
   | { ok: false; failure: PullFailure }
 
 /**
  * tree にある metadata.json を blob API で読む。
  * 取得できない・内容を取り出せないなら失敗。ファイル自体が壊れている
- * （blob の SHA が tree のエントリと一致するのに JSON として読めない）ときだけ初期値にする。
+ * （blob の SHA が tree のエントリと一致するのに JSON として読めない）ときだけ、初期値に `repaired: true` を付けて返す。
  */
 export async function readPulledMetadata(
   repoName: string,
@@ -266,7 +274,11 @@ export async function readPulledMetadata(
     // 受け取った内容が、tree の指す blob と同一ならファイル自体が壊れている → 初期値で続行
     if ((await calculateGitBlobShaFromBytes(bytes)) === entry.sha) {
       console.warn('metadata.json is invalid in the repository, using defaults')
-      return { ok: true, metadata: { version: 1, notes: {}, leaves: {}, pushCount: 0 } }
+      return {
+        ok: true,
+        metadata: { version: 1, notes: {}, leaves: {}, pushCount: 0 },
+        repaired: true,
+      }
     }
     return unreadable
   }

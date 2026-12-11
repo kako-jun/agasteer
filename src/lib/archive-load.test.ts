@@ -174,4 +174,17 @@ describe('performArchiveLoad の archiveLoadInFlight 寿命（#314 M3）', () =>
 
     expect(mocks.runPendingRepoSyncIfIdle).toHaveBeenCalledTimes(1)
   })
+
+  it('リモートの archive の metadata.json が壊れていた（metadataRepaired）ときは警告トーストを出す（#394）', async () => {
+    mocks.runPendingRepoSyncIfIdle.mockResolvedValue(undefined)
+    mocks.pullArchive.mockResolvedValueOnce({
+      success: true,
+      notes: [],
+      leaves: [],
+      metadata: { pushCount: 0 },
+      metadataRepaired: true,
+    })
+    await performArchiveLoad()
+    expect(mocks.showPullToast).toHaveBeenCalledWith(expect.any(String), 'warning', 6000)
+  })
 })

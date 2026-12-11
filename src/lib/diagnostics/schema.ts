@@ -118,6 +118,8 @@ export const DIAG_SCHEMA = {
     noteCount: 'int',
     leafCount: 'int',
     staleStatus: ['up_to_date', 'stale', 'check_failed'],
+    /** リモートの metadata.json が壊れていて、手元の構造を引き継いだ（#394。起きたときだけ付く） */
+    metadataRepaired: 'bool',
   },
   /** 衝突ダイアログでの選択（null＝モーダル外クリック等は cancel 扱い） */
   'conflict-choice': {
