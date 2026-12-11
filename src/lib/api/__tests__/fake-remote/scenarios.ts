@@ -47,6 +47,10 @@ export interface Scenario {
   run(env: ScenarioEnv): Promise<Golden>
 }
 
+/** ref 更新（PATCH）が止め門に着いた端末の順。入れ替わったら、あとの待ちがハングする前にここで落とす */
+const arrivalOrder = (world: World): string[] =>
+  world.wire.calls.filter((c) => c.method === 'PATCH').map((c) => c.device)
+
 export const BASE_SCENARIOS: Scenario[] = [
   {
     id: 'T01',
@@ -328,10 +332,14 @@ export const BASE_SCENARIOS: Scenario[] = [
       b.edit('b', 'b1\nFROM-B\nb3\n')
       // どちらも同じ親（base）から送る。ref の更新を 1 件ずつ通して、順序を決める
       const gate = world.remote.hold('updateRef')
+      // 1 台ずつ始め、ref の更新の門に着いてから次の端末を始める（着く順を A・B に固定する。同時に始めると、
+      // 着く順がまれに入れ替わり、先着の端末が変わる）
       const pa = a.pushStart()
+      await gate.arrived(1)
       const pb = b.pushStart()
       await gate.arrived(2)
-      const order = world.wire.calls.filter((c) => c.method === 'PATCH').map((c) => c.device)
+      const order = arrivalOrder(world)
+      expect(order).toEqual(['A', 'B'])
       gate.releaseNext()
       await settle()
       const aCommit = world.remote.headOf()!
@@ -379,10 +387,14 @@ export const BASE_SCENARIOS: Scenario[] = [
       b.edit('b', 'b1\nFROM-B\nb3\n')
       c.edit('c', 'c1\nFROM-C\nc3\n')
       const gate = world.remote.hold('updateRef')
+      // 1 台ずつ始めて着く順を A・B・C に固定する（理由は T31 のコメント）
       const pa = a.pushStart()
+      await gate.arrived(1)
       const pb = b.pushStart()
+      await gate.arrived(2)
       const pc = c.pushStart()
       await gate.arrived(3)
+      expect(arrivalOrder(world)).toEqual(['A', 'B', 'C'])
       // ref の更新を 1 件ずつ通して、順序を決める（待ち行列の順は A・B・C）
       gate.releaseNext() // A が着地する
       await settle()
@@ -426,9 +438,12 @@ export const BASE_SCENARIOS: Scenario[] = [
       a.edit('a', 'a1\nFROM-A\na3\n')
       b.edit('a', 'a1\nFROM-B\na3\n')
       const gate = world.remote.hold('updateRef')
+      // 1 台ずつ始めて着く順を A・B に固定する（理由は T31 のコメント）
       const pa = a.pushStart()
+      await gate.arrived(1)
       const pb = b.pushStart()
       await gate.arrived(2)
+      expect(arrivalOrder(world)).toEqual(['A', 'B'])
       gate.releaseNext()
       await settle()
       const aCommit = world.remote.headOf()!
@@ -466,9 +481,12 @@ export const BASE_SCENARIOS: Scenario[] = [
       a.edit('a', 'a1\nFROM-A\na3\n')
       b.edit('b', 'b1\nFROM-B\nb3\n')
       const gate = world.remote.hold('updateRef')
+      // 1 台ずつ始めて着く順を A・B に固定する（理由は T31 のコメント）
       const pa = a.pushStart({ unattended: true })
+      await gate.arrived(1)
       const pb = b.pushStart({ unattended: true })
       await gate.arrived(2)
+      expect(arrivalOrder(world)).toEqual(['A', 'B'])
       gate.releaseNext()
       await settle()
       const aCommit = world.remote.headOf()!
@@ -492,7 +510,7 @@ export const BASE_SCENARIOS: Scenario[] = [
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31-other422', 'F04・T56')
-      const a = await Device.create(world, 'A', TOKENS.A, repoName, false)
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
       await a.pull()
       await rec.mark('A が Pull')
       world.clock.advance(60_000)
@@ -516,7 +534,7 @@ export const BASE_SCENARIOS: Scenario[] = [
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31-cap', 'S06')
-      const a = await Device.create(world, 'A', TOKENS.A, repoName, false)
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
       await a.pull()
       await rec.mark('A が Pull')
       world.clock.advance(60_000)
