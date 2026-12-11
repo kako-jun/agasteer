@@ -27,29 +27,29 @@
 
 ## C1〜C21 の結論一覧
 
-| ID  | 結論                    | 要点                                                                                                                                                                                               |
-| --- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| C1  | **不一致（要判断）**    | 保護ブランチ（`allow_force_push: false`）では、`start_sha`＋`force: true` が **400 で拒否**される。§6 の質問 1 の条件が成立した                                                                    |
-| C2  | 一致（補足あり）        | 空リポに `start_sha` なし・`.gitkeep`（`content` 省略）つきの 1 コミットが作れた（201）。ただし `main` 以外のブランチ名で作ると**既定ブランチがそのブランチに変わる**                              |
-| C3  | 一致（再実行 12-11）    | 全ファイル削除のコミット（201）のルートのツリーは **200 `[]`**（SHA・ブランチ名・recursive・keyset のどれでも）。設計 §1.4 の想定どおり                                                           |
-| C4  | 一部不一致              | 既存パスへの `create`・無いパスへの `update`/`delete` は 400（本文あり）。actions は**順に適用され、順序で結果が変わる**（`create` 先行は一部で黙ってデータが消える）。`delete` 先行の設計は正しい |
-| C5  | 一致（CORS 懸念は解消） | 上限は **100 回**（`burst_traffic_per_user_free_plan`）。429 の応答に `Access-Control-Allow-Origin: *` が付く。`Retry-After` は応答にあるがブラウザからは読めない                                  |
-| C6  | 一致（再実行 12-11）    | アーカイブ zip の全ファイル（BOM・CRLF・不正 UTF-8・日本語名・絵文字名・空）が blob SHA と一致。zip の先頭ディレクトリ名は path に依存（下の C6）                                                  |
-| C7  | 一致（再実行 12-11）    | raw blob と `files/…/raw` が送ったバイトと 1 バイトも違わない（6 種）                                                                                                                              |
-| C8  | 一致                    | 書いた直後のブランチの読み直しで、古い値は 24 回中 0 回                                                                                                                                            |
-| C9  | 一致（再実行 12-11・2 本目） | `/personal_access_tokens/self` が 200。`expires_at`・`active`・`revoked`・`scopes: ["granular"]`・`granular_scopes` を確認（下の「権限を絞った 2 本目での再実行」）                                          |
-| C10 | 一部実施                | GitLab 側だけ実施。`..` を含むパスは**黙って正規化**される（不一致の可能性）。GitHub 側は未実施（トークンなし）                                                                                    |
-| C11 | **未実施**              | 一時プロジェクトの作成が、今回の「`agasteer-test` 以外に触らない」条件に反する                                                                                                                     |
-| C12 | 一致                    | `?statistics=true` で `repository_size` が読めた。ただし更新は遅い（コミット 1 件の実際は 100 件超なのに `commit_count: 1`）                                                                       |
-| C13 | 解消済み                | 接頭辞はドキュメントで確認済み。トークン値は記録しないため走らせない                                                                                                                                                                             |
-| C14 | **不一致（軽微）**      | 同時に 2 本送ると、片方は **400**（`reference does not point to expected object`）。「後着が勝つ」は同時でないときだけ                                                                             |
-| C15 | 一致（再実行 12-11）    | 250 件を keyset で `per_page=100` は 3 ページ、`200` は 2 ページで最後まで読めた（`Link` の `rel="next"`）                                                                                      |
-| C16 | 一致                    | 空リポは `empty_repo: true`・`default_branch: "main"`・`branches/main` が 404（`404 Branch Not Found`）・ブランチ一覧は 200 `[]`。空リポのツリーは**未実測**（12-10 は 403。12-11 には空でなくなっていた）                                             |
-| C17 | 一致（再実行 12-11）    | `OPTIONS` 許可、認証つき GET は 200・`image/png`・ACAO `*`・本文がバイト一致                                                                                                                       |
-| C18 | 一致                    | `GET /projects/:id` に `repository_object_format: "sha1"` がある。SHA-256 のリポは見分けられる                                                                                                     |
-| C19 | 一致（再実行 12-11）    | 新しいコミット SHA を `ref` にしたツリーが、コミット直後の 1 回目から 200                                                                                                                          |
-| C20 | 一致                    | `.gitkeep` を `content` 省略の `create`（`encoding: base64`）で作れた（201、空ファイル）。`content: ""` も 201                                                                                     |
-| C21 | **未実施**              | ログイン中のブラウザで開く手作業。この担当の範囲外                                                                                                                                                 |
+| ID  | 結論                         | 要点                                                                                                                                                                                                       |
+| --- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1  | **不一致（要判断）**         | 保護ブランチ（`allow_force_push: false`）では、`start_sha`＋`force: true` が **400 で拒否**される。§6 の質問 1 の条件が成立した                                                                            |
+| C2  | 一致（補足あり）             | 空リポに `start_sha` なし・`.gitkeep`（`content` 省略）つきの 1 コミットが作れた（201）。ただし `main` 以外のブランチ名で作ると**既定ブランチがそのブランチに変わる**                                      |
+| C3  | 一致（再実行 12-11）         | 全ファイル削除のコミット（201）のルートのツリーは **200 `[]`**（SHA・ブランチ名・recursive・keyset のどれでも）。設計 §1.4 の想定どおり                                                                    |
+| C4  | 一部不一致                   | 既存パスへの `create`・無いパスへの `update`/`delete` は 400（本文あり）。actions は**順に適用され、順序で結果が変わる**（`create` 先行は一部で黙ってデータが消える）。`delete` 先行の設計は正しい         |
+| C5  | 一致（CORS 懸念は解消）      | 上限は **100 回**（`burst_traffic_per_user_free_plan`）。429 の応答に `Access-Control-Allow-Origin: *` が付く。`Retry-After` は応答にあるがブラウザからは読めない                                          |
+| C6  | 一致（再実行 12-11）         | アーカイブ zip の全ファイル（BOM・CRLF・不正 UTF-8・日本語名・絵文字名・空）が blob SHA と一致。zip の先頭ディレクトリ名は path に依存（下の C6）                                                          |
+| C7  | 一致（再実行 12-11）         | raw blob と `files/…/raw` が送ったバイトと 1 バイトも違わない（6 種）                                                                                                                                      |
+| C8  | 一致                         | 書いた直後のブランチの読み直しで、古い値は 24 回中 0 回                                                                                                                                                    |
+| C9  | 一致（再実行 12-11・2 本目） | `/personal_access_tokens/self` が 200。`expires_at`・`active`・`revoked`・`scopes: ["granular"]`・`granular_scopes` を確認（下の「権限を絞った 2 本目での再実行」）                                        |
+| C10 | 一部実施                     | GitLab 側だけ実施。`..` を含むパスは**黙って正規化**される（不一致の可能性）。GitHub 側は未実施（トークンなし）                                                                                            |
+| C11 | **未実施**                   | 一時プロジェクトの作成が、今回の「`agasteer-test` 以外に触らない」条件に反する                                                                                                                             |
+| C12 | 一致                         | `?statistics=true` で `repository_size` が読めた。ただし更新は遅い（コミット 1 件の実際は 100 件超なのに `commit_count: 1`）                                                                               |
+| C13 | 解消済み                     | 接頭辞はドキュメントで確認済み。トークン値は記録しないため走らせない                                                                                                                                       |
+| C14 | **不一致（軽微）**           | 同時に 2 本送ると、片方は **400**（`reference does not point to expected object`）。「後着が勝つ」は同時でないときだけ                                                                                     |
+| C15 | 一致（再実行 12-11）         | 250 件を keyset で `per_page=100` は 3 ページ、`200` は 2 ページで最後まで読めた（`Link` の `rel="next"`）                                                                                                 |
+| C16 | 一致                         | 空リポは `empty_repo: true`・`default_branch: "main"`・`branches/main` が 404（`404 Branch Not Found`）・ブランチ一覧は 200 `[]`。空リポのツリーは**未実測**（12-10 は 403。12-11 には空でなくなっていた） |
+| C17 | 一致（再実行 12-11）         | `OPTIONS` 許可、認証つき GET は 200・`image/png`・ACAO `*`・本文がバイト一致                                                                                                                               |
+| C18 | 一致                         | `GET /projects/:id` に `repository_object_format: "sha1"` がある。SHA-256 のリポは見分けられる                                                                                                             |
+| C19 | 一致（再実行 12-11）         | 新しいコミット SHA を `ref` にしたツリーが、コミット直後の 1 回目から 200                                                                                                                                  |
+| C20 | 一致                         | `.gitkeep` を `content` 省略の `create`（`encoding: base64`）で作れた（201、空ファイル）。`content: ""` も 201                                                                                             |
+| C21 | **未実施**                   | ログイン中のブラウザで開く手作業。この担当の範囲外                                                                                                                                                         |
 
 ## C1 保護ブランチの force
 
@@ -226,14 +226,14 @@
 
 ### 動作を確認した権限の組（全項目が通った）
 
-| 権限（細粒度の名前）        | この権限で通った経路                                                                                    |
+| 権限（細粒度の名前）        | この権限で通った経路                                                                          |
 | --------------------------- | --------------------------------------------------------------------------------------------- |
 | Commit: Create              | `POST /repository/commits`（main への Push）                                                  |
 | Commit: Read                | `GET /repository/commits/:sha`（コミットの読み取り）                                          |
 | Project: Read               | `GET /projects/:id`（接続テスト・`default_branch`・`empty_repo`・`repository_object_format`） |
-| Branch: Read               | `GET /repository/branches[/:b]`（ブランチ先端）                                               |
+| Branch: Read                | `GET /repository/branches[/:b]`（ブランチ先端）                                               |
 | Repository: Read            | ツリー・blob・ファイルの raw・`archive.zip`                                                   |
-| Personal Access Token: Read | `GET /personal_access_tokens/self`（期限の表示。無くても動く）                                 |
+| Personal Access Token: Read | `GET /personal_access_tokens/self`（期限の表示。無くても動く）                                |
 
 - Branch の Create・Delete・User: Read は**付けなくても全項目が動いた**（アプリが使わない経路）。付与を 1 つずつ外す試験はしていないので、上の各権限が単独で必須かは確かめていない。403 の本文が教える権限名は、ツリー等=Repository: Read、ブランチ作成=Branch: Create、`GET /user`=User: Read だった。
 
