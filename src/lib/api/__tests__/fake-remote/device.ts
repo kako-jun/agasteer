@@ -107,7 +107,9 @@ export class Device {
     )
     await d.mods.data.setCurrentRepo(repoName)
     stores.settings.value = { ...stores.settings.value, token, repoName }
-    if (persistSettings) d.mods.data.saveSettings(stores.settings.value)
+    // トークンは保存しない（保存すると非同期の暗号化が後から localStorage に書き込み、端末の切り替えやテスト終了と競合する。
+    // 端末はトークンをストアから使う）。リポ名の控えが空にならないことだけが目的
+    if (persistSettings) d.mods.data.saveSettings({ ...stores.settings.value, token: '' })
     d.leave()
     return d
   }
