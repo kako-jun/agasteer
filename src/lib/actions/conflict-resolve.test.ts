@@ -212,6 +212,114 @@ describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => 
     expect(values()).toEqual(['pull', 'push', 'cancel'])
   })
 
+  // #399: 直前の確認で「Push」を選び済みの Push は、同じリモート HEAD なら聞き直さない
+  describe('presetPushForRemoteSha (#399)', () => {
+    const preset = (sha: string, kind: (typeof KINDS)[number] = 'stale-push') =>
+      resolveConflict({
+        kind,
+        staleResult: stale,
+        localPushCount: 1,
+        settings,
+        presetPushForRemoteSha: sha,
+      })
+
+    it('競合で、同じリモート HEAD なら聞かずに push', async () => {
+      mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+      expect(await preset('remote-sha')).toBe('push')
+      expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    })
+
+    it('リモート HEAD が違えば（さらに進んでいれば）従来どおり聞く', async () => {
+      mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+      expect(await preset('older-sha')).toBe('cancel')
+      expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    })
+
+    it('自動マージできるなら、印があってもマージする', async () => {
+      expect(await preset('remote-sha')).toBe('merged')
+      expect(mocks.applyConflictMerge).toHaveBeenCalled()
+      expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    })
+
+    it('Push を出せない状態（一度も同期していない stale）では効かず、聞く', async () => {
+      mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+      const neverSynced = { ...stale, localCommitSha: null }
+      expect(
+        await resolveConflict({
+          kind: 'stale-push',
+          staleResult: neverSynced as StaleCheckResult,
+          localPushCount: 1,
+          settings,
+          presetPushForRemoteSha: 'remote-sha',
+        })
+      ).toBe('cancel')
+      expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    })
+
+    it('check_failed（リモートの状態が取れない）では効かず、聞く（stale でない）', async () => {
+      mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+      expect(
+        await resolveConflict({
+          kind: 'stale-push',
+          staleResult: { status: 'check_failed' } as StaleCheckResult,
+          localPushCount: 1,
+          settings,
+          presetPushForRemoteSha: 'remote-sha',
+        })
+      ).toBe('cancel')
+      expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    })
+
+    it('shownRemoteSha: 比較のやり直しで変わった後の、ダイアログに見せた最新の HEAD が入る', async () => {
+      const newer = { ...stale, remoteCommitSha: 'newer-sha' }
+      mocks.executeStaleCheck.mockResolvedValue(newer)
+      mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'remote' })
+      mocks.analyzeConflictMerge.mockResolvedValueOnce(mergeable).mockResolvedValueOnce(conflicts)
+      mocks.choiceAsync.mockResolvedValue('push')
+      const shown: { value?: string } = {}
+
+      await resolveConflict({
+        kind: 'pull-dirty',
+        staleResult: stale,
+        localPushCount: 1,
+        settings,
+        shownRemoteSha: shown,
+      })
+
+      expect(shown.value).toBe('newer-sha')
+      // その値を印にした Push は、同じ HEAD なら聞き直さない。元の HEAD の印では聞く（見ていない内容は上書きしない）
+      mocks.analyzeConflictMerge.mockReset().mockResolvedValue(conflicts)
+      mocks.choiceAsync.mockClear()
+      expect(
+        await resolveConflict({
+          kind: 'stale-push',
+          staleResult: newer,
+          localPushCount: 1,
+          settings,
+          presetPushForRemoteSha: shown.value,
+        })
+      ).toBe('push')
+      expect(mocks.choiceAsync).not.toHaveBeenCalled()
+      mocks.choiceAsync.mockResolvedValue('cancel')
+      expect(
+        await resolveConflict({
+          kind: 'stale-push',
+          staleResult: newer,
+          localPushCount: 1,
+          settings,
+          presetPushForRemoteSha: 'remote-sha',
+        })
+      ).toBe('cancel')
+      expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    })
+
+    it('印が無ければ従来どおり聞く', async () => {
+      mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+      expect(await run('stale-push')).toBe('cancel')
+      expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('やり直した比較が競合になれば、その結果でダイアログを出す', async () => {
     mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'local' })
     mocks.analyzeConflictMerge.mockResolvedValueOnce(mergeable).mockResolvedValueOnce(conflicts)

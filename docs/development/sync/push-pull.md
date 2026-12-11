@@ -132,7 +132,7 @@ flowchart TD
     Confirm -->|Cancel| Unlock
     Push --> Success{成功?}
     Success -->|Yes: 実Push| Clear[SHA更新<br/>ダーティクリア<br/>pushCount取得]
-    Success -->|Yes: noChanges| ShaOnly[SHA更新のみ]
+    Success -->|Yes: noChanges| ShaOnly[SHA更新<br/>snapshotでベースライン更新<br/>dirty再計算]
     Success -->|No| Notify[エラー通知]
     Clear --> Unlock[isPushing = false]
     ShaOnly --> Unlock
@@ -143,9 +143,9 @@ flowchart TD
 **成功時の分岐:**
 
 - 実際にPushした場合: `lastKnownCommitSha`更新 + スナップショット更新 + ダーティクリア + `lastPushTime`更新 + `pushCount`取得
-- `github.noChanges`の場合: `lastKnownCommitSha`のみ更新（スナップショット・ダーティは触らない）
+- `github.noChanges`の場合: `lastKnownCommitSha`を更新し、**固定snapshotでベースラインを揃えて`refreshDirtyState()`**を呼ぶ（#400）。`pushCount`取得・`lastPushTime`更新は行わない
 
-noChangesで`lastKnownCommitSha`を更新するのは、SHAがリモートHEADの外的事実であり、更新を怠るとドリフトして次回staleチェックで誤検出につながるため。一方、スナップショットをnoChangesで更新しないのは、`executePush`をawaitしている間にユーザーが加えた編集がベースラインに吸収されて消失するのを防ぐため（`stale-detection.md`の「なぜSHA更新のみでスナップショットを更新しないか」と同じ原則）。
+noChangesで`lastKnownCommitSha`を更新するのは、SHAがリモートHEADの外的事実であり、更新を怠るとドリフトして次回staleチェックで誤検出につながるため。noChangesは「固定snapshotがリモートと同じ内容」という意味なので、ベースラインも揃える。これを怠ると、タイムアウトで応答を見送ったPush（orphan）が実は成功していた場合に、リモートと同じ内容なのにdirtyが残る。ベースラインに渡すのはlive stateではなく固定snapshotなので、`executePush`をawaitしている間にユーザーが加えた編集は吸収されず、dirtyのまま残る（#206と同じ原則）。
 
 ### 排他制御のポイント
 
@@ -344,6 +344,17 @@ Push ハング復旧 `push-hang`）で、共通の入口 `resolveConflict()`（`
 | `startup-dirty` | `isPulling`（起動時 Pull のロック）                                         | Pull 上書き / キャンセル（Push first は出さない） | Pull 完了（Push はしない。ローカル変更は dirty のまま。Pull 経路と同じ） |
 
 `pull-dirty` と `startup-dirty` の「Pull 上書き」は、衝突した範囲だけをリモートにする（[「Pull で上書き」](#pull-で上書きは衝突した範囲だけをリモートに360-t27)）。
+
+**`pull-dirty` で「Push」を選んだあとの Push は、入口の `stale-push` を聞き直さない（#399）。** 「Push」は手元を優先して送るという選択なので、
+同じ競合をもう一度聞くのは二重の確認になる。`pullFromGitHub` は `pushToGitHub({ confirmedPushRemoteSha })`（そのときのリモート HEAD）を渡し、
+Push 本体は `resolveConflict` の `presetPushForRemoteSha` に引き継ぐ。決まりは次のとおり。
+
+- 比較 → 自動マージは従来どおり先に試す（マージできれば、聞かずに反映して Push をやり直す）
+- 渡す SHA は、pull-dirty のダイアログで**実際に見せた**リモート HEAD。比較のやり直しで変わった後の最新値を `resolveConflict` の出力 `shownRemoteSha` で受け取る（元の判定の SHA ではない。見せていない内容を黙って上書きしないため）
+- 自動マージできず、判定の最後の stale のリモート HEAD が渡された SHA と同じなら、ダイアログを出さず `push`（手元を優先して送る）
+- リモートがその後さらに進んでいた（SHA が違う）ときは、新しい競合なので従来どおり 3 択を出す
+- 「Push」を出せない状態（一度も同期していない stale・判定不能）では効かず、従来どおり聞く
+- 他の経路（手動 Push・自動 Push・`stale-push` ダイアログ自身の「Push」）は変えない（印を渡さない）
 
 どの経路も、続きの Push / Pull を呼ぶ前に自分のロックを解放する（それぞれが自分でロックを取るため、二重ロック・相互待ちにならない）。
 解決中（比較・ダイアログ・マージ反映の間）は `isResolvingConflict()`（`conflict-resolve.ts`）が true になり、push-hang はロックを取ってから

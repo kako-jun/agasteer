@@ -49,7 +49,7 @@ export const RESUME_SCENARIOS: Scenario[] = [
   {
     id: 'T25-pull-dirty',
     title:
-      'pull-dirty の「Push」: Push 本体の入口の stale-push ダイアログがもう 1 回出る（計 2 回）。Push のあとの Pull は noRemoteChanges のトーストだけ',
+      'pull-dirty の「Push」: Push 本体の入口の stale-push は聞き直さない（ダイアログは 1 回。#399）。Push のあとの Pull は noRemoteChanges のトーストだけ',
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T25-pull-dirty', 'S15（G18）・T101')
@@ -60,18 +60,15 @@ export const RESUME_SCENARIOS: Scenario[] = [
       await rec.mark('A が a の 2 行目を編集して Push')
       world.clock.advance(60_000)
       b.edit('a', 'a1\nFROM-B\na3\n')
-      uiRecorder.answerChoice('push', 'push')
+      uiRecorder.answerChoice('push')
       await b.pull()
       await rec.mark(
-        'B が同じ行を編集して Pull（pull-dirty → 「Push」→ Push 本体の stale-push → 「Push」→ Pull）'
+        'B が同じ行を編集して Pull（pull-dirty → 「Push」→ Push 本体は聞き直さず送る → Pull）'
       )
-      // 1 回目は pull-dirty（Pull・Push・キャンセル）。「Push」を選ぶと pushToGitHub を呼び、その入口の stale 判定が
-      // 同じ衝突をまた見つけて stale-push のダイアログ（modal.staleEdit）を出す＝2 回目。その「Push」で上書きし、
-      // そのあとの Pull のやり直しは「リモートに変更なし」のトーストだけ（Push を選んだのにもう一度聞かれる点は UX の疑問）
-      expect(dialogOptions()).toEqual([
-        ['pull', 'push', 'cancel'],
-        ['pull', 'push', 'cancel'],
-      ])
+      // pull-dirty（Pull・Push・キャンセル）で「Push」を選ぶと、pushToGitHub に pull-dirty で見たリモート HEAD を渡す。
+      // 入口の stale 判定が同じ HEAD で自動マージもできない（同じ行の競合）ときは、選択済みなので stale-push の
+      // ダイアログを出さず手元を優先して送る（#399）。そのあとの Pull のやり直しは「リモートに変更なし」のトーストだけ
+      expect(dialogOptions()).toEqual([['pull', 'push', 'cancel']])
       expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nFROM-B\na3\n')
       return rec.finish([a, b])
     },

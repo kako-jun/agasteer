@@ -293,7 +293,9 @@ describe('pushToGitHub stale handling', () => {
     expect(stores.lastKnownCommitSha.value).toBe('remote-sha')
     expect(stores.isStale.value).toBe(false)
     expect(mocks.clearAllChanges).not.toHaveBeenCalled()
-    expect(mocks.setLastPushedSnapshot).not.toHaveBeenCalled()
+    // #400: noChanges も固定 snapshot でベースラインを揃える（live state ではない）
+    expect(mocks.setLastPushedSnapshot).toHaveBeenCalledTimes(1)
+    expect(mocks.refreshDirtyState).toHaveBeenCalledTimes(1)
   })
 
   it('flushAllEditors is invoked before flushPendingSaves on push (#186)', async () => {
@@ -679,6 +681,43 @@ describe('pushToGitHub Phase 2成功時のmetadata.pushCount追従 (#293)', () =
 
     expect(stores.metadata.value.pushCount).toBe(5)
     expect(stores.metadata.value.version).toBe(42)
+  })
+
+  it('noChanges（リモートと同じ内容）なら固定 snapshot でベースラインを揃えて dirty を解除する（#400）', async () => {
+    // orphan の遅延成功などでリモートは既に手元と同じ内容。ベースラインが古いままだと dirty が残る
+    stores.isDirty.value = true
+    mocks.refreshDirtyState.mockImplementationOnce(() => {
+      stores.isDirty.value = false
+    })
+    mocks.executePush.mockResolvedValue(pushNoChangesResult)
+
+    await pushToGitHub()
+
+    expect(mocks.setLastPushedSnapshot).toHaveBeenCalledTimes(1)
+    const [snapNotes, snapLeaves] = mocks.setLastPushedSnapshot.mock.calls[0]
+    expect(snapNotes).toEqual([{ id: 'note-1', name: 'Note', parentId: null, order: 0 }])
+    expect(snapLeaves).toEqual([{ id: 'leaf-1', noteId: 'note-1', content: 'orig', order: 0 }])
+    expect(mocks.refreshDirtyState).toHaveBeenCalledTimes(1)
+    expect(stores.isDirty.value).toBe(false)
+    expect(mocks.clearAllChanges).not.toHaveBeenCalled()
+    // pushCount は変わっていないので取得しない
+    expect(mocks.fetchRemotePushCount).not.toHaveBeenCalled()
+  })
+
+  it('noChanges の await 中に追記した編集は snapshot に吸収されず dirty として残る（#400）', async () => {
+    mocks.executePush.mockImplementationOnce(async () => {
+      stores.leaves.value = [{ id: 'leaf-1', noteId: 'note-1', content: 'orig + new', order: 0 }]
+      return pushNoChangesResult
+    })
+    mocks.refreshDirtyState.mockImplementationOnce(() => {
+      stores.isDirty.value = true
+    })
+
+    await pushToGitHub()
+
+    const [, snapLeaves] = mocks.setLastPushedSnapshot.mock.calls[0]
+    expect(snapLeaves).toEqual([{ id: 'leaf-1', noteId: 'note-1', content: 'orig', order: 0 }])
+    expect(stores.isDirty.value).toBe(true)
   })
 
   it('noChangesでもlastKnownCommitSha/isStaleは従来どおり更新されるが、metadata.value.pushCountはそれとは独立して不変（回帰確認）', async () => {
@@ -2326,6 +2365,57 @@ describe('競合時の自動マージ (#321)', () => {
     expect(options.map((o: { value: string }) => o.value)).toEqual(['pull', 'push', 'cancel'])
     expect(mergeMocks.applyConflictMerge).not.toHaveBeenCalled()
     expect(stores.isStale.value).toBe(true)
+  })
+
+  // #399: pull-dirty で「Push」を選んだ Push は、入口の stale-push をもう一度聞かない
+  it('pull-dirty で「Push」を選ぶと、そのときのリモート HEAD を渡して Push を呼ぶ（#399）', async () => {
+    mergeMocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+    // 1 回目が pull-dirty の「Push」。Push 後の Pull のやり直しで出る確認はキャンセルする
+    mocks.choiceAsync.mockResolvedValueOnce('push').mockResolvedValueOnce('cancel')
+    mocks.pushToGitHub.mockResolvedValue(undefined)
+    mocks.getPersistedDirtyFlag.mockReturnValue(false)
+
+    await pullFromGitHub(false, undefined, stale)
+
+    expect(mocks.choiceAsync.mock.calls[0][0]).toContain('modal.unsavedChangesChoice')
+    expect(mocks.pushToGitHub).toHaveBeenCalledWith({ confirmedPushRemoteSha: 'remote-sha' })
+    mocks.pushToGitHub.mockReset()
+  })
+
+  it('Push: 選択済み（confirmedPushRemoteSha）で同じリモート HEAD・競合なら、聞き直さず送る（#399）', async () => {
+    mergeMocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+
+    await pushToGitHub({ confirmedPushRemoteSha: 'remote-sha' })
+
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(mocks.executePush).toHaveBeenCalledTimes(1)
+  })
+
+  it('Push: 選択済みでも、リモートがさらに進んでいたら従来どおり聞く（#399）', async () => {
+    mergeMocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+    mocks.choiceAsync.mockResolvedValue('cancel')
+
+    await pushToGitHub({ confirmedPushRemoteSha: 'older-remote-sha' })
+
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.executePush).not.toHaveBeenCalled()
+  })
+
+  it('Push: 選択済みでも、自動マージできるなら従来どおり自動マージの流れに乗る（#399）', async () => {
+    await pushToGitHub({ confirmedPushRemoteSha: 'remote-sha' })
+
+    expect(mergeMocks.applyConflictMerge).toHaveBeenCalledWith(plan, stores.settings.value)
+    expect(mocks.choiceAsync).not.toHaveBeenCalled()
+    expect(mocks.pushToGitHub).toHaveBeenCalledTimes(1)
+  })
+
+  it('Push: 手動 Push（選択済みの印なし）は従来どおり聞く（#399）', async () => {
+    mergeMocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+    mocks.choiceAsync.mockResolvedValue('cancel')
+
+    await pushToGitHub()
+
+    expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
   })
 
   it('Pull: 聞かずに反映して Pull を完了する（全件の取り直しはしない）', async () => {

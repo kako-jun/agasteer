@@ -448,7 +448,7 @@
       ]
     },
     {
-      "step": "B が同じ行を編集して Pull（pull-dirty → 「Push」→ Push 本体の stale-push → 「Push」→ Pull）",
+      "step": "B が同じ行を編集して Pull（pull-dirty → 「Push」→ Push 本体は聞き直さず送る → Pull）",
       "calls": [
         {
           "n": 31,
@@ -701,16 +701,6 @@
           "n": 55,
           "device": "B",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/metadata.json?t=1767225720000",
-          "headers": {
-            "authorization": "Bearer tok-B"
-          },
-          "status": 200
-        },
-        {
-          "n": 56,
-          "device": "B",
-          "method": "GET",
           "url": "https://api.github.com/repos/owner/repo",
           "headers": {
             "authorization": "Bearer tok-B",
@@ -720,7 +710,7 @@
           "status": 200
         },
         {
-          "n": 57,
+          "n": 56,
           "device": "B",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
@@ -732,7 +722,7 @@
           "status": 200
         },
         {
-          "n": 58,
+          "n": 57,
           "device": "B",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/commits/d1a5568187536b1756edf0047c89b389e757c1cc",
@@ -743,7 +733,7 @@
           "status": 200
         },
         {
-          "n": 59,
+          "n": 58,
           "device": "B",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/trees/96c85d7e6fb12f9272d4cf1200ea30cb2e8f0cd0?recursive=1",
@@ -754,7 +744,7 @@
           "status": 200
         },
         {
-          "n": 60,
+          "n": 59,
           "device": "B",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/blobs/9c07169baf8992f7d60ab4ee9c82e5d714d4fc08",
@@ -765,7 +755,7 @@
           "status": 200
         },
         {
-          "n": 61,
+          "n": 60,
           "device": "B",
           "method": "POST",
           "url": "https://api.github.com/repos/owner/repo/git/trees",
@@ -822,7 +812,7 @@
           "status": 201
         },
         {
-          "n": 62,
+          "n": 61,
           "device": "B",
           "method": "POST",
           "url": "https://api.github.com/repos/owner/repo/git/commits",
@@ -848,7 +838,7 @@
           "status": 201
         },
         {
-          "n": 63,
+          "n": 62,
           "device": "B",
           "method": "PATCH",
           "url": "https://api.github.com/repos/owner/repo/git/refs/heads/main",
@@ -862,7 +852,7 @@
           "status": 200
         },
         {
-          "n": 64,
+          "n": 63,
           "device": "B",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
@@ -873,7 +863,7 @@
           "status": 200
         },
         {
-          "n": 65,
+          "n": 64,
           "device": "B",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/metadata.json?t=1767225720000",
@@ -883,7 +873,7 @@
           "status": 200
         },
         {
-          "n": 66,
+          "n": 65,
           "device": "B",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo",
@@ -894,7 +884,7 @@
           "status": 200
         },
         {
-          "n": 67,
+          "n": 66,
           "device": "B",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
@@ -910,18 +900,6 @@
           "kind": "dialog",
           "fn": "choiceAsync",
           "message": "modal.mergeConflicts {\"count\":1}\n\nmodal.unsavedChangesChoice\nmodal.pullKeepsRestmodal.staleEditDiagnostic {\"localSha\":\"fce8a84\",\"remoteSha\":\"d1a5568\",\"localCount\":1,\"remoteCount\":2}\n\nmodal.conflictBugReportHint",
-          "options": [
-            "pull",
-            "push",
-            "cancel"
-          ],
-          "chose": "push",
-          "detail": "Work/a\n  modal.mergeKind.content\n  modal.mergeLine {\"line\":2}\n   modal.mergeLocal\n    FROM-B\n   modal.mergeRemote\n    FROM-A"
-        },
-        {
-          "kind": "dialog",
-          "fn": "choiceAsync",
-          "message": "modal.mergeConflicts {\"count\":1}\n\nmodal.staleEditmodal.staleEditDiagnostic {\"localSha\":\"fce8a84\",\"remoteSha\":\"d1a5568\",\"localCount\":1,\"remoteCount\":2}\n\nmodal.conflictBugReportHint",
           "options": [
             "pull",
             "push",
@@ -977,7 +955,7 @@
         "createTree": 2,
         "getBlob": 12,
         "getCommit": 7,
-        "getContents": 10,
+        "getContents": 9,
         "getRef": 13,
         "getRepo": 11,
         "getTree": 8,
