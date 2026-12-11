@@ -196,7 +196,10 @@ export async function pullFromGitHub(
       // （initApp）が dirty なキャッシュを先にストアへ読み込んでから Pull を始めている。
       // staleResult は precomputedStale 経由で「やや古い」値が来る可能性があるが、比較の
       // 反映直前にリモート HEAD を確かめ直すので、古ければ反映せずやり直しになる。
+      // #399: ダイアログで実際に見せたリモート HEAD（比較のやり直しの後の最新値）を受け取る
+      const shown: { value?: string } = {}
       const resolution = await resolveConflict({
+        shownRemoteSha: shown,
         kind: isInitialStartup ? 'startup-dirty' : 'pull-dirty',
         staleResult,
         localPushCount: metadata.value.pushCount,
@@ -228,8 +231,7 @@ export async function pullFromGitHub(
         lockReleased = true
         // #399: 「Push」はここで選び済み。Push 本体の入口で同じ競合をもう一度聞かない
         await appActions.pushToGitHub({
-          confirmedPushRemoteSha:
-            staleResult.status === 'stale' ? staleResult.remoteCommitSha : undefined,
+          confirmedPushRemoteSha: shown.value,
         })
         // Push後に再度Pull（再帰呼び出し）
         return pullFromGitHub(false, onCancel)

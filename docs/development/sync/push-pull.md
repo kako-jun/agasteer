@@ -350,6 +350,7 @@ Push ハング復旧 `push-hang`）で、共通の入口 `resolveConflict()`（`
 Push 本体は `resolveConflict` の `presetPushForRemoteSha` に引き継ぐ。決まりは次のとおり。
 
 - 比較 → 自動マージは従来どおり先に試す（マージできれば、聞かずに反映して Push をやり直す）
+- 渡す SHA は、pull-dirty のダイアログで**実際に見せた**リモート HEAD。比較のやり直しで変わった後の最新値を `resolveConflict` の出力 `shownRemoteSha` で受け取る（元の判定の SHA ではない。見せていない内容を黙って上書きしないため）
 - 自動マージできず、判定の最後の stale のリモート HEAD が渡された SHA と同じなら、ダイアログを出さず `push`（手元を優先して送る）
 - リモートがその後さらに進んでいた（SHA が違う）ときは、新しい競合なので従来どおり 3 択を出す
 - 「Push」を出せない状態（一度も同期していない stale・判定不能）では効かず、従来どおり聞く

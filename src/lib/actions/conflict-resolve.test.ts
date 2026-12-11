@@ -256,6 +256,63 @@ describe('resolveConflict: 全経路で同じ比較 → 自動マージ', () => 
       expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
     })
 
+    it('check_failed（リモートの状態が取れない）では効かず、聞く（stale でない）', async () => {
+      mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
+      expect(
+        await resolveConflict({
+          kind: 'stale-push',
+          staleResult: { status: 'check_failed' } as StaleCheckResult,
+          localPushCount: 1,
+          settings,
+          presetPushForRemoteSha: 'remote-sha',
+        })
+      ).toBe('cancel')
+      expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    })
+
+    it('shownRemoteSha: 比較のやり直しで変わった後の、ダイアログに見せた最新の HEAD が入る', async () => {
+      const newer = { ...stale, remoteCommitSha: 'newer-sha' }
+      mocks.executeStaleCheck.mockResolvedValue(newer)
+      mocks.applyConflictMerge.mockResolvedValueOnce({ status: 'changed', side: 'remote' })
+      mocks.analyzeConflictMerge.mockResolvedValueOnce(mergeable).mockResolvedValueOnce(conflicts)
+      mocks.choiceAsync.mockResolvedValue('push')
+      const shown: { value?: string } = {}
+
+      await resolveConflict({
+        kind: 'pull-dirty',
+        staleResult: stale,
+        localPushCount: 1,
+        settings,
+        shownRemoteSha: shown,
+      })
+
+      expect(shown.value).toBe('newer-sha')
+      // その値を印にした Push は、同じ HEAD なら聞き直さない。元の HEAD の印では聞く（見ていない内容は上書きしない）
+      mocks.analyzeConflictMerge.mockReset().mockResolvedValue(conflicts)
+      mocks.choiceAsync.mockClear()
+      expect(
+        await resolveConflict({
+          kind: 'stale-push',
+          staleResult: newer,
+          localPushCount: 1,
+          settings,
+          presetPushForRemoteSha: shown.value,
+        })
+      ).toBe('push')
+      expect(mocks.choiceAsync).not.toHaveBeenCalled()
+      mocks.choiceAsync.mockResolvedValue('cancel')
+      expect(
+        await resolveConflict({
+          kind: 'stale-push',
+          staleResult: newer,
+          localPushCount: 1,
+          settings,
+          presetPushForRemoteSha: 'remote-sha',
+        })
+      ).toBe('cancel')
+      expect(mocks.choiceAsync).toHaveBeenCalledTimes(1)
+    })
+
     it('印が無ければ従来どおり聞く', async () => {
       mocks.analyzeConflictMerge.mockResolvedValue(conflicts)
       expect(await run('stale-push')).toBe('cancel')

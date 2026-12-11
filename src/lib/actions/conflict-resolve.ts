@@ -45,6 +45,12 @@ export interface ResolveConflictParams {
    * 「Push」を出せない状態（disablePush）では効かない
    */
   presetPushForRemoteSha?: string
+  /**
+   * #399: 出力。ダイアログを実際に出したとき、その時点で見せたリモート HEAD（比較のやり直しで変わった後の
+   * 最新値）を入れる。呼び出し元は、ユーザーが「Push」を選んだ内容と Push 本体の stale 判定を突き合わせる
+   * ために、元の staleResult ではなくこの値を使う（見せていない内容を黙って上書きしないため）
+   */
+  shownRemoteSha?: { value?: string }
 }
 
 /** 実行中の resolveConflict の数（通常は 0 か 1） */
@@ -129,6 +135,10 @@ async function resolve(params: ResolveConflictParams): Promise<ConflictResolutio
     staleResult.remoteCommitSha === params.presetPushForRemoteSha
   ) {
     return 'push'
+  }
+  if (params.shownRemoteSha) {
+    params.shownRemoteSha.value =
+      staleResult?.status === 'stale' ? staleResult.remoteCommitSha : undefined
   }
   const choice = await showConflictDialog({
     kind: params.kind,
