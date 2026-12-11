@@ -618,7 +618,7 @@ GitLab の URL が認識されるのは PR 12 から（それまで `parseSyncUr
 - **`validateGitHubSettings`** は `api/github/http.ts` に残し、`validateSyncSettings` に委譲する薄い関数にした（`api/github/` の内側の GitHub 専用の呼び出しが多く、PR 8 で GitLab の検査を足すときに整理する）。`actions/stale-check-failure.ts` は `validateSyncSettings` を直接呼ぶ。
 - **GitHub の挙動が変わる範囲（全件）**:
   1. リポ欄の見出し・プレースホルダ（3 キー）。
-  2. 欄への入力は 1 打鍵ごとでなく、確定（blur・Enter・履歴の選択・設定を閉じる）のとき。確定のとき前後の空白は除かれ、URL は正規形で保存される。
+  2. 欄への入力は 1 打鍵ごとでなく、確定（blur・Enter・履歴の選択・設定を閉じる）のとき。確定のとき前後の空白は除かれ、URL は正規形で保存される。設定を閉じるときは、`closeSettings` が閉じる前に入力欄を同期で blur して確定させる（コンポーネントの破棄は後のマイクロタスクで、閉じる処理が変更フラグを読んだ後になるため）。変換確定の Enter（IME）では確定しない。`.git` は 1 回だけ剥がし、残りが `.git` で終わる名前（`r.git.git`）は未認識。入力欄の初期値は設定から 1 回だけ取る（設定画面を開いている間に保存値が外から変わる経路は無い）。
   3. 認識できない値は確定しても保存されず、欄の下に 1 行の案内が出る。今の保存値が認識できない場合も、設定を開くと同じ案内が出る。
   4. `.git`・末尾 `/`・`http`・ホストの大文字だけ違う同じリポへの変更は、リポの切替（`resetForRepoSwitch`・flush・discard・`repoChangeWarning`）にならない。大文字小文字の違いは今までどおり別のリポ。
   5. **今まで「設定済み」になっていた認識できない保存値**（`owner`（`/` なし）・`owner/repo/`・`owner/repo.git`・`owner/repo/extra`・段が `.`/`..`・前後に空白のある値など）は、「設定済み」と見なされない（自動 Pull・Push・アーカイブの読み込み・メディア添付が始まらない）。これらは今も API が 404 などで同期できていなかった値。`validateSyncSettings` は `github.invalidRepoName` を返す（今は `/` を含めばこの検査を通り、API の 404 で別のエラーコード・文言になっていた）。手元のデータは、キーが生の値のままなので見える。
