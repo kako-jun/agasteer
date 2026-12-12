@@ -131,7 +131,7 @@ async function readCommitTree(
   commitSha: string,
   codes: PullErrorCodes
 ): Promise<PullBase> {
-  const tree = await remote.readTree(commitSha, { route: 'direct', cache: 'no-store' })
+  const tree = await remote.readTree(commitSha, { purpose: 'pull', cache: 'no-store' })
   if (tree.kind === 'empty') return { kind: 'empty', commitSha }
   if (tree.kind === 'ready') {
     return { kind: 'ready', commitSha, entries: (tree.entries as PullTreeEntry[] | null) || [] }

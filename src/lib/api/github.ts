@@ -394,7 +394,6 @@ export async function pushAllWithTreeAPI(
 
     let currentCommitSha: string | null = null
     // 空のリポジトリ（ブランチがまだない場合）は、最初のファイルを作って Git オブジェクトの API が使える状態にする
-    let initTreeSha: string | undefined
     if (head.kind === 'empty') {
       const init = await remote.initEmptyRepo()
       if (init.kind === 'failed') {
@@ -407,7 +406,6 @@ export async function pushAllWithTreeAPI(
         }
       }
       currentCommitSha = init.commitSha
-      initTreeSha = init.treeSha
     } else {
       currentCommitSha = head.commitSha
       // ステージ4: base commit / 現行 tree 取得
@@ -423,9 +421,7 @@ export async function pushAllWithTreeAPI(
     // 空 tree の取得は 404 になり得る。保持するファイルは無いので、取得せず続行する（#326）
     const baseTree = await remote.readTree(currentCommitSha!, {
       ...pushExtras,
-      route: 'via-commit',
-      emptyTree: 'skip',
-      knownTreeSha: initTreeSha,
+      purpose: 'push',
     })
     if (baseTree.kind === 'failed') {
       if (baseTree.stage === 'commit') {
