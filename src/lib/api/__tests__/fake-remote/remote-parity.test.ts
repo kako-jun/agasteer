@@ -24,7 +24,7 @@ interface Env {
   kind: Kind
   fake: FakeRemote
   remote: SyncRemote
-  calls: { method: string; url: string; headers: Record<string, string> }[]
+  calls: { method: string; url: string; headers: Record<string, string>; cache?: string }[]
   /** 別のトークンで作った同じ形式の窓口（401 の確認用） */
   withToken(token: string): SyncRemote
   /** 存在しないリポジトリ・プロジェクトへ向けた窓口（404 の確認用） */
@@ -509,4 +509,708 @@ describe('GitLab 形式だけの規則', () => {
       gl.commitTree({ branch: 'main', baseCommitSha: null, entries: [], startedAt: 0 })
     ).rejects.toThrow(/PR 9/)
   })
+})
+
+// ---------------------------------------------------------------------------
+// ここから先: 追加の観点（#380 テスト強化）。形式に依らないものは describe.each、GitLab 専用は fetch スタブ
+// ---------------------------------------------------------------------------
+
+describe.each(['github', 'gitlab'] as const)('読み取りの境界・本文の同一性（%s 形式）', (kind) => {
+  let env: Env
+  beforeEach(() => {
+    env = makeEnv(kind)
+  })
+
+  it('verifyHead: 404・5xx は {httpStatus, refSha: null}', async () => {
+    env.fake.seed([FILES])
+    env.fake.failNext('getRef', 404)
+    expect(await env.remote.verifyHead('main')).toEqual({ httpStatus: 404, refSha: null })
+    env.fake.failNext('getRef', 503)
+    expect(await env.remote.verifyHead('main')).toEqual({ httpStatus: 503, refSha: null })
+  })
+
+  it('verifyHead: レート制限でも refSha は null（例外にしない）', async () => {
+    env.fake.seed([FILES])
+    env.fake.rateLimit('getRef')
+    const r = await env.remote.verifyHead('main')
+    expect(r.refSha).toBeNull()
+    expect(r.httpStatus).toBe(kind === 'github' ? 403 : 429)
+  })
+
+  it('getCommitInfo: 存在しないコミットは http 404 の失敗', async () => {
+    env.fake.seed([FILES])
+    expect(await env.remote.getCommitInfo('9'.repeat(40))).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+  })
+
+  describe('本文は両形式で同じ文字列になる（readFileAtCommit・readFileAtHead）', () => {
+    const enc = (s: string) => new TextEncoder().encode(s)
+    const cases: [string, Uint8Array][] = [
+      ['BOM 付き', new Uint8Array([0xef, 0xbb, 0xbf, ...enc('abc')])],
+      ['CRLF', enc('a\r\nb\r\n')],
+      ['不正な UTF-8', new Uint8Array([0x61, 0xff, 0xfe, 0x62])],
+      ['絵文字（サロゲートペア）', enc('a😀👨‍👩‍👧b')],
+      ['日本語', enc('こんにちは\n')],
+    ]
+    it.each(cases)('%s', async (_name, bytes) => {
+      const c = env.fake.putFile('a.md', bytes, 'put')
+      const sha = env.fake.files(c.sha).get('a.md')!.sha
+      const expected = new TextDecoder().decode(bytes)
+      expect(await env.remote.readFileAtCommit(c.sha, { path: 'a.md', sha })).toEqual({
+        kind: 'ok',
+        text: expected,
+      })
+      expect(await env.remote.readFileAtHead('a.md')).toEqual({ kind: 'ok', text: expected })
+    })
+  })
+
+  it('readFileAtCommit: 空ファイルは空文字列', async () => {
+    const c = env.fake.putFile('empty.md', new Uint8Array(0), 'put')
+    const sha = env.fake.files(c.sha).get('empty.md')!.sha
+    expect(await env.remote.readFileAtCommit(c.sha, { path: 'empty.md', sha })).toEqual({
+      kind: 'ok',
+      text: '',
+    })
+  })
+
+  it('D4: 空のリポジトリの readFileAtHead は http 404（409 にならない）', async () => {
+    expect(await env.remote.readFileAtHead('a.md')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+  })
+
+  it('readBlob: 0 バイトのファイルは空のバイト列', async () => {
+    const c = env.fake.putFile('empty.md', new Uint8Array(0), 'put')
+    const sha = env.fake.files(c.sha).get('empty.md')!.sha
+    const blob = await env.remote.readBlob(sha)
+    expect(blob.kind).toBe('ok')
+    if (blob.kind === 'ok') expect(blob.bytes.length).toBe(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// GitLab 形式だけ: fetch スタブで応答の形を直接作る（偽リモートでは作れない壊れた応答・境界）
+// ---------------------------------------------------------------------------
+
+const SECRET = 'glpat-SECRET-TOKEN-VALUE'
+const API_BASE = 'https://gitlab.com/api/v4'
+const PROJ = `${API_BASE}/projects/g%2Fp`
+const sha40 = (n: number) => n.toString(16).padStart(40, '0')
+const PROJECT_OK = { default_branch: 'main', empty_repo: false }
+
+function res(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+  const text = typeof body === 'string' ? body : JSON.stringify(body)
+  return new Response(text, { status, headers })
+}
+
+type Handler = (url: string, init?: RequestInit) => Response | Promise<Response>
+function stub(handler: Handler) {
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    handler(String(input), init)
+  )
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
+/** プロジェクトの読み取りは成功させ、それ以外の URL に `other` を返す */
+const withProject = (other: Handler, project: unknown = PROJECT_OK): Handler => {
+  return (url, init) => (url === PROJ ? res(200, project) : other(url, init))
+}
+const gl = () => new GitLabRemote({ projectPath: 'g/p', token: SECRET })
+const treeItem = (n: number) => ({ id: sha40(n), path: `f${n}.md`, type: 'blob', mode: '100644' })
+
+describe('GitLab: ツリーのページ数の境界', () => {
+  /** n ページあり、最後のページだけ Link が無い。1 ページ 1 件 */
+  function pages(n: number) {
+    let i = 0
+    return stub(() => {
+      i++
+      return res(
+        200,
+        [treeItem(i)],
+        i < n
+          ? { Link: `<${API_BASE}/projects/g%2Fp/repository/tree?page_token=${i}>; rel="next"` }
+          : {}
+      )
+    })
+  }
+
+  it.each([
+    [TREE_MAX_PAGES - 1, 'ready'],
+    [TREE_MAX_PAGES, 'ready'],
+  ])('%i ページ（最後のページに Link なし）は %s で、取得はそのページ数', async (n, kind) => {
+    const fn = pages(n)
+    const r = await gl().readTree('c', { purpose: 'pull' })
+    expect(r.kind).toBe(kind)
+    if (r.kind === 'ready') expect(r.entries).toHaveLength(n)
+    expect(fn).toHaveBeenCalledTimes(n)
+  })
+
+  it('1,001 ページ目がある（1,000 ページ目に next）なら truncated で、取得はちょうど 1,000 回', async () => {
+    const fn = pages(TREE_MAX_PAGES + 1)
+    expect(await gl().readTree('c', { purpose: 'pull' })).toEqual({
+      kind: 'failed',
+      stage: 'tree',
+      failure: { kind: 'truncated' },
+    })
+    expect(fn).toHaveBeenCalledTimes(TREE_MAX_PAGES)
+  })
+
+  it('先頭ページが 0 件でも Link があれば追い、2 ページ目の 1 件で ready（空にしない）', async () => {
+    let i = 0
+    stub(() => {
+      i++
+      return i === 1
+        ? res(200, [], {
+            Link: `<${API_BASE}/projects/g%2Fp/repository/tree?page_token=1>; rel="next"`,
+          })
+        : res(200, [treeItem(1)])
+    })
+    const r = await gl().readTree('c', { purpose: 'pull' })
+    expect(r).toMatchObject({ kind: 'ready', entries: [{ path: 'f1.md', sha: sha40(1) }] })
+  })
+})
+
+describe('GitLab: 1 ページの件数の境界（偽リモート）', () => {
+  it.each([
+    [99, 1],
+    [100, 1],
+    [101, 2],
+  ])(
+    '%i 件のファイルはリクエスト %i 回で、path・sha の欠落も重複もない',
+    async (count, requests) => {
+      const env = makeEnv('gitlab')
+      const files: Record<string, string> = {}
+      for (let i = 0; i < count; i++) files[`f${String(i).padStart(3, '0')}.md`] = `body ${i}`
+      const [c] = env.fake.seed([files])
+      const r = await env.remote.readTree(c, { purpose: 'pull' })
+      expect(env.calls).toHaveLength(requests)
+      expect(r.kind).toBe('ready')
+      if (r.kind !== 'ready') return
+      const entries = r.entries ?? []
+      expect(entries).toHaveLength(count)
+      expect(new Set(entries.map((e) => e.path)).size).toBe(count)
+      expect(blobs(entries)).toEqual(
+        Object.fromEntries([...env.fake.files(c)].map(([p, f]) => [p, f.sha]))
+      )
+    }
+  )
+})
+
+describe('GitLab: getHead の表', () => {
+  const BRANCH = `${PROJ}/repository/branches/main`
+
+  it('empty_repo:false で getRepoInfo 済みなら、404 は再読込せず http 404', async () => {
+    const fn = stub((url) =>
+      url === PROJ ? res(200, PROJECT_OK) : res(404, { message: '404 Branch Not Found' })
+    )
+    const r = gl()
+    await r.getRepoInfo()
+    expect(await r.getHead('main')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+    expect(fn).toHaveBeenCalledTimes(2)
+  })
+
+  it('プロジェクト自体が 404 なら失敗（empty にしない）', async () => {
+    stub(() => res(404, { message: '404 Project Not Found' }))
+    expect(await gl().getHead('main')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+  })
+
+  it.each([401, 403, 500, 502])(
+    'ブランチ 404 のあとのプロジェクトの読み取りが %i なら、その失敗',
+    async (status) => {
+      stub((url) => (url === BRANCH ? res(404, {}) : res(status, '<html>x</html>')))
+      expect(await gl().getHead('main')).toEqual({
+        kind: 'failed',
+        failure: { kind: 'http', httpStatus: status },
+      })
+    }
+  )
+
+  it('ブランチ 404 のあとのプロジェクトの読み取りが 429 なら、60 秒の制限の失敗', async () => {
+    stub((url) => (url === BRANCH ? res(404, {}) : res(429, 'Rate limit exceeded')))
+    const r = await gl().getHead('main')
+    expect(r).toEqual({
+      kind: 'failed',
+      failure: {
+        kind: 'http',
+        httpStatus: 429,
+        rateLimitInfo: { isRateLimited: true, remainingSeconds: 60 },
+      },
+    })
+  })
+
+  it.each([
+    ['empty_repo が欠落', { default_branch: 'main' }],
+    ['empty_repo が文字列 "true"', { default_branch: 'main', empty_repo: 'true' }],
+    ['empty_repo が null', { default_branch: 'main', empty_repo: null }],
+    ['本文が null', null],
+  ])('%s のときは空でない扱いで、ブランチ 404 は http 404', async (_n, project) => {
+    stub((url) => (url === BRANCH ? res(404, {}) : res(200, JSON.stringify(project))))
+    expect(await gl().getHead('main')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+  })
+
+  it.each([
+    ['commit が無い', {}],
+    ['commit.id が無い', { commit: {} }],
+    ['commit.id が空文字', { commit: { id: '' } }],
+    ['commit.id が数値', { commit: { id: 5 } }],
+    ['JSON でない', 'not json'],
+  ])('ブランチ 200 でも %s なら malformed', async (_n, body) => {
+    stub(() => res(200, body))
+    expect(await gl().getHead('main')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'malformed', httpStatus: 200 },
+    })
+  })
+
+  it.each([
+    ['null', { default_branch: null, empty_repo: false }],
+    ['数値', { default_branch: 123, empty_repo: false }],
+    ['空文字', { default_branch: '', empty_repo: false }],
+    ['欠落', { empty_repo: false }],
+  ])('default_branch が %s でも getRepoInfo の branch は main', async (_n, project) => {
+    stub(() => res(200, project))
+    expect(await gl().getRepoInfo()).toEqual({ kind: 'ok', branch: 'main', isEmpty: false })
+  })
+})
+
+describe('GitLab: 失敗の正規化', () => {
+  type Call = (r: GitLabRemote) => Promise<unknown>
+  /** 呼び出しと、失敗がどう包まれるか */
+  const ops: [string, Call, (f: unknown, status: number) => unknown][] = [
+    [
+      'readTree',
+      (r) => r.readTree(sha40(1), { purpose: 'pull' }),
+      (f) => ({ kind: 'failed', stage: 'tree', failure: f }),
+    ],
+    ['readBlob', (r) => r.readBlob(sha40(1)), (f) => ({ kind: 'failed', failure: f })],
+    ['readFileAtHead', (r) => r.readFileAtHead('a.md'), (f) => ({ kind: 'failed', failure: f })],
+    ['getCommitInfo', (r) => r.getCommitInfo(sha40(1)), (f) => ({ kind: 'failed', failure: f })],
+    ['getHead', (r) => r.getHead('main'), (f) => ({ kind: 'failed', failure: f })],
+  ]
+  const html = '<html><body>Bad Gateway</body></html>'
+
+  describe.each(ops)('%s', (_name, call, wrap) => {
+    it.each([
+      [401, '{"message":"401 Unauthorized"}'],
+      [500, html],
+      [502, html],
+      [503, ''],
+    ])('%i（本文 %#）は http の失敗（本文は読まない・例外にしない）', async (status, body) => {
+      stub(withProject(() => res(status, body)))
+      expect(await call(gl())).toEqual(wrap({ kind: 'http', httpStatus: status }, status))
+    })
+
+    it.each([
+      ['text/plain', 'Rate limit exceeded; see https://docs.gitlab.com/'],
+      ['HTML', html],
+      ['JSON', '{"message":"slow down"}'],
+      ['空', ''],
+    ])('429（本文 %s）は本文に関わらず 60 秒の制限', async (_k, body) => {
+      stub(withProject(() => res(429, body)))
+      expect(await call(gl())).toEqual(
+        wrap(
+          {
+            kind: 'http',
+            httpStatus: 429,
+            rateLimitInfo: { isRateLimited: true, remainingSeconds: 60 },
+          },
+          429
+        )
+      )
+    })
+
+    it('403 insufficient_granular_scope は insufficientScope の印（権限名は失敗に入らない）', async () => {
+      stub(
+        withProject(() =>
+          res(403, {
+            error: 'insufficient_granular_scope',
+            error_description: 'requires [Repository: Read]',
+          })
+        )
+      )
+      const r = await call(gl())
+      expect(r).toEqual(wrap({ kind: 'http', httpStatus: 403, insufficientScope: true }, 403))
+      expect(JSON.stringify(r)).not.toContain('Repository: Read')
+    })
+
+    it.each([
+      ['error が別の値', '{"error":"insufficient_scope"}'],
+      ['message だけ', '{"message":"403 Forbidden"}'],
+      ['HTML', '<html>403</html>'],
+      ['空本文', ''],
+    ])('403 で %s なら印は付かない', async (_k, body) => {
+      stub(withProject(() => res(403, body)))
+      expect(await call(gl())).toEqual(wrap({ kind: 'http', httpStatus: 403 }, 403))
+    })
+
+    it('403 で error_description が別の権限（User: Read）でも印は付き、権限名は失敗に入らない', async () => {
+      stub(
+        withProject(() =>
+          res(403, {
+            error: 'insufficient_granular_scope',
+            error_description: 'requires [User: Read]',
+          })
+        )
+      )
+      const r = await call(gl())
+      expect(r).toEqual(wrap({ kind: 'http', httpStatus: 403, insufficientScope: true }, 403))
+      expect(JSON.stringify(r)).not.toContain('User: Read')
+    })
+  })
+
+  it('verifyHead は 401・429・5xx（HTML 本文）でも例外にせず {httpStatus, refSha: null}', async () => {
+    for (const status of [401, 403, 429, 502]) {
+      stub(() => res(status, html))
+      expect(await gl().verifyHead('main')).toEqual({ httpStatus: status, refSha: null })
+    }
+  })
+
+  it('verifyHead: 200 でも本文が壊れていれば refSha は null', async () => {
+    stub(() => res(200, 'not json'))
+    expect(await gl().verifyHead('main')).toEqual({ httpStatus: 200, refSha: null })
+  })
+
+  it.each([401, 429])('ツリーの 2 ページ目の %i は tree 段階の失敗', async (status) => {
+    let i = 0
+    stub(() => {
+      i++
+      return i === 1
+        ? res(200, [treeItem(1)], { Link: `<${PROJ}/repository/tree?page_token=1>; rel="next"` })
+        : res(status, 'x')
+    })
+    const r = await gl().readTree('c', { purpose: 'pull' })
+    expect(r).toMatchObject({
+      kind: 'failed',
+      stage: 'tree',
+      failure: { kind: 'http', httpStatus: status },
+    })
+  })
+
+  /** json() / arrayBuffer() が例外を投げる応答 */
+  const brokenBody = (): Response =>
+    ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: () => Promise.reject(new SyntaxError('Unexpected end of JSON input')),
+      arrayBuffer: () => Promise.reject(new TypeError('network error')),
+      clone() {
+        return this
+      },
+    }) as unknown as Response
+
+  it('json() が例外のとき: getRepoInfo・readTree・getCommitInfo は malformed', async () => {
+    stub(() => brokenBody())
+    const m = { kind: 'malformed', httpStatus: 200 }
+    expect(await gl().getRepoInfo()).toEqual({ kind: 'failed', failure: m })
+    expect(await gl().readTree('c', { purpose: 'pull' })).toEqual({
+      kind: 'failed',
+      stage: 'tree',
+      failure: m,
+    })
+    expect(await gl().getCommitInfo('c')).toEqual({ kind: 'failed', failure: m })
+  })
+
+  it('arrayBuffer() が例外のとき、readBlob は malformed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    stub(() => brokenBody())
+    expect(await gl().readBlob(sha40(1))).toEqual({
+      kind: 'failed',
+      failure: { kind: 'malformed', httpStatus: 200 },
+    })
+    warn.mockRestore()
+  })
+})
+
+describe('GitLab: getCommitInfo の形', () => {
+  const info = (body: unknown) => {
+    stub(() => res(200, body))
+    return gl().getCommitInfo('c')
+  }
+
+  it('parent_ids が空なら parentSha は null', async () => {
+    expect(await info({ parent_ids: [], committed_date: '2026-01-01T00:00:00Z' })).toEqual({
+      kind: 'ok',
+      parentSha: null,
+      committedAt: '2026-01-01T00:00:00Z',
+    })
+  })
+
+  it('複数の親は先頭を返す', async () => {
+    expect(await info({ parent_ids: ['p1', 'p2'] })).toMatchObject({ parentSha: 'p1' })
+  })
+
+  it('parent_ids が欠落・配列でなければ null', async () => {
+    expect(await info({})).toMatchObject({ parentSha: null })
+    expect(await info({ parent_ids: 'p1' })).toMatchObject({ parentSha: null })
+  })
+
+  it('committed_date が欠落なら committedAt は undefined', async () => {
+    expect(await info({ parent_ids: [] })).toEqual({
+      kind: 'ok',
+      parentSha: null,
+      committedAt: undefined,
+    })
+  })
+
+  it('+09:00 形式の日時は同じ瞬間を指す（Z 形式と同じ時刻に解釈される）', async () => {
+    const r = await info({ parent_ids: [], committed_date: '2026-01-01T09:00:00.000+09:00' })
+    expect(r.kind === 'ok' && Date.parse(r.committedAt ?? '')).toBe(Date.UTC(2026, 0, 1))
+  })
+})
+
+describe('GitLab: 接続テスト（checkConnection）', () => {
+  let env: Env
+  beforeEach(() => {
+    env = makeEnv('gitlab')
+  })
+
+  it('全ファイルを削除したコミット（空のツリー）でも ok', async () => {
+    env.fake.seed([FILES, {}])
+    expect(await env.remote.checkConnection()).toEqual({ kind: 'ok' })
+  })
+
+  it('既定ブランチが読めない（ツリー 404）なら repo 段階の 404', async () => {
+    env.fake.seed([FILES])
+    env.fake.failNext('getTree', 404, '404 Tree Not Found')
+    expect(await env.remote.checkConnection()).toEqual({
+      kind: 'failed',
+      stage: 'repo',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+  })
+
+  it('ツリーの 401 は repo 段階（user 段階にしない）', async () => {
+    env.fake.seed([FILES])
+    env.fake.failNext('getTree', 401)
+    expect(await env.remote.checkConnection()).toEqual({
+      kind: 'failed',
+      stage: 'repo',
+      failure: { kind: 'http', httpStatus: 401 },
+    })
+  })
+
+  it('ツリーの 429 は repo 段階の 60 秒制限', async () => {
+    env.fake.seed([FILES])
+    env.fake.rateLimit('getTree')
+    expect(await env.remote.checkConnection()).toMatchObject({
+      kind: 'failed',
+      stage: 'repo',
+      failure: { kind: 'http', httpStatus: 429, rateLimitInfo: { remainingSeconds: 60 } },
+    })
+  })
+
+  it('プロジェクトの 429 は repo 段階の 60 秒制限', async () => {
+    env.fake.rateLimit('getRepo')
+    expect(await env.remote.checkConnection()).toMatchObject({
+      kind: 'failed',
+      stage: 'repo',
+      failure: { kind: 'http', httpStatus: 429 },
+    })
+  })
+
+  it('default_branch が null でも、ブランチ main でツリーを読んで ok', async () => {
+    const fn = stub(withProject(() => res(200, []), { default_branch: null, empty_repo: false }))
+    expect(await gl().checkConnection()).toEqual({ kind: 'ok' })
+    expect(String(fn.mock.calls[1][0])).toContain('ref=main&')
+  })
+})
+
+describe('GitLab: 文字種・URL の組み立て', () => {
+  it('日本語・# ・+ ・% を含むパスは 1 段にエンコードされ、そのまま読める', async () => {
+    const env = makeEnv('gitlab')
+    const path = '.agasteer/notes/日本語/ノート #1+2 %.md'
+    env.fake.seed([{ [path]: 'こんにちは' }])
+    expect(await env.remote.readFileAtHead(path)).toEqual({ kind: 'ok', text: 'こんにちは' })
+    const fileCall = env.calls.find((c) => c.url.includes('/repository/files/'))!
+    expect(fileCall.url).toContain(`/repository/files/${encodeURIComponent(path)}/raw?ref=main`)
+  })
+
+  it('ブランチ名 feature/日本語#1 は 1 段にエンコードされる', async () => {
+    const fn = stub(() => res(200, { commit: { id: sha40(1) } }))
+    await gl().getHead('feature/日本語#1')
+    expect(String(fn.mock.calls[0][0])).toBe(
+      `${PROJ}/repository/branches/${encodeURIComponent('feature/日本語#1')}`
+    )
+  })
+
+  it.each([
+    ['solo', 'https://gitlab.com/api/v4/projects/solo'],
+    ['g/p', PROJ],
+    ['a/b/c/d', 'https://gitlab.com/api/v4/projects/a%2Fb%2Fc%2Fd'],
+  ])('projectPath %s は %s', async (projectPath, url) => {
+    const fn = stub(() => res(200, PROJECT_OK))
+    await new GitLabRemote({ projectPath, token: SECRET }).getRepoInfo()
+    expect(String(fn.mock.calls[0][0])).toBe(url)
+  })
+
+  it('".." を含むパスは、エンコードされたまま 1 段として送られる（正規化・拒否はしない現挙動の固定）', async () => {
+    const fn = stub(withProject(() => res(404, {})))
+    await gl().readFileAtHead('../../secret.md')
+    expect(String(fn.mock.calls[1][0])).toBe(
+      `${PROJ}/repository/files/..%2F..%2Fsecret.md/raw?ref=main`
+    )
+  })
+})
+
+describe('GitLab: 中断・キャッシュ・並行', () => {
+  const abortAware: Handler = (_url, init) => {
+    if (init?.signal?.aborted) throw new DOMException('aborted', 'AbortError')
+    return res(200, PROJECT_OK)
+  }
+
+  it('readFileAtHead の 2 リクエストは cache:no-store で、ヘッダは PRIVATE-TOKEN だけ', async () => {
+    const env = makeEnv('gitlab')
+    env.fake.seed([FILES])
+    await env.remote.readFileAtHead('README.md')
+    expect(env.calls).toHaveLength(2)
+    for (const c of env.calls) {
+      expect(c.cache).toBe('no-store')
+      expect(c.headers).toEqual({ 'private-token': TOKEN })
+    }
+  })
+
+  it('signal は getHead のブランチ 404 のあとのプロジェクトの取得にも渡る', async () => {
+    const ctrl = new AbortController()
+    const fn = stub((url) => (url === PROJ ? res(200, PROJECT_OK) : res(404, {})))
+    await gl().getHead('main', { signal: ctrl.signal })
+    expect(fn.mock.calls).toHaveLength(2)
+    for (const [, init] of fn.mock.calls) expect(init?.signal).toBe(ctrl.signal)
+  })
+
+  it('signal は readTree の 2 ページ目以降にも渡る', async () => {
+    const ctrl = new AbortController()
+    let i = 0
+    const fn = stub(() => {
+      i++
+      return i < 3
+        ? res(200, [treeItem(i)], { Link: `<${PROJ}/repository/tree?page_token=${i}>; rel="next"` })
+        : res(200, [treeItem(i)])
+    })
+    await gl().readTree('c', { purpose: 'pull', signal: ctrl.signal })
+    expect(fn.mock.calls).toHaveLength(3)
+    for (const [, init] of fn.mock.calls) expect(init?.signal).toBe(ctrl.signal)
+  })
+
+  it('signal は checkConnection のツリーにも渡る', async () => {
+    const ctrl = new AbortController()
+    const fn = stub(withProject(() => res(200, [])))
+    await gl().checkConnection({ signal: ctrl.signal })
+    expect(fn.mock.calls).toHaveLength(2)
+    for (const [, init] of fn.mock.calls) expect(init?.signal).toBe(ctrl.signal)
+  })
+
+  it('中断済みの signal は AbortError で reject され、失敗オブジェクトに畳まれない', async () => {
+    const ctrl = new AbortController()
+    ctrl.abort()
+    stub(abortAware)
+    const o = { signal: ctrl.signal }
+    await expect(gl().getRepoInfo(o)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(gl().getHead('main', o)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(gl().readTree('c', { purpose: 'pull', ...o })).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    await expect(gl().readBlob('b', o)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(gl().getCommitInfo('c', o)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(gl().checkConnection(o)).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('readTree は purpose を URL に漏らさず、ref にコミット SHA を使う', async () => {
+    const env = makeEnv('gitlab')
+    const [c] = env.fake.seed([FILES])
+    for (const purpose of ['pull', 'push', 'compare'] as const) {
+      env.calls.length = 0
+      await env.remote.readTree(c, { purpose })
+      expect(env.calls[0].url).not.toMatch(/purpose|compare/)
+      expect(env.calls[0].url).toContain(`ref=${c}&`)
+    }
+  })
+
+  it('getRepoInfo を 2 回呼ぶと、isEmpty は 2 回目の値に更新される', async () => {
+    const env = makeEnv('gitlab')
+    expect(await env.remote.getRepoInfo()).toMatchObject({ isEmpty: true })
+    env.fake.seed([FILES])
+    expect(await env.remote.getRepoInfo()).toMatchObject({ isEmpty: false })
+  })
+
+  it('Promise.all([getRepoInfo, getHead]) は、単独で呼んだときと同じ結果', async () => {
+    const env = makeEnv('gitlab')
+    const [c] = env.fake.seed([FILES])
+    const [info, head] = await Promise.all([env.remote.getRepoInfo(), env.remote.getHead('main')])
+    expect(info).toEqual({ kind: 'ok', branch: 'main', isEmpty: false })
+    expect(head).toEqual({ kind: 'ok', commitSha: c })
+  })
+
+  it('空のリポジトリでの Promise.all([getRepoInfo, getHead]) も、単独と同じ（info は空・head は empty）', async () => {
+    const env = makeEnv('gitlab')
+    const [info, head] = await Promise.all([env.remote.getRepoInfo(), env.remote.getHead('main')])
+    expect(info).toEqual({ kind: 'ok', branch: 'main', isEmpty: true })
+    expect(head).toEqual({ kind: 'empty' })
+  })
+
+  it('checkConnection の連続実行・並行実行は、単独と同じ結果', async () => {
+    const env = makeEnv('gitlab')
+    env.fake.seed([FILES])
+    const single = await env.remote.checkConnection()
+    const serial = [await env.remote.checkConnection(), await env.remote.checkConnection()]
+    const parallel = await Promise.all([env.remote.checkConnection(), env.remote.checkConnection()])
+    for (const r of [...serial, ...parallel]) expect(r).toEqual(single)
+  })
+})
+
+describe('GitLab: トークン・権限名を外へ漏らさない', () => {
+  const scope = {
+    error: 'insufficient_granular_scope',
+    error_description: 'Access denied: requires [Repository: Read].',
+  }
+  const responses: [string, () => Response][] = [
+    ['403 scope', () => res(403, scope)],
+    ['401', () => res(401, { message: '401 Unauthorized' })],
+    ['429', () => res(429, 'Rate limit exceeded')],
+    ['502 HTML', () => res(502, '<html>Bad Gateway</html>')],
+    ['200 壊れた本文', () => res(200, 'not json')],
+    ['200 配列でないツリー', () => res(200, { not: 'array' })],
+  ]
+
+  it.each(responses)(
+    '%s: どの経路の結果にも、トークン・PRIVATE-TOKEN・権限名が入らず、ログにも出ない',
+    async (_n, make) => {
+      const spies = (['error', 'warn', 'log'] as const).map((m) =>
+        vi.spyOn(console, m).mockImplementation(() => {})
+      )
+      stub(withProject(make))
+      const r = gl()
+      const results: unknown[] = [
+        await r.getHead('main'),
+        await r.readTree(sha40(1), { purpose: 'pull' }),
+        await r.readBlob(sha40(1)),
+        await r.readFileAtCommit('c', { path: 'a.md', sha: sha40(1) }),
+        await r.readFileAtHead('a.md'),
+        await r.getCommitInfo('c'),
+        await r.verifyHead('main'),
+        await r.checkConnection(),
+      ]
+      const logged = spies.flatMap((s) =>
+        s.mock.calls.flat().map((a) => String(a) + JSON.stringify(a))
+      )
+      spies.forEach((s) => s.mockRestore())
+      for (const text of [JSON.stringify(results), logged.join('\n')]) {
+        expect(text).not.toContain(SECRET)
+        expect(text).not.toContain('PRIVATE-TOKEN')
+        expect(text).not.toContain('Repository: Read')
+      }
+    }
+  )
 })
