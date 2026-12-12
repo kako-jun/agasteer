@@ -113,6 +113,19 @@ describe('readTree', () => {
     expect(calls[0].url).toContain('/git/trees/T')
   })
 
+  it.each(['pull', 'compare'] as const)(
+    '初期コミットの tree SHA は push の readTree だけが使う（%s は使わない）',
+    async (purpose) => {
+      queue.push(json({ commit: { sha: 'c1', tree: { sha: 'T' } } }), json(tree), json(tree))
+      const r = remote()
+      await r.initEmptyRepo()
+      calls.length = 0
+      await r.readTree('c1', { purpose })
+      expect(calls.map((c) => c.url).join('\n')).not.toContain('/git/trees/T')
+      expect(calls[0].url).toContain(purpose === 'pull' ? '/git/trees/c1' : '/git/commits/c1')
+    }
+  )
+
   it('truncated は truncated 失敗', async () => {
     queue.push(json({ truncated: true, tree: [] }))
     expect(await remote().readTree('c1', { purpose: 'pull' })).toEqual({
@@ -179,6 +192,17 @@ describe('commitTree', () => {
     queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
     await remote().commitTree({ ...plan, baseCommitSha: null })
     expect(JSON.parse(calls[1].body!).parents).toEqual([])
+  })
+
+  it('結果の parentSha は、渡した baseCommitSha と一致する（空リポジトリは null）', async () => {
+    queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
+    expect(await remote().commitTree({ ...plan, baseCommitSha: 'b1' })).toMatchObject({
+      parentSha: 'b1',
+    })
+    queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
+    expect(await remote().commitTree({ ...plan, baseCommitSha: null })).toMatchObject({
+      parentSha: null,
+    })
   })
 
   it('ref の更新が 422 + fast forward でないなら raced', async () => {
