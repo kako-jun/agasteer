@@ -371,7 +371,7 @@ function commitJson(c: {
   }
 }
 
-function normalizeHeaders(raw: HeadersInit | undefined): Record<string, string> {
+export function normalizeHeaders(raw: HeadersInit | undefined): Record<string, string> {
   const out: Record<string, string> = {}
   if (!raw) return out
   if (raw instanceof Headers) raw.forEach((v, k) => (out[k.toLowerCase()] = v))
@@ -380,11 +380,11 @@ function normalizeHeaders(raw: HeadersInit | undefined): Record<string, string> 
   return out
 }
 
-function sortKeys<T>(o: Record<string, T>): Record<string, T> {
+export function sortKeys<T>(o: Record<string, T>): Record<string, T> {
   return Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)))
 }
 
-function parseBody(raw: string | undefined): unknown {
+export function parseBody(raw: string | undefined): unknown {
   if (raw === undefined) return undefined
   try {
     return JSON.parse(raw)

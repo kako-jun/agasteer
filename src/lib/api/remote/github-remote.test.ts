@@ -75,7 +75,7 @@ describe('readTree', () => {
 
   it('direct: コミット SHA で tree を直接読む（コミットは読まない）', async () => {
     queue.push(json(tree))
-    const r = await remote().readTree('c1', { route: 'direct' })
+    const r = await remote().readTree('c1', { purpose: 'pull' })
     expect(r).toMatchObject({ kind: 'ready', entries: tree.tree })
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toContain('/git/trees/c1')
@@ -83,36 +83,52 @@ describe('readTree', () => {
 
   it('direct: 404 のとき、コミットの tree が空 tree なら empty', async () => {
     queue.push(json({}, { status: 404 }), json({ tree: { sha: EMPTY_TREE_SHA } }))
-    expect(await remote().readTree('c1', { route: 'direct' })).toEqual({ kind: 'empty' })
+    expect(await remote().readTree('c1', { purpose: 'pull' })).toEqual({ kind: 'empty' })
   })
 
   it('direct: 404 で空 tree でもなければ treeMissing', async () => {
     queue.push(json({}, { status: 404 }), json({ tree: { sha: 'x' } }))
-    expect(await remote().readTree('c1', { route: 'direct' })).toEqual({
+    expect(await remote().readTree('c1', { purpose: 'pull' })).toEqual({
       kind: 'failed',
       stage: 'tree',
       failure: { kind: 'treeMissing', httpStatus: 404 },
     })
   })
 
-  it('via-commit: コミット → tree の順に読み、emptyTree: skip では空 tree を読まない', async () => {
+  it('via-commit: コミット → tree の順に読み、purpose: push では空 tree を読まない', async () => {
     queue.push(json({ tree: { sha: EMPTY_TREE_SHA } }))
-    const r = await remote().readTree('c1', { route: 'via-commit', emptyTree: 'skip' })
+    const r = await remote().readTree('c1', { purpose: 'push' })
     expect(r).toEqual({ kind: 'empty' })
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toContain('/git/commits/c1')
   })
 
-  it('via-commit: knownTreeSha があればコミットを読まない', async () => {
-    queue.push(json(tree))
-    await remote().readTree('c1', { route: 'via-commit', emptyTree: 'skip', knownTreeSha: 'T' })
+  it('via-commit: 同じインスタンスで初期化した直後のコミットは、コミットを読まずに tree を読む', async () => {
+    queue.push(json({ commit: { sha: 'c1', tree: { sha: 'T' } } }), json(tree))
+    const r = remote()
+    await r.initEmptyRepo()
+    calls.length = 0
+    await r.readTree('c1', { purpose: 'push' })
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toContain('/git/trees/T')
   })
 
+  it.each(['pull', 'compare'] as const)(
+    '初期コミットの tree SHA は push の readTree だけが使う（%s は使わない）',
+    async (purpose) => {
+      queue.push(json({ commit: { sha: 'c1', tree: { sha: 'T' } } }), json(tree), json(tree))
+      const r = remote()
+      await r.initEmptyRepo()
+      calls.length = 0
+      await r.readTree('c1', { purpose })
+      expect(calls.map((c) => c.url).join('\n')).not.toContain('/git/trees/T')
+      expect(calls[0].url).toContain(purpose === 'pull' ? '/git/trees/c1' : '/git/commits/c1')
+    }
+  )
+
   it('truncated は truncated 失敗', async () => {
     queue.push(json({ truncated: true, tree: [] }))
-    expect(await remote().readTree('c1', { route: 'direct' })).toEqual({
+    expect(await remote().readTree('c1', { purpose: 'pull' })).toEqual({
       kind: 'failed',
       stage: 'tree',
       failure: { kind: 'truncated' },
@@ -121,7 +137,7 @@ describe('readTree', () => {
 
   it('tree が応答に無ければ entries は null', async () => {
     queue.push(json({ truncated: false }))
-    expect(await remote().readTree('c1', { route: 'direct' })).toMatchObject({
+    expect(await remote().readTree('c1', { purpose: 'pull' })).toMatchObject({
       kind: 'ready',
       entries: null,
     })
@@ -129,7 +145,7 @@ describe('readTree', () => {
 
   it('via-commit: コミットの失敗は stage: commit', async () => {
     queue.push(json({}, { status: 500 }))
-    expect(await remote().readTree('c1', { route: 'via-commit' })).toEqual({
+    expect(await remote().readTree('c1', { purpose: 'compare' })).toEqual({
       kind: 'failed',
       stage: 'commit',
       failure: { kind: 'http', httpStatus: 500 },
@@ -166,7 +182,7 @@ describe('commitTree', () => {
     queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
     const stages: string[] = []
     const r = await remote().commitTree({ ...plan, onStage: (s) => stages.push(s) })
-    expect(r).toEqual({ kind: 'ok', commitSha: 'C' })
+    expect(r).toEqual({ kind: 'ok', commitSha: 'C', parentSha: 'base' })
     expect(stages).toEqual(['upload', 'commit', 'finalize'])
     expect(JSON.parse(calls[1].body!).parents).toEqual(['base'])
     expect(JSON.parse(calls[2].body!)).toEqual({ sha: 'C' })
@@ -176,6 +192,17 @@ describe('commitTree', () => {
     queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
     await remote().commitTree({ ...plan, baseCommitSha: null })
     expect(JSON.parse(calls[1].body!).parents).toEqual([])
+  })
+
+  it('結果の parentSha は、渡した baseCommitSha と一致する（空リポジトリは null）', async () => {
+    queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
+    expect(await remote().commitTree({ ...plan, baseCommitSha: 'b1' })).toMatchObject({
+      parentSha: 'b1',
+    })
+    queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
+    expect(await remote().commitTree({ ...plan, baseCommitSha: null })).toMatchObject({
+      parentSha: null,
+    })
   })
 
   it('ref の更新が 422 + fast forward でないなら raced', async () => {
@@ -245,7 +272,7 @@ const RATE = { status: 403, headers: { 'X-RateLimit-Remaining': '0' } }
 describe('分岐の固定（#377）', () => {
   it('via-commit: commit 応答に tree.sha が無ければ malformed（commit 段階）', async () => {
     queue.push(json({ tree: {} }))
-    expect(await remote().readTree('c1', { route: 'via-commit', emptyTree: 'skip' })).toEqual({
+    expect(await remote().readTree('c1', { purpose: 'push' })).toEqual({
       kind: 'failed',
       stage: 'commit',
       failure: { kind: 'malformed', httpStatus: 200 },
@@ -255,7 +282,7 @@ describe('分岐の固定（#377）', () => {
 
   it('direct: tree 取得が 403 レート制限なら tree 段階の制限失敗（コミットは読まない）', async () => {
     queue.push(json({}, RATE))
-    const r = await remote().readTree('c1', { route: 'direct' })
+    const r = await remote().readTree('c1', { purpose: 'pull' })
     expect(r).toMatchObject({ kind: 'failed', stage: 'tree' })
     if (r.kind === 'failed') expect(isRateLimitedFailure(r.failure)).toBe(true)
     expect(calls).toHaveLength(1)
@@ -263,23 +290,23 @@ describe('分岐の固定（#377）', () => {
 
   it('direct: 404 のあとのコミット取得が 403 レート制限なら commit 段階の制限失敗', async () => {
     queue.push(json({}, { status: 404 }), json({}, RATE))
-    const r = await remote().readTree('c1', { route: 'direct' })
+    const r = await remote().readTree('c1', { purpose: 'pull' })
     expect(r).toMatchObject({ kind: 'failed', stage: 'commit' })
     if (r.kind === 'failed') expect(isRateLimitedFailure(r.failure)).toBe(true)
   })
 
   it('direct: 404 のあとのコミット取得が !ok なら commit 段階の http 失敗', async () => {
     queue.push(json({}, { status: 409 }), json({}, { status: 500 }))
-    expect(await remote().readTree('c1', { route: 'direct' })).toEqual({
+    expect(await remote().readTree('c1', { purpose: 'pull' })).toEqual({
       kind: 'failed',
       stage: 'commit',
       failure: { kind: 'http', httpStatus: 500 },
     })
   })
 
-  it("via-commit: emptyTree: 'read' は空 tree も読みに行く", async () => {
+  it('via-commit: purpose compare は空 tree も読みに行く', async () => {
     queue.push(json({ tree: { sha: EMPTY_TREE_SHA } }), json({ truncated: false, tree: [] }))
-    const r = await remote().readTree('c1', { route: 'via-commit', emptyTree: 'read' })
+    const r = await remote().readTree('c1', { purpose: 'compare' })
     expect(r).toMatchObject({ kind: 'ready', entries: [] })
     expect(calls[1].url).toContain(`/git/trees/${EMPTY_TREE_SHA}`)
   })
@@ -296,7 +323,7 @@ describe('分岐の固定（#377）', () => {
 
   it('initEmptyRepo: 初期コミットと tree の SHA / 失敗', async () => {
     queue.push(json({ commit: { sha: 'c0', tree: { sha: 't0' } } }), json({}, { status: 500 }))
-    expect(await remote().initEmptyRepo()).toEqual({ kind: 'ok', commitSha: 'c0', treeSha: 't0' })
+    expect(await remote().initEmptyRepo()).toEqual({ kind: 'ok', commitSha: 'c0' })
     expect(calls[0].method).toBe('PUT')
     expect(await remote().initEmptyRepo()).toEqual({
       kind: 'failed',

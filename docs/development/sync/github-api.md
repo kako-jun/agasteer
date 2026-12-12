@@ -8,7 +8,7 @@ Personal Access Tokenによるベーシック認証。`Authorization: Bearer {to
 
 ## 同期先の窓口 `SyncRemote`（#360 PR 5・#377）
 
-同期（Push・Pull・競合比較のスナップショット・stale 判定・接続テスト・診断）が同期先と話す手順は、`src/lib/api/remote/` の `SyncRemote` に閉じています。上の層（`api/github.ts` のオーケストレーション、`actions/`、`diagnostics/`）は `createSyncRemote(settings)` で得た `SyncRemote` だけを呼びます。現状の実装は GitHub のみ（`GithubRemote`、`remote/github-remote.ts`）で、GitHub API を直接呼ぶ手順（URL・ヘッダー・順序・本文・タイムアウト）は抽象化前と同じです（通信ゴールデン `api/__tests__/fake-remote/__golden__/` が 1 バイトも変わらないことで確認）。
+同期（Push・Pull・競合比較のスナップショット・stale 判定・接続テスト・診断）が同期先と話す手順は、`src/lib/api/remote/` の `SyncRemote` に閉じています。上の層（`api/github.ts` のオーケストレーション、`actions/`、`diagnostics/`）は `createSyncRemote(settings)` で得た `SyncRemote` だけを呼びます。実装は GitHub 版（`GithubRemote`、`remote/github-remote.ts`）と、読み取りだけの GitLab 版（`GitLabRemote`、`remote/gitlab-remote.ts`。#380。Push は PR 9、画面から選べるのは PR 12 以降。設計書 gitlab-design.md §4.8）です。`createSyncRemote(settings)` が保存値の URL から振り分けます。GitHub 版は、GitHub API を直接呼ぶ手順（URL・ヘッダー・順序・本文・タイムアウト）は抽象化前と同じです（通信ゴールデン `api/__tests__/fake-remote/__golden__/` が 1 バイトも変わらないことで確認）。
 
 | 操作                                               | 内容                                                                                                                     |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -24,7 +24,7 @@ Personal Access Tokenによるベーシック認証。`Authorization: Bearer {to
 
 - **応答の正規化**: GitHub の応答の形（`object.sha`・`tree.sha`・`truncated`・`X-RateLimit-*`）は `GithubRemote` の中だけで読みます。失敗は `RemoteFailure`（`http`＝ステータス＋レート制限と判定できたときだけ `rateLimitInfo`／`truncated`／`malformed`＝本文が壊れている／`treeMissing`）に正規化して返します。422（非 fast-forward）の判別（#396 の `isNotFastForwardBody`）も `GithubRemote` の中に残し、共通の結果には `raced` として出ます。
 - **E コードと i18n キー**は `SyncRemote` では決めません。`api/github.ts`・`github/pull-base.ts` が「段階（repo / ref / commit / tree / blob）× 失敗の種類」から、従来と同じコードを選びます（同じ段階では同じ番号）。
-- **`readTree` のオプション**: GitHub は手順が 3 通りあります。Pull は commit SHA で tree を直接読み（`route: 'direct'`。404/409 のときだけコミットを読んで空 tree か確かめる）、Push と競合比較は commit → tree の順に読みます（`route: 'via-commit'`。Push は空 tree を読まない＝`emptyTree: 'skip'`、競合比較は読む＝`'read'`）。リクエストの順序を変えないための指定で、tree SHA を持たない同期先は無視できます。
+- **`readTree` の `purpose`**: tree を何のために読むか（`pull`・`push`・`compare`）。GitHub は目的ごとに手順が 3 通りあり（Pull は commit SHA で tree を直接読み、404/409 のときだけコミットを読んで空 tree か確かめる。Push はコミット → tree で、空 tree は読まない。競合比較はコミット → tree で、空 tree も読む）、リクエストの順序を変えないために `GithubRemote` の中で使い分けます。空リポジトリの初期化（`initEmptyRepo`）で得た tree SHA も `GithubRemote` が内部で覚え、続く Push の `readTree` がコミットを読み直さずに使います。tree SHA を持たない GitLab は `purpose` を使いません。
 - **import 制限**: リクエストを組み立てる低水準（`api/hosting/`）と tree 作成の再送（`api/github/create-tree.ts`）を import してよいのは、`api/remote/` とメディアの 3 ファイル（`media.ts`・`media-library.ts`・`media/history.ts`。PR 11 で移し替え）だけです。ESLint はこのリポに無いので、`api/remote/import-boundary.test.ts` が静的に検査します。
 - 旧実装の単一ファイル保存（`saveToGitHub`・`fetchCurrentSha`）は GitHub 専用の操作（`GithubRemote.putFile` / `getFileSha`）を直接使い、`SyncRemote` には含めません。
 

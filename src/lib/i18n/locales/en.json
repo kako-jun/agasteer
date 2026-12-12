@@ -121,6 +121,9 @@
       "unsupportedHost": "The supported host is github.com.",
       "credentialsInUrl": "Do not include credentials in the URL. Enter the token in the token field."
     },
+    "gitlab": {
+      "scopeMissing": "The token does not have enough permissions. See \"Token permissions\" in the manual."
+    },
     "github": {
       "title": "{provider} Integration",
       "setupGuideTitle": "How to setup {provider}",

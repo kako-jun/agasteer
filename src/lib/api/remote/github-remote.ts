@@ -86,6 +86,11 @@ export async function fetchGitHubContents(
 export class GithubRemote implements SyncRemote {
   readonly id = 'github' as const
   private readonly provider: HostingProvider
+  /**
+   * `initEmptyRepo` が作った初期コミットの tree SHA（コミット SHA → tree SHA）。
+   * 続く Push の `readTree` が、コミットを読み直さずに tree を読む（従来の通信の順序のまま）
+   */
+  private readonly initTreeShas = new Map<string, string>()
 
   constructor(private readonly settings: Pick<Settings, 'repoName' | 'token'>) {
     this.provider = createHostingProvider(settings)
@@ -132,10 +137,17 @@ export class GithubRemote implements SyncRemote {
   }
 
   async readTree(commitSha: string, options: ReadTreeOptions): Promise<ReadTreeResult> {
-    const { route, emptyTree, knownTreeSha, ...extras } = options
-    return route === 'direct'
+    // GitHub は目的ごとに手順が違う（通信の順序を変えないため）。
+    // pull: コミット SHA で tree を直接読む。push: コミット → tree（空 tree は読まない）。compare: コミット → tree（空 tree も読む）
+    const { purpose, ...extras } = options
+    return purpose === 'pull'
       ? this.readTreeDirect(commitSha, extras)
-      : this.readTreeViaCommit(commitSha, extras, emptyTree ?? 'read', knownTreeSha)
+      : this.readTreeViaCommit(
+          commitSha,
+          extras,
+          purpose === 'push' ? 'skip' : 'read',
+          purpose === 'push' ? this.initTreeShas.get(commitSha) : undefined
+        )
   }
 
   /** コミット SHA で tree を直接読む（Pull）。404/409 のときだけ、コミットの tree が空 tree か確かめる */
@@ -285,7 +297,8 @@ export class GithubRemote implements SyncRemote {
     const res = await fetch(req.url, req.init)
     if (!res.ok) return { kind: 'failed', failure: httpFailure(res) }
     const data = await res.json()
-    return { kind: 'ok', commitSha: data.commit.sha, treeSha: data.commit.tree.sha }
+    this.initTreeShas.set(data.commit.sha, data.commit.tree.sha)
+    return { kind: 'ok', commitSha: data.commit.sha }
   }
 
   async commitTree(plan: CommitTreePlan): Promise<CommitTreeResult> {
@@ -340,7 +353,7 @@ export class GithubRemote implements SyncRemote {
       }
       return { kind: 'failed', stage: 'ref', failure }
     }
-    return { kind: 'ok', commitSha: newCommitSha }
+    return { kind: 'ok', commitSha: newCommitSha, parentSha: baseCommitSha }
   }
 
   async verifyHead(branch: string): Promise<VerifyHeadResult> {

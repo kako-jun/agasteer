@@ -121,8 +121,7 @@ export async function fetchCommitSnapshot(
   try {
     const tree = await remote.readTree(commitSha, {
       ...extras,
-      route: 'via-commit',
-      emptyTree: 'read',
+      purpose: 'compare',
     })
     if (tree.kind === 'failed') throwFor(tree.failure)
     const entries = (tree.kind === 'ready' ? (tree.entries as TreeEntry[] | null) : null) ?? []
