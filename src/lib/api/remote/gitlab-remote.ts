@@ -330,7 +330,7 @@ function nextLink(res: Response): string | null {
 export function createGitLabRemote(
   settings: Pick<Settings, 'repoName'> & Partial<Pick<Settings, 'token' | 'gitlabToken'>>
 ): GitLabRemote | null {
-  const target = getSyncTarget(settings)
-  if (target.provider !== 'gitlab') return null
-  return new GitLabRemote({ projectPath: target.repoName, token: target.token })
+  const { provider, repoName, token } = getSyncTarget(settings)
+  if (provider !== 'gitlab') return null
+  return new GitLabRemote({ projectPath: repoName, token })
 }
