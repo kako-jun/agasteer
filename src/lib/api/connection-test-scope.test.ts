@@ -69,4 +69,36 @@ describe('testGitHubConnection: 失敗の写像', () => {
       errorCode: 'E-3006',
     })
   })
+
+  it.each([
+    ['malformed', { kind: 'malformed', httpStatus: 200 }],
+    ['truncated', { kind: 'truncated' }],
+    ['treeMissing', { kind: 'treeMissing', httpStatus: 404 }],
+  ] as const)(
+    'http でない失敗（%s）が上に漏れても、例外にせず networkError / E-3009 に落ちる',
+    async (_n, failure) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      for (const stage of ['user', 'repo'] as const) {
+        result.value = { kind: 'failed', stage, failure }
+        expect(await testGitHubConnection(settings)).toEqual({
+          success: false,
+          message: 'github.networkError',
+          errorCode: 'E-3009',
+        })
+      }
+      error.mockRestore()
+    }
+  )
+
+  it('権限不足の印は、stage user では使わない（userFetchFailed のまま）', async () => {
+    result.value = {
+      kind: 'failed',
+      stage: 'user',
+      failure: { kind: 'http', httpStatus: 403, insufficientScope: true },
+    }
+    expect(await testGitHubConnection(settings)).toMatchObject({
+      message: 'github.userFetchFailed',
+      errorCode: 'E-3004',
+    })
+  })
 })
