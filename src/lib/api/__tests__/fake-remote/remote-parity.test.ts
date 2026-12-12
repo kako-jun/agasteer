@@ -285,11 +285,31 @@ describe('GitLab 形式だけの規則', () => {
     })
   })
 
-  it('getHead: ブランチ 404 のとき、先に getRepoInfo をしていればプロジェクトを読み直さない', async () => {
+  it('getHead: ブランチ 404 で、先に getRepoInfo が empty_repo:false を見ていれば、プロジェクトを読み直さない', async () => {
+    env.fake.seed([FILES])
+    await gl.getRepoInfo()
+    env.calls.length = 0
+    expect(await gl.getHead('no-such-branch')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+    expect(env.calls).toHaveLength(1)
+  })
+
+  it('getHead: ブランチ 404 で、手元のキャッシュが空でも、プロジェクトを読み直して空を判定する', async () => {
     await gl.getRepoInfo()
     env.calls.length = 0
     expect(await gl.getHead('main')).toEqual({ kind: 'empty' })
-    expect(env.calls).toHaveLength(1)
+    expect(env.calls).toHaveLength(2)
+  })
+
+  it('getHead: getRepoInfo で空を見たあと他端末が最初の Push をしたら、ブランチ 404 でも空にしない（D1）', async () => {
+    expect(await gl.getRepoInfo()).toMatchObject({ isEmpty: true })
+    env.fake.seed([FILES]) // 他端末の最初の Push
+    expect(await gl.getHead('no-such-branch')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
   })
 
   it('getHead: getRepoInfo をしていなければ、ブランチ 404 のときだけプロジェクトを読む', async () => {
@@ -362,6 +382,39 @@ describe('GitLab 形式だけの規則', () => {
     expect(r).toEqual({ kind: 'failed', stage: 'tree', failure: { kind: 'truncated' } })
     expect(pages).toBe(TREE_MAX_PAGES)
   })
+
+  it.each([
+    ['他ホスト', 'https://evil.example/api/v4/projects/1/repository/tree?page_token=x'],
+    ['http', 'http://gitlab.com/api/v4/projects/1/repository/tree?page_token=x'],
+    ['相対 URL', '/api/v4/projects/1/repository/tree?page_token=x'],
+    ['ユーザー情報で偽装', 'https://gitlab.com@evil.example/api/v4/projects/1/tree'],
+    ['api/v4 の外', 'https://gitlab.com/other/tree?page_token=x'],
+    ['api/v4 から抜ける', 'https://gitlab.com/api/v4/../../evil'],
+  ])(
+    'readTree: Link の next が %s なら追わず（トークンを送らず）malformed（D2）',
+    async (_n, next) => {
+      const fetchMock = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify([{ id: 'a'.repeat(40), path: 'f', type: 'blob', mode: '100644' }]),
+            {
+              status: 200,
+              headers: { Link: `<${next}>; rel="next"` },
+            }
+          )
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      const r = await new GitLabRemote({ projectPath: 'g/p', token: 'secret' }).readTree('c', {
+        purpose: 'pull',
+      })
+      expect(r).toEqual({
+        kind: 'failed',
+        stage: 'tree',
+        failure: { kind: 'malformed', httpStatus: 200 },
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    }
+  )
 
   it('readTree: 存在しない ref のツリー 404 は空と推論せず失敗にする', async () => {
     env.fake.seed([FILES])

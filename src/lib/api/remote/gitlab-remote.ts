@@ -121,10 +121,14 @@ export class GitLabRemote implements SyncRemote {
       options
     )
     if (res.status === 404) {
-      // 空かどうかは `empty_repo` だけで決める。`empty_repo: false` のブランチ 404 は失敗（E-1005）
-      const project = this.project
-        ? ({ kind: 'ok', info: this.project } as const)
-        : await this.loadProject(options)
+      // 空かどうかは `empty_repo` だけで決める。`empty_repo: false` のブランチ 404 は失敗（E-1005）。
+      // 手元のキャッシュが「空」のときは信用しない（他端末の最初の Push で、もう空でないかもしれない。
+      // 中身があるのに空と誤判定すると手元が消える。§1.4）。読み直して判定する。
+      // 「空でない」のキャッシュは、リポジトリが空に戻ることは無いので、そのまま使って再読込を避ける
+      const project =
+        this.project && !this.project.isEmpty
+          ? ({ kind: 'ok', info: this.project } as const)
+          : await this.loadProject(options)
       if (project.kind === 'failed') return project
       if (project.info.isEmpty) return { kind: 'empty' }
       return { kind: 'failed', failure: { kind: 'http', httpStatus: 404 } }
@@ -187,6 +191,14 @@ export class GitLabRemote implements SyncRemote {
         })
       }
       url = nextLink(res)
+      // 次ページの URL は、PRIVATE-TOKEN を付けて送るので、GitLab の API の外を指すものは追わない（トークンを別ホストへ送らない）
+      if (url !== null && !isGitLabApiUrl(url)) {
+        return {
+          kind: 'failed',
+          stage: 'tree',
+          failure: { kind: 'malformed', httpStatus: res.status },
+        }
+      }
     }
     // ルート（path なし）が 200 で 0 件のときだけ空（全ファイルを削除したコミット。C3）。404 は空と推論せず失敗
     if (entries.length === 0) return { kind: 'empty' }
@@ -324,6 +336,20 @@ function nextLink(res: Response): string | null {
     if (m) return m[1]
   }
   return null
+}
+
+/** `https://gitlab.com/api/v4/` 配下の絶対 URL か（相対・他ホスト・http・`..` で抜けるものは false） */
+function isGitLabApiUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw)
+    return (
+      u.protocol === 'https:' &&
+      u.origin === new URL(GITLAB_API).origin &&
+      u.pathname.startsWith(new URL(GITLAB_API).pathname + '/')
+    )
+  } catch {
+    return false
+  }
 }
 
 /** 設定から GitLab 版を作る。GitLab と認識できない設定では null */
