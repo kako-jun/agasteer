@@ -662,9 +662,23 @@ GitLab の URL が認識されるのは PR 12 から（それまで `parseSyncUr
 - **PR 12 へ送った項目**は Issue #384 の「PR 7 から送られた項目」に一覧がある。
 - **確かめたこと**: 通信ゴールデン（`fake-remote/__golden__/*.json`）・既存の特性化テスト・単体テストは無変更で一致（期待値を 1 つも変えていない）。診断（`recordDiag`）・エラーコード（E-xxxx）の文字列・i18n のキー名（`github.*`）は対象外・無変更。
 
+### 4.8 PR 8 の実装結果（#380）— GitLab の読み取りと、設計書からの差
+
+- **置き場所**: `src/lib/api/remote/gitlab-remote.ts`（`GitLabRemote`）。`createSyncRemote` が `getSyncTarget` の結果で GitHub 版・GitLab 版を振り分ける（`parseSyncUrl` が GitLab を認識するのは PR 12 なので、画面からはまだ到達しない。振り分けの配線は `remote/create-sync-remote.test.ts`）。実装した操作は `getRepoInfo`（`isEmpty` を足した）・`getHead`・`readTree`・`readBlob`・`readFileAtCommit`・`readFileAtHead`・`getCommitInfo`・`verifyHead`・`checkConnection`。`commitTree`・`initEmptyRepo` は PR 9（今は例外を投げる）。
+- **空の判定**: リポジトリの空は `empty_repo` だけ。`getHead` がブランチ 404 のとき、同じインスタンスで `getRepoInfo` を済ませていればその値を使い（リクエストは増えない）、無ければ `GET /projects/:id` を 1 回読む。`empty_repo: false` のブランチ 404 は失敗（E-1005）。ツリーの空は `path` なしのルートが 200 で 0 件のときだけ（`{ kind: 'empty' }`）。ツリー 404 は失敗。
+- **ツリー**: `ref=<コミット SHA>&recursive=true&per_page=100&pagination=keyset` で `Link` の `rel="next"` を最後まで追い、1 ページでも失敗したら全体を失敗にする。1,000 ページ（10 万エントリ）で `truncated`。中間の `tree` エントリも返る（GitHub と同じ）。`id` を `sha` に正規化した。
+- **接続テスト**: `GET /projects/:id`＋ツリー 1 回（`per_page=1`）。`GET /user` は呼ばない（偽リモートに `/user` の経路が無く、呼べば落ちる）。**設計書からの差（決めたこと）**: (a) `GET /projects/:id` の **401 を `stage: 'user'`** にして、既存の写像（E-3002 `github.invalidToken`）に乗せた。それ以外の失敗は `stage: 'repo'`（E-3005〜E-3008）。(b) 空のリポジトリはツリーの応答が未実測なので、ツリーの確認を省く。
+- **権限不足の 403**: 本文の `error` が `insufficient_granular_scope` のとき、失敗に `insufficientScope: true` を付ける（権限名は取り出さない）。接続テストでは `settings.gitlab.scopeMissing`（§3.4 の固定文言。E-3008）にする。`provider-wording.test.ts` の「増えたキー」に、この GitLab 専用キーを足した。**マニュアルへのリンクの表示は PR 12**（`gitlab-setup.md` の本文と、設定画面の出し分けと一緒）。Pull・Push・stale 判定で 403 を受けたときの文言は、今は GitHub と同じ（権限不足の固定文言への写像は、画面から GitLab が選べる PR 12 で、各段階の E コードごとに決める）。
+- **レート制限**: 429 のみ、いつも「約 60 秒」（`rateLimitInfo: { isRateLimited: true, remainingSeconds: 60 }`）。GitLab の 403 はレート制限にしない。**429 で待って 1 回だけ取り直す処理は PR 10**（まとめ取りと一緒）で、この PR では入れていない。
+- **stale 判定**: `getRepoInfo`・`getHead` の失敗が GitHub と同じ `RemoteFailure` の形で返るので、`fetchRemoteHeadSha` の写像（`headShaFailure`）をそのまま通る。`remote-parity.test.ts` が、401・403・404・5xx・429 を両形式で同じ形になることを固定した。`fetchRemoteHeadSha` 自体を GitLab の設定で通す結合は PR 12 以降。
+- **`readFileAtCommit`**: コミット SHA は使わず、tree の blob SHA で `blobs/:sha/raw` を読む（SHA 固定の取得）。`readFileAtHead`（pushCount 用）は、**設計書 §1.10 行 21（tree の metadata.json の `id` を raw blob で）とは違い**、`getRepoInfo`→`GET /repository/files/:path/raw?ref=<既定ブランチ>` の 2 リクエストにした（ツリー全件を読まずに済むため。ブランチ名での読み取りなので「同じコミットから読む規律」は保てない。pushCount は stale 編集の目安なので許容した。気になれば、先端のコミット SHA を `ref` にする形に変えられる）。
+- **型の整理（§4.5 の「PR 8 で整理するもの」）**: `ReadTreeOptions` の `route`・`emptyTree`・`knownTreeSha` を、目的を表す `purpose: 'pull' | 'push' | 'compare'` に置き換え、手順の選択を `GithubRemote` の中に閉じた。`InitEmptyRepoResult` の `treeSha` は、`GithubRemote` が内部に覚える形にして外した。GitHub の通信は変わらない（ゴールデン・特性化テスト無変更。変えたのは `github-remote.test.ts` のオプション名だけ）。`CommitTreePlan` に `baseEntries?`（H0 の tree）、`CommitTreeResult` の ok に `parentSha`（GitHub は `baseCommitSha`）を足した。`SyncRemote.id` は `'github' | 'gitlab'`。
+- **偽リモート**: `fake-remote/gitlab-wire.ts`（`GitLabWire`。読み取りだけ）。失敗のステータスと本文は実測（C3・C5・C15・C16・403 の本文）に合わせた。実測が無く形を決めた箇所は、401 の本文（`{"message":"401 Unauthorized"}`）と blob・ファイル 404 の本文（アプリは本文を読まない）。`remote-parity.test.ts` が `describe.each(['github','gitlab'])` で読み取りの 19 シナリオを両形式で流し、GitLab だけの規則（空の判定・ページ分割・上限・403・429・ヘッダ）を別ブロックで固定する。2 端末の通しシナリオ（`Device` 経由）の GitLab 版は、`parseSyncUrl` が GitLab を認識する PR 12 以降に流す。
+- **GitHub の挙動が変わる範囲**: なし（通信ゴールデン・既存の特性化テスト・単体テストは無変更で一致）。
+
 ### 4.1 偽リモート（test-matrix §5 との整合）
 
-- test-matrix §5 の 2 層構成（`FakeRemote`＋ワイヤ層）をそのまま採る。**実装は `src/lib/api/__tests__/fake-remote/`（#374。`GitHubWire` まで。使い方・既知の限界は test-matrix §5.4）。`GitLabWire` は PR 8 で、同じ `FakeRemote` の上に同じ形（`createXxxWire({ remote, repo })` → `{ fetch, calls }`）で足す。**GitLabWire は §1 の決定に合わせ、`POST /repository/commits` の `start_sha`・`force`・actions の検証（既存パスへの `create`・無いパスへの `update`/`delete` を拒否）、keyset のページ分割（`Link`）、`empty_repo`、アーカイブの zip、429 を持つ。失敗時のステータスと本文は PR 1 のプローブの実測値に合わせる（推測で作らない）。
+- test-matrix §5 の 2 層構成（`FakeRemote`＋ワイヤ層）をそのまま採る。**実装は `src/lib/api/__tests__/fake-remote/`（#374。使い方・既知の限界は test-matrix §5.4）。`GitLabWire` は PR 8（#380）で、同じ `FakeRemote` の上に同じ形で足した（読み取りだけ。Push の `POST /repository/commits` は PR 9。§4.8）。**GitLabWire は §1 の決定に合わせ、`POST /repository/commits` の `start_sha`・`force`・actions の検証（既存パスへの `create`・無いパスへの `update`/`delete` を拒否）、keyset のページ分割（`Link`）、`empty_repo`、アーカイブの zip、429 を持つ。失敗時のステータスと本文は PR 1 のプローブの実測値に合わせる（推測で作らない）。
 - 故障注入（`failNext`・`dropResponse`・`refReadLag`・`rateLimit`）は両方の形式で同じ意味にする。`dropResponse` は GitLab では「コミットは作られ応答だけ失われる」を再現する（E-3 の安全性の根拠をテストで固定する）。
 - 「H0 の tree ＋ actions ＝ GitHub が送る目標の tree」を、同じ入力で両ワイヤの結果のファイル集合が一致することで確かめる（1.2 の等価性のテスト）。
 
