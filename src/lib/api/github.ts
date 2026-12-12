@@ -1079,6 +1079,8 @@ export async function testGitHubConnection(settings: Settings): Promise<TestResu
       return fail('github.userFetchFailed', 'E-3004')
     }
     // リポジトリ参照確認
+    // トークンの権限不足（GitLab の 403 `insufficient_granular_scope`）は固定文言でマニュアルへ誘導する（権限名は出さない）
+    if (f.insufficientScope) return fail('settings.gitlab.scopeMissing', 'E-3008')
     if (f.httpStatus === 404) return fail('github.repoNotFound', 'E-3005')
     if (isRateLimitedFailure(f)) return rateLimited('E-3006')
     if (f.httpStatus === 401) return fail('github.noPermission', 'E-3007')

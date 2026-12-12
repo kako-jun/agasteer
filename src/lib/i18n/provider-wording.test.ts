@@ -59,6 +59,9 @@ const NEW_KEY_EXPECTED_GITHUB_OUTPUT: Record<string, string> = {
   'settings.github.openRepoTitle': 'Open repository on GitHub',
 }
 
+/** GitLab のときだけ使う新しいキー（#380。GitHub の画面には出ず、`{provider}` も持たない） */
+const GITLAB_ONLY_NEW_KEYS = ['settings.gitlab.scopeMissing']
+
 /**
  * 「GitHub」「github.com」を含むが `{provider}` にしないキー。理由つき。
  * ここに無い GitHub 入りの文言が増えたら下のテストが落ちる。
@@ -84,12 +87,12 @@ describe.each(['ja', 'en'] as const)('文言の差し込み（%s）', (lang) => 
     expect(Object.keys(base).filter((k) => !(k in now))).toEqual([])
   })
 
-  it('増えたキーは、直書きだった英語の 4 キーだけ', () => {
+  it('増えたキーは、直書きだった英語の 4 キーと、GitLab 専用の固定文言だけ', () => {
     expect(
       Object.keys(now)
         .filter((k) => !(k in base))
         .sort()
-    ).toEqual(Object.keys(NEW_KEY_EXPECTED_GITHUB_OUTPUT).sort())
+    ).toEqual([...Object.keys(NEW_KEY_EXPECTED_GITHUB_OUTPUT), ...GITLAB_ONLY_NEW_KEYS].sort())
   })
 
   it('`{provider}` を含むキーは、対象一覧と一致する（漏れ・余りがない）', () => {
@@ -165,7 +168,7 @@ describe('`_` を通した描画（実際の svelte-i18n）', () => {
       const diffs: string[] = []
       const compared = new Set<string>()
       for (const k of Object.keys(now)) {
-        const expected = NEW_KEY_EXPECTED_GITHUB_OUTPUT[k] ?? base[k]
+        const expected = NEW_KEY_EXPECTED_GITHUB_OUTPUT[k] ?? base[k] ?? now[k]
         // 他の差し込み記号（{count} など）を持つキーは値を渡して描画する
         const others = placeholders(now[k]).filter((p) => p !== 'provider')
         const values = Object.fromEntries(others.map((p) => [p, `<${p}>`]))

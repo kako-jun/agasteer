@@ -121,6 +121,9 @@
       "unsupportedHost": "対応している同期先は github.com です。",
       "credentialsInUrl": "URL に認証情報を含めないでください。トークンはトークン欄に入れてください。"
     },
+    "gitlab": {
+      "scopeMissing": "トークンの権限が足りません。マニュアルの「トークンの権限」を確認してください。"
+    },
     "github": {
       "title": "{provider}連携",
       "setupGuideTitle": "How to setup {provider}",
