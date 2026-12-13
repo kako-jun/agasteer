@@ -142,6 +142,77 @@ describe('RateLimitRetry', () => {
     expect(await caught).toBeInstanceOf(Error)
     expect(fn).toHaveBeenCalledTimes(1)
   })
+
+  it('待っている間に入った別の呼び出しを打ち切ると、その呼び出しだけが reject し（取得は 0 回）、待ちを始めた呼び出しは続く', async () => {
+    const s = manualSleep()
+    const retry = new RateLimitRetry(s.sleep)
+    const a = sequence(LIMITED, OK)
+    const pa = retry.run(a, new AbortController().signal)
+    await flush()
+    const ctrlB = new AbortController()
+    const b = sequence(OK)
+    const caughtB = retry.run(b, ctrlB.signal).catch((e) => e)
+    await flush()
+    ctrlB.abort()
+    expect(await caughtB).toBeInstanceOf(Error)
+    expect(b).not.toHaveBeenCalled()
+    s.release()
+    expect(await pa).toBe(OK)
+    expect(a).toHaveBeenCalledTimes(2)
+    expect(s.calls).toEqual([60_000])
+  })
+
+  it('待ちを始めた呼び出しを打ち切っても、ほかの呼び出し（signal なし）は巻き添えにならず、60 秒後に取り直す', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const retry = new RateLimitRetry(defaultSleep)
+    const ctrlA = new AbortController()
+    const a = sequence(LIMITED, OK)
+    const caughtA = retry.run(a, ctrlA.signal).catch((e) => e)
+    const b = sequence(LIMITED, OK)
+    let bDone = false
+    const pb = retry.run(b).then((r) => {
+      bDone = true
+      return r
+    })
+    await vi.advanceTimersByTimeAsync(10_000)
+    ctrlA.abort()
+    expect(await caughtA).toBeInstanceOf(Error)
+    expect(a).toHaveBeenCalledTimes(1)
+    // 打ち切りは待ちが終わったことにならない: 打ち切りのあとに始まる取得も、60 秒まで送らない
+    const c = sequence(OK)
+    const pc = retry.run(c)
+    await vi.advanceTimersByTimeAsync(49_999)
+    expect(bDone).toBe(false)
+    expect(b).toHaveBeenCalledTimes(1)
+    expect(c).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await pb).toBe(OK)
+    expect(await pc).toBe(OK)
+    expect(b).toHaveBeenCalledTimes(2)
+    expect(c).toHaveBeenCalledTimes(1)
+  })
+
+  it('取り直しの前に自分の signal が打ち切られていたら、取り直さずに投げる（待ちの前に送っていた取得）', async () => {
+    const s = manualSleep()
+    const retry = new RateLimitRetry(s.sleep)
+    let resolveSlow!: (r: ReadBlobResult) => void
+    let slowCalls = 0
+    const slow = vi.fn(() =>
+      ++slowCalls === 1
+        ? new Promise<ReadBlobResult>((r) => (resolveSlow = r))
+        : Promise.resolve(OK)
+    )
+    const ctrl = new AbortController()
+    const pSlow = retry.run(slow, ctrl.signal).catch((e) => e)
+    const pFast = retry.run(sequence(LIMITED, OK))
+    await flush()
+    s.release()
+    expect(await pFast).toBe(OK)
+    ctrl.abort()
+    resolveSlow(LIMITED)
+    expect(await pSlow).toBeInstanceOf(Error)
+    expect(slow).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('defaultSleep', () => {

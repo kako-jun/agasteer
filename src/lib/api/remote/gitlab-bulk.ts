@@ -91,6 +91,10 @@ function isRateLimitedResult(r: { kind: string }): boolean {
  * - 待っている間の 429・待っている間に始まる取得: 同じ待ちが終わるのを待ってから取り直す・送る
  * - 待ちが終わる前に送っていた取得の 429: 待たずに 1 回だけ取り直す（待ちの前の窓の分）
  * - 待ちが終わったあとに送った取得の 429: 取り直さない（レート制限の失敗のまま）
+ * - 打ち切り: 共有の待ちは `signal` に縛らず、いつも `waitMs` で終わる。呼び出しごとの `signal` は、その呼び出しの
+ *   待つ部分（`untilDone`）だけを打ち切る。打ち切った呼び出しだけが reject し、同じ待ちを共有するほかの呼び出しは
+ *   続く。打ち切りは待ちが終わったことにならない（ほかの呼び出しが 60 秒より早く取り直すことはない）。
+ *   取り直しの前に自分の `signal` が打ち切られていたら、取り直さずに投げる
  */
 export class RateLimitRetry {
   private wait: Promise<void> | null = null
@@ -115,13 +119,15 @@ export class RateLimitRetry {
     if (!isRateLimitedResult(first)) return first
     if (!this.started) {
       this.started = true
-      this.wait = this.sleep(this.waitMs, signal).finally(() => {
+      // 最初に 429 を受けた呼び出しの `signal` には縛らない（打ち切っても、ほかの呼び出しの待ちは 60 秒続く）
+      this.wait = this.sleep(this.waitMs).finally(() => {
         this.wait = null
         this.finished++
       })
     }
     if (this.wait) await untilDone(this.wait, signal)
     else if (sentAfter === this.finished) return first
+    if (signal?.aborted) throw abortError(signal)
     return fn()
   }
 }
