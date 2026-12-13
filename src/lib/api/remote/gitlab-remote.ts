@@ -83,8 +83,10 @@ export class GitLabRemote implements SyncRemote {
 
   /**
    * プロジェクトのパスかトークンが空なら作らない（例外。#384）。空のまま作ると、プロジェクトの一覧の URL
-   * （`/projects/`）を空の `PRIVATE-TOKEN` で叩いてしまう。通常の経路は設定の検査（`validateSyncSettings`）が
-   * 先に止めるので来ない。来たときは、呼び出し側の今の例外の扱い（通信の例外と同じ）に乗る
+   * （`/projects/`）を空の `PRIVATE-TOKEN` で叩いてしまう。同期の経路では、窓口を作る前に設定の検査
+   * （`validateSyncSettings`。`validateGitHubSettings` もこれを呼ぶ）が空の設定を止めるので、実際には投げない。
+   * もし投げると、Push・Pull・アーカイブのまとめ取り・スナップショットは検査のあと try の外で窓口を作るので、
+   * 例外はそのまま呼び出し元へ上がる。try の中で作るもの（先端の SHA の取得・接続テストなど）では、通信の例外と同じ扱いになる
    */
   constructor(
     private readonly settings: { projectPath: string; token: string },
