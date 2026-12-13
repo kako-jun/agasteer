@@ -64,6 +64,14 @@ interface ProjectInfo {
 
 type ProjectResult = { kind: 'ok'; info: ProjectInfo } | { kind: 'failed'; failure: RemoteFailure }
 
+/** GitLab の設定（プロジェクトのパス・トークン）が空のまま窓口を作ろうとした（通信はしていない） */
+export class GitLabSettingsError extends Error {
+  constructor(message: string) {
+    super(`GitLab settings are incomplete: ${message}`)
+    this.name = 'GitLabSettingsError'
+  }
+}
+
 export class GitLabRemote implements SyncRemote {
   readonly id = 'gitlab' as const
   /** この操作の間は同じプロジェクト情報を使う（Push も Pull も最初にこの応答を読むので、リクエストを増やさない） */
@@ -73,10 +81,17 @@ export class GitLabRemote implements SyncRemote {
   /** メディアの操作（#383。同じプロジェクトの namespace の `{project}-media`。手順は `gitlab-media.ts`） */
   readonly media: MediaRemote
 
+  /**
+   * プロジェクトのパスかトークンが空なら作らない（例外。#384）。空のまま作ると、プロジェクトの一覧の URL
+   * （`/projects/`）を空の `PRIVATE-TOKEN` で叩いてしまう。通常の経路は設定の検査（`validateSyncSettings`）が
+   * 先に止めるので来ない。来たときは、呼び出し側の今の例外の扱い（通信の例外と同じ）に乗る
+   */
   constructor(
     private readonly settings: { projectPath: string; token: string },
     deps: { sleep?: Sleep } = {}
   ) {
+    if (!settings.projectPath) throw new GitLabSettingsError('project path is empty')
+    if (!settings.token) throw new GitLabSettingsError('token is empty')
     this.bodyRetry = new RateLimitRetry(deps.sleep ?? defaultSleep)
     this.media = new GitLabMedia(settings.projectPath, settings.token)
   }
@@ -356,7 +371,10 @@ async function commitIdOf(res: Response): Promise<string | null> {
   }
 }
 
-/** 設定から GitLab 版を作る。GitLab と認識できない設定では null */
+/**
+ * GitLab と認識できたときだけ GitLab 版を作る（それ以外は null＝GitHub 版）。GitLab と認識できても、
+ * プロジェクトのパスかトークンが空なら `GitLabSettingsError` を投げ、通信しない（#384）
+ */
 export function createGitLabRemote(
   settings: Pick<Settings, 'repoName'> & Partial<Pick<Settings, 'token' | 'gitlabToken'>>
 ): GitLabRemote | null {
