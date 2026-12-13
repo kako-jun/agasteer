@@ -468,7 +468,7 @@ IndexedDBは**リポジトリ単位のDB**、**共有DB**、**metadata DB**の3�
 
 ### メディアリポジトリ（#242）
 
-メディア添付は notes リポとは**別のプライベートリポ** `{owner}/{repoName}-media` に保存する（`src/lib/api/media.ts`。同期先への通信は `src/lib/api/remote/` の `MediaRemote` 経由。#383）。Push/Pull フローとは独立したサブシステム。GitLab は同じ namespace の private プロジェクト `{project}-media` に保存する（下の「GitLab」。#383 PR 11b）。
+メディア添付は notes リポとは**別のプライベートリポ** `{owner}/{repoName}-media` に保存する（`src/lib/api/media.ts`。本体は `src/lib/api/media/` の `config.ts`・`upload.ts`・`fetch-cache.ts` に分け、`media.ts` は入口として再公開する。#417。同期先への通信は `src/lib/api/remote/` の `MediaRemote` 経由。#383）。Push/Pull フローとは独立したサブシステム。GitLab は同じ namespace の private プロジェクト `{project}-media` に保存する（下の「GitLab」。#383 PR 11b）。
 
 - **lazy 作成**: 初回アップロード時に `ensureMediaRepo()` が存在確認し、404 なら `POST /user/repos`（`private: true`, `auto_init: true`）で作成
 - **ファイル名**: `{YYYYMMDD}-{hash8}-{sanitized名}.{ext}`（リポルート直下）。hash8 は内容 SHA-256 の先頭8桁で、同名＝同内容として dedup する

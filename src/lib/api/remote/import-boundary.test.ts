@@ -73,9 +73,23 @@ describe('同期先の低水準の部品は api/remote/ の外から import し�
     const mediaUpper = files
       .map(toRel)
       .filter((rel) => /^lib\/api\/media(\.ts|-library\.ts|\/)/.test(rel))
-    expect(mediaUpper).toContain('lib/api/media.ts')
-    // import 先の正規化が効いている（窓口の import を拾えている）ことを先に確かめる
-    expect(importTargets(join(SRC, 'lib/api/media.ts'))).toContain('lib/api/remote/media-remote')
+    // 入口 `media.ts` と、役割ごとに分けた本体（#417）がすべて検査の対象に入っている
+    expect(mediaUpper).toEqual(
+      expect.arrayContaining([
+        'lib/api/media.ts',
+        'lib/api/media/config.ts',
+        'lib/api/media/upload.ts',
+        'lib/api/media/fetch-cache.ts',
+      ])
+    )
+    // import 先の正規化が効いている（窓口の import を拾えている）ことを先に確かめる。
+    // 窓口を呼ぶのは分けた本体（確保・アップロードと、取得）
+    expect(importTargets(join(SRC, 'lib/api/media/upload.ts'))).toContain(
+      'lib/api/remote/media-remote'
+    )
+    expect(importTargets(join(SRC, 'lib/api/media/fetch-cache.ts'))).toContain(
+      'lib/api/remote/media-remote'
+    )
     const forbidden = [
       /^lib\/api\/hosting(\/|$)/,
       /^lib\/api\/github(\/|\.ts$|$)/,
