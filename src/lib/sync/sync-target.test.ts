@@ -173,6 +173,14 @@ describe('parseSyncUrl: GitLab（PR 12 から認識する。解釈そのもの�
   it.each(rejected)('拒否: %s', (_label, input, error) => {
     expect(parse(input)).toEqual(err(error))
   })
+
+  // 本番の既定（parseSyncUrl）でも、表の全行が同じ結果になる（切替の配線の取り違えがない）
+  it.each(cases)('既定の parseSyncUrl でも同じ: %s', (_label, input, expected) => {
+    expect(parseSyncUrl(input)).toEqual(expected)
+  })
+  it.each(rejected)('既定の parseSyncUrl でも同じ拒否: %s', (_label, input, error) => {
+    expect(parseSyncUrl(input)).toEqual(err(error))
+  })
 })
 
 describe('getSyncTarget・保存キー', () => {
@@ -249,6 +257,25 @@ describe('getSyncTarget・保存キー', () => {
     expect(t.provider).toBe('gitlab')
     expect(t.key).toBe('gitlab.com~g~p')
     expect(t.repoName).toBe('g/p')
+  })
+
+  /**
+   * 方針（#384）: PR 12a より前に保存されていた gitlab.com の URL は、未対応のホスト（認識できない値）として
+   * 生の値をキーにしていた。PR 12a から GitLab と認識し、キーは gitlab.com~… に変わる。手元のデータの
+   * 移し替えはしない（PR 6a 以降の画面は未対応の値を設定に書かず、それより前に書けたとしても同期できない値で、
+   * リモートのデータは無い。新しいキーで Pull し直せば揃う）
+   */
+  it('以前に保存されていた gitlab.com の URL は、保存キーが生の値から gitlab.com~… に変わる（移し替えはしない）', () => {
+    const value = 'https://gitlab.com/g/p'
+    // 以前の解釈（GitLab を認識しない）では未対応のホスト
+    expect(parseSyncUrlWith(value, false)).toEqual(err('unsupportedHost'))
+    // 未対応のホストの値のキーは生の値（以前の gitlab.com の URL も同じ扱いだった）
+    expect(getSyncTarget(settings('https://gitlab.example.com/g/p')).key).toBe(
+      'https://gitlab.example.com/g/p'
+    )
+    // 今は GitLab のキー
+    expect(getSyncTarget(settings(value)).key).toBe('gitlab.com~g~p')
+    expect(getSyncTarget(settings(value)).key).not.toBe(value)
   })
 })
 

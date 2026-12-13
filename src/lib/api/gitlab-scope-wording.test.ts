@@ -229,3 +229,42 @@ describe('GitLab だけの失敗のトーストの文面（本物の ja.json・e
     }
   )
 })
+
+describe('GitHub の 403 には権限不足の印を付けない（GitLab だけの印）', () => {
+  const githubSettings = { repoName: 'https://github.com/o/r', token: 'ghp_x' } as Settings
+  /** GitLab の権限不足と同じ本文の 403 を、どの GitHub の API にも返す */
+  function stubGitHub403() {
+    const body = JSON.stringify({
+      error: 'insufficient_granular_scope',
+      error_description: 'Access denied',
+      message: 'insufficient_granular_scope',
+    })
+    const fn = vi.fn(
+      async () =>
+        new Response(body, { status: 403, headers: { 'Content-Type': 'application/json' } })
+    )
+    vi.stubGlobal('fetch', fn)
+    return fn
+  }
+
+  it('Pull: 本文が insufficient_granular_scope でも scopeMissing にしない', async () => {
+    const fn = stubGitHub403()
+    const r = await pullFromGitHub(githubSettings)
+    expect(r.success).toBe(false)
+    expect(r.message).not.toBe('settings.gitlab.scopeMissing')
+    expect(r.errorCode).toBe('E-2004')
+    expect(fn.mock.calls.every((c) => String(c[0]).startsWith('https://api.github.com/'))).toBe(
+      true
+    )
+  })
+
+  it('stale 判定: 印（insufficientScope）は付かず、中止の文言も今までどおり', async () => {
+    stubGitHub403()
+    const head = await fetchRemoteHeadSha(githubSettings)
+    expect(head).toMatchObject({ status: 'auth_error', httpStatus: 403 })
+    expect(head).not.toHaveProperty('insufficientScope')
+    expect(describeStaleCheckFailure(head, githubSettings).messageKey).not.toBe(
+      'settings.gitlab.scopeMissing'
+    )
+  })
+})
