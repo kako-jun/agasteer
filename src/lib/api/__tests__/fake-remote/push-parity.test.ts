@@ -1,0 +1,708 @@
+// @vitest-environment jsdom
+/**
+ * Push の両形式パリティ（#381 / #360 PR 9）。
+ *
+ * 同じ偽リモート（`FakeRemote`）の上に、GitHub 形式（`GitHubWire`）と GitLab 形式（`GitLabWire`）を載せ、
+ * 同じ手元の状態を `pushAllWithTreeAPI` で順に Push して、できあがるファイルの集合（パスと blob SHA）が
+ * 両形式で同じになることを固定する（設計書 §1.2「H0 の tree ＋ actions ＝ GitHub が送る目標の tree」の等価性。§4.1）。
+ * 後半は、同時 Push の窓（読み直し・`last_commit_id`・親の確認）、応答が失われた場合（E-3）、失敗の E コードを固定する。
+ *
+ * GitLab の URL を `parseSyncUrl` が認識するのは PR 12 なので、ここでは同期先の判別（`getSyncTarget`・
+ * `validateSyncSettings`）だけを GitLab を認識する版（`parseSyncUrlWith(value, true)`）に差し替える。
+ * GitHub の設定の判別は元の関数のまま。2 端末の通しシナリオ（`Device` 経由）の GitLab 版は PR 12 以降。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../../sync/sync-target', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../../../sync/sync-target')>()
+  type Source = Parameters<typeof m.getSyncTarget>[0]
+  const getSyncTarget = (s: Source): ReturnType<typeof m.getSyncTarget> => {
+    const parsed = m.parseSyncUrlWith(s.repoName ?? '', true)
+    if (!('error' in parsed) && parsed.provider === 'gitlab') {
+      return {
+        provider: 'gitlab',
+        host: parsed.host,
+        token: s.gitlabToken ?? '',
+        repoName: parsed.path,
+        key: m.repoKeyOf(parsed.provider, parsed.host, parsed.path),
+      }
+    }
+    return m.getSyncTarget(s)
+  }
+  const validateSyncSettings = (s: Source) => {
+    const t = getSyncTarget(s)
+    if (t.provider === 'gitlab') {
+      return t.token ? { valid: true } : { valid: false, errorKey: 'github.tokenNotSet' }
+    }
+    return m.validateSyncSettings(s)
+  }
+  return { ...m, getSyncTarget, validateSyncSettings }
+})
+// ref 検証（記録専用・GitLab 版は PR 12）は通信を増やすので止め、呼ばれたかだけ見る
+const refVerify = vi.hoisted(() => ({ fn: vi.fn(async () => {}) }))
+vi.mock('../../../diagnostics/ref-verify', () => ({ recordRefVerification: refVerify.fn }))
+const diag = vi.hoisted(() => ({ fn: vi.fn() }))
+vi.mock('../../../diagnostics/record', () => ({ recordDiag: diag.fn }))
+
+import type { Leaf, Note, Settings } from '../../../types'
+import { pushAllWithTreeAPI } from '../../github'
+import { buildPath } from '../../github/paths'
+import { FakeRemote, type RemoteOp } from './fake-remote'
+import { createGitHubWire } from './github-wire'
+import { createGitLabWire } from './gitlab-wire'
+
+const TOKEN = 'tok'
+const T0 = Date.UTC(2026, 0, 1)
+
+type Kind = 'github' | 'gitlab'
+
+interface Env {
+  kind: Kind
+  fake: FakeRemote
+  settings: Settings
+  calls: { method: string; url: string; body?: unknown; status: number | null }[]
+}
+
+function makeEnv(kind: Kind): Env {
+  const fake = new FakeRemote({ now: () => T0, tokens: [TOKEN] })
+  if (kind === 'github') {
+    const wire = createGitHubWire({ remote: fake, repo: 'owner/repo' })
+    vi.stubGlobal('fetch', wire.fetch)
+    return {
+      kind,
+      fake,
+      settings: { repoName: 'owner/repo', token: TOKEN } as Settings,
+      calls: wire.calls,
+    }
+  }
+  const wire = createGitLabWire({ remote: fake, project: 'group/sub/project' })
+  vi.stubGlobal('fetch', wire.fetch)
+  return {
+    kind,
+    fake,
+    settings: {
+      repoName: 'https://gitlab.com/group/sub/project',
+      token: '',
+      gitlabToken: TOKEN,
+    } as Settings,
+    calls: wire.calls,
+  }
+}
+
+/** 着地の操作（GitHub は先端の更新、GitLab は Commits API） */
+const landingOp = (kind: Kind): RemoteOp => (kind === 'github' ? 'updateRef' : 'commitActions')
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  refVerify.fn.mockClear()
+  diag.fn.mockClear()
+})
+
+// ---------------------------------------------------------------------------
+// 手元の状態を組み立てる部品
+// ---------------------------------------------------------------------------
+
+interface LocalState {
+  notes: Note[]
+  leaves: Leaf[]
+  archiveNotes?: Note[]
+  archiveLeaves?: Leaf[]
+  isArchiveLoaded?: boolean
+}
+
+const id = (s: string) => `00000000-0000-4000-8000-${s.padStart(12, '0')}` as Note['id']
+const note = (key: string, name: string, parent?: string, order = 0): Note => ({
+  id: id(key),
+  name,
+  ...(parent ? { parentId: id(parent) } : {}),
+  order,
+})
+const leaf = (key: string, noteKey: string, title: string, content: string, order = 0): Leaf => ({
+  id: id(key),
+  title,
+  noteId: id(noteKey),
+  content,
+  updatedAt: T0,
+  order,
+})
+
+async function push(env: Env, state: LocalState) {
+  return pushAllWithTreeAPI({
+    leaves: state.leaves,
+    notes: state.notes,
+    settings: env.settings,
+    archiveLeaves: state.archiveLeaves,
+    archiveNotes: state.archiveNotes,
+    isArchiveLoaded: state.isArchiveLoaded ?? false,
+  })
+}
+
+/** 先端のファイル集合（path → blob SHA） */
+function fileSet(fake: FakeRemote): Record<string, string> {
+  return Object.fromEntries([...fake.files()].map(([p, f]) => [p, f.sha]))
+}
+
+/** 同じ手順を両形式で流し、各手順のあとのファイル集合を返す */
+async function runBoth(
+  steps: (LocalState | ((fake: FakeRemote) => void))[]
+): Promise<Record<Kind, Record<string, string>[]>> {
+  const out = { github: [], gitlab: [] } as Record<Kind, Record<string, string>[]>
+  for (const kind of ['github', 'gitlab'] as const) {
+    const env = makeEnv(kind)
+    for (const step of steps) {
+      if (typeof step === 'function') step(env.fake)
+      else {
+        const r = await push(env, step)
+        expect(r.success, `${kind}: ${r.message} ${r.errorCode ?? ''}`).toBe(true)
+      }
+      out[kind].push(fileSet(env.fake))
+    }
+    vi.unstubAllGlobals()
+  }
+  return out
+}
+
+const N1 = note('1', 'Work')
+const N2 = note('2', 'Home', undefined, 1)
+const base: LocalState = {
+  notes: [N1, N2],
+  leaves: [leaf('11', '1', 'todo', '# todo\n- a\n'), leaf('12', '2', 'memo', 'hello\n')],
+}
+
+// ---------------------------------------------------------------------------
+// 1. ファイルの集合が両形式で同じになる
+// ---------------------------------------------------------------------------
+
+describe('Push のファイル集合のパリティ（GitHub 形式 ＝ GitLab 形式）', () => {
+  it('空のリポジトリへの最初の Push（ルートの .gitkeep を含む）', async () => {
+    const r = await runBoth([base])
+    expect(r.gitlab).toEqual(r.github)
+    const files = r.gitlab[0]
+    expect(files['.gitkeep']).toBe('e69de29bb2d1d6434b8b29ae775ad8c2e48c5391')
+    expect(Object.keys(files)).toEqual(
+      expect.arrayContaining([
+        '.agasteer/notes/.gitkeep',
+        '.agasteer/notes/Work/.gitkeep',
+        '.agasteer/notes/Work/todo.md',
+        '.agasteer/notes/Home/memo.md',
+        '.agasteer/notes/metadata.json',
+      ])
+    )
+  })
+
+  it('リーフの追加・更新・削除', async () => {
+    const next: LocalState = {
+      notes: base.notes,
+      leaves: [
+        leaf('11', '1', 'todo', '# todo\n- a\n- b\n'),
+        leaf('13', '2', 'new', '新しい\n', 1),
+      ],
+    }
+    const r = await runBoth([base, next])
+    expect(r.gitlab).toEqual(r.github)
+    expect(r.gitlab[1]['.agasteer/notes/Home/memo.md']).toBeUndefined()
+    expect(r.gitlab[1]['.agasteer/notes/Home/new.md']).toBeDefined()
+  })
+
+  it('リーフとノートのリネーム', async () => {
+    const next: LocalState = {
+      notes: [note('1', 'Office'), N2],
+      leaves: [leaf('11', '1', 'tasks', '# todo\n- a\n'), leaf('12', '2', 'memo', 'hello\n')],
+    }
+    const r = await runBoth([base, next])
+    expect(r.gitlab).toEqual(r.github)
+    expect(Object.keys(r.gitlab[1]).some((p) => p.includes('/Work/'))).toBe(false)
+  })
+
+  it('ファイル ↔ ディレクトリの入れ替え（リーフ sub.md と子ノート sub.md）を両方向に', async () => {
+    const asFile: LocalState = {
+      notes: [N1],
+      leaves: [leaf('11', '1', 'sub', 'leaf body\n')],
+    }
+    const asDir: LocalState = {
+      notes: [N1, note('3', 'sub.md', '1')],
+      leaves: [leaf('31', '3', 'x', 'inside\n')],
+    }
+    const r = await runBoth([asFile, asDir, asFile])
+    expect(r.gitlab).toEqual(r.github)
+    expect(r.gitlab[1]['.agasteer/notes/Work/sub.md/x.md']).toBeDefined()
+    expect(r.gitlab[1]['.agasteer/notes/Work/sub.md']).toBeUndefined()
+    expect(r.gitlab[2]['.agasteer/notes/Work/sub.md']).toBeDefined()
+  })
+
+  it('大文字小文字だけのリネーム（Memo → memo）', async () => {
+    const upper: LocalState = { notes: [N1], leaves: [leaf('11', '1', 'Memo', 'm\n')] }
+    const lower: LocalState = { notes: [N1], leaves: [leaf('11', '1', 'memo', 'm\n')] }
+    const r = await runBoth([upper, lower])
+    expect(r.gitlab).toEqual(r.github)
+    expect(r.gitlab[1]['.agasteer/notes/Work/memo.md']).toBeDefined()
+    expect(r.gitlab[1]['.agasteer/notes/Work/Memo.md']).toBeUndefined()
+  })
+
+  it('アーカイブ: ロード済みなら作り直し、未ロードなら触らない', async () => {
+    const withArchive: LocalState = {
+      ...base,
+      archiveNotes: [note('9', 'Old')],
+      archiveLeaves: [leaf('91', '9', 'past', 'archived\n')],
+      isArchiveLoaded: true,
+    }
+    const archiveChanged: LocalState = {
+      ...base,
+      archiveNotes: [note('9', 'Old')],
+      archiveLeaves: [leaf('92', '9', 'later', 'archived 2\n')],
+      isArchiveLoaded: true,
+    }
+    const notLoaded: LocalState = {
+      notes: base.notes,
+      leaves: [...base.leaves, leaf('14', '1', 'more', 'm\n', 1)],
+      isArchiveLoaded: false,
+    }
+    const r = await runBoth([withArchive, archiveChanged, notLoaded])
+    expect(r.gitlab).toEqual(r.github)
+    const archiveOf = (files: Record<string, string>) =>
+      Object.fromEntries(Object.entries(files).filter(([p]) => p.startsWith('.agasteer/archive/')))
+    expect(archiveOf(r.gitlab[1])['.agasteer/archive/Old/later.md']).toBeDefined()
+    expect(archiveOf(r.gitlab[1])['.agasteer/archive/Old/past.md']).toBeUndefined()
+    // 未ロードの Push はアーカイブを 1 つも変えない
+    expect(archiveOf(r.gitlab[2])).toEqual(archiveOf(r.gitlab[1]))
+  })
+
+  it('.agasteer/ の外のファイルは保持する', async () => {
+    const next: LocalState = { notes: base.notes, leaves: [base.leaves[0]] }
+    const r = await runBoth([
+      base,
+      (fake) => {
+        fake.putFile('README.md', new TextEncoder().encode('# readme\n'), 'outside')
+        fake.putFile('.agasteer/config.json', new TextEncoder().encode('{}'), 'outside')
+      },
+      next,
+    ])
+    expect(r.gitlab).toEqual(r.github)
+    expect(r.gitlab[2]['README.md']).toBe(r.gitlab[1]['README.md'])
+    expect(r.gitlab[2]['.agasteer/config.json']).toBe(r.gitlab[1]['.agasteer/config.json'])
+  })
+
+  it('名前が「..」のノート・リーフも .agasteer/notes/ の中に置かれる（#372 の置き換え。C10）', async () => {
+    const dots: LocalState = {
+      notes: [note('5', '..'), note('6', '.', '5')],
+      leaves: [leaf('51', '5', '..', 'dots\n'), leaf('61', '6', '.', 'dot\n')],
+    }
+    const r = await runBoth([dots])
+    expect(r.gitlab).toEqual(r.github)
+    const paths = Object.keys(r.gitlab[0])
+    expect(paths).toContain(buildPath(dots.leaves[0], dots.notes))
+    expect(paths).toContain('.agasteer/notes/--/--.md')
+    expect(paths).toContain('.agasteer/notes/--/-/-.md')
+    for (const p of paths.filter((p) => p !== '.gitkeep')) {
+      expect(p.startsWith('.agasteer/notes/')).toBe(true)
+      expect(p.split('/').some((s) => s === '.' || s === '..')).toBe(false)
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 2. 両形式で同じ結果になるもの（変更ゼロ・応答が失われた場合・同時 Push の負け）
+// ---------------------------------------------------------------------------
+
+describe.each(['github', 'gitlab'] as const)('Push の結果（%s 形式）', (kind) => {
+  let env: Env
+  beforeEach(() => {
+    env = makeEnv(kind)
+  })
+
+  it('変更ゼロの Push はコミットを作らず、先端を返す', async () => {
+    expect((await push(env, base)).success).toBe(true)
+    const head = env.fake.headOf()
+    const history = env.fake.history().length
+    const r = await push(env, base)
+    expect(r).toMatchObject({ success: true, message: 'github.noChanges', commitSha: head })
+    expect(env.fake.history()).toHaveLength(history)
+  })
+
+  it('成功した Push は親が開始時の先端で、ref 検証を呼ぶ', async () => {
+    await push(env, base)
+    const h0 = env.fake.headOf()
+    refVerify.fn.mockClear()
+    const r = await push(env, { notes: base.notes, leaves: [base.leaves[0]] })
+    expect(r).toMatchObject({ success: true, message: 'github.pushOk', parentSha: h0 })
+    expect(r.commitSha).toBe(env.fake.headOf())
+    expect(env.fake.getCommit(r.commitSha!).parents).toEqual([h0])
+    expect(refVerify.fn).toHaveBeenCalledTimes(1)
+  })
+
+  it('着地の応答が失われた（E-3）: 失敗（E-1017）になるが、リモートには自分の内容が載り、次の Push は変更ゼロ', async () => {
+    await push(env, base)
+    const h0 = env.fake.headOf()
+    const next: LocalState = { notes: base.notes, leaves: [leaf('11', '1', 'todo', 'changed\n')] }
+    env.fake.dropResponse(landingOp(kind), 'reject')
+    const r = await push(env, next)
+    expect(r).toMatchObject({ success: false, errorCode: 'E-1017' })
+    // コミットは適用済み: 先端は H0 の子で、内容は自分の Push のもの（次の stale 判定で先端 ≠ 手元の基準になる）
+    const head = env.fake.headOf()!
+    expect(head).not.toBe(h0)
+    expect(env.fake.getCommit(head).parents).toEqual([h0])
+    expect(env.fake.fileText('.agasteer/notes/Work/todo.md')).toBe('changed\n')
+    // 送り直しても同じ内容なので変更ゼロ（比較でリモートと手元が同じ内容になり自動で解決する経路。C05・C06）
+    const again = await push(env, next)
+    expect(again).toMatchObject({ success: true, message: 'github.noChanges', commitSha: head })
+  })
+
+  it('読んだあとに他端末の Push が着地したら raced（E-1016）で、他端末のコミットを消さない', async () => {
+    await push(env, base)
+    const h0 = env.fake.headOf()!
+    const other = { ...fileSet(env.fake) }
+    // 他端末: metadata.json と同じリーフを書き換えた Push（GitHub は tree の作成、GitLab は送信直前の読み直しの前に着地）
+    let n = 0
+    const op: RemoteOp = kind === 'github' ? 'createTree' : 'getRef'
+    env.fake.onBefore(op, () => {
+      if (kind === 'gitlab' && ++n !== 2) return
+      if (env.fake.headOf() !== h0) return
+      env.fake.seed([
+        {
+          ...Object.fromEntries(Object.keys(other).map((p) => [p, env.fake.fileText(p) ?? ''])),
+          '.agasteer/notes/Work/todo.md': 'from the other device\n',
+          '.agasteer/notes/metadata.json': '{"version":1,"notes":{},"leaves":{},"pushCount":9}',
+        },
+      ])
+    })
+    const otherHead = () => env.fake.headOf()
+    const r = await push(env, { notes: base.notes, leaves: [leaf('11', '1', 'todo', 'mine\n')] })
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.pushRaced',
+      errorCode: 'E-1016',
+      raced: true,
+      parentSha: h0,
+    })
+    expect(otherHead()).not.toBe(h0)
+    expect(env.fake.fileText('.agasteer/notes/Work/todo.md')).toBe('from the other device\n')
+    expect(refVerify.fn).toHaveBeenCalledTimes(1) // 最初の Push のぶんだけ
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 3. GitLab だけの規則（送信の形・読み直し・last_commit_id・親の確認・失敗の写像）
+// ---------------------------------------------------------------------------
+
+describe('GitLab の Push だけの規則', () => {
+  let env: Env
+  beforeEach(() => {
+    env = makeEnv('gitlab')
+  })
+  const P = 'https://gitlab.com/api/v4/projects/group%2Fsub%2Fproject'
+  const commitsCalls = () => env.calls.filter((c) => c.method === 'POST')
+
+  it('空のリポジトリ: 初期コミットを作らず、ルートの .gitkeep を含む 1 コミット（親なし）', async () => {
+    const r = await push(env, base)
+    expect(r.success).toBe(true)
+    expect(env.fake.history()).toHaveLength(1)
+    expect(env.fake.getCommit(env.fake.headOf()!).parents).toEqual([])
+    expect(r.parentSha).toBeUndefined()
+    // 読むのはプロジェクト・ブランチ（404 → 空）・送る直前の読み直しだけ。tree は読まない。
+    // ブランチ 404 のたびにプロジェクトを読み直す（手元の「空」は信用しない。他端末の最初の Push を見落とさない。§4.8）
+    expect(env.calls.map((c) => `${c.method} ${c.url.replace(P, '')}`)).toEqual([
+      'GET ',
+      'GET /repository/branches/main',
+      'GET ',
+      'GET /repository/branches/main',
+      'GET ',
+      'POST /repository/commits',
+    ])
+  })
+
+  it('空のリポジトリ: 送る直前に他端末の最初の Push が着地していたら、送らずに raced', async () => {
+    let n = 0
+    env.fake.onBefore('getRef', () => {
+      if (++n === 2) env.fake.seed([{ '.agasteer/notes/x.md': 'other\n' }])
+    })
+    const r = await push(env, base)
+    expect(r).toMatchObject({ success: false, errorCode: 'E-1016', raced: true })
+    expect(r.parentSha).toBeUndefined()
+    expect(commitsCalls()).toHaveLength(0)
+    expect(Object.keys(fileSet(env.fake))).toEqual(['.agasteer/notes/x.md'])
+  })
+
+  it('送る形: branch・commit_message・actions だけ（force・start_sha・作者なし）。metadata.json の update にだけ last_commit_id', async () => {
+    await push(env, base)
+    const h0 = env.fake.headOf()!
+    env.calls.length = 0
+    await push(env, {
+      notes: base.notes,
+      leaves: [leaf('11', '1', 'todo', 'v2\n'), leaf('15', '2', 'added', 'a\n', 2)],
+    })
+    const [post] = commitsCalls()
+    const body = post.body as { branch: string; commit_message: string; actions: any[] }
+    expect(Object.keys(body).sort()).toEqual(['actions', 'branch', 'commit_message'])
+    expect(body.branch).toBe('main')
+    expect(body.commit_message).toBe('Agasteer pushed notes')
+    expect(body.actions.map((a) => `${a.action} ${a.file_path}`)).toEqual([
+      'delete .agasteer/notes/Home/memo.md',
+      'update .agasteer/notes/Work/todo.md',
+      'update .agasteer/notes/metadata.json',
+      'create .agasteer/notes/Home/added.md',
+    ])
+    const withGuard = body.actions.filter((a) => 'last_commit_id' in a)
+    expect(withGuard).toEqual([
+      expect.objectContaining({
+        file_path: '.agasteer/notes/metadata.json',
+        last_commit_id: h0,
+      }),
+    ])
+    // last_commit_id は H0 を ref に読む（ブランチ名でなく）
+    const meta = env.calls.find((c) => c.url.includes('/repository/files/'))!
+    expect(meta.url).toBe(`${P}/repository/files/.agasteer%2Fnotes%2Fmetadata.json?ref=${h0}`)
+  })
+
+  it('送る直前の読み直しで先端が動いていたら、送らずに raced（headMoved）', async () => {
+    await push(env, base)
+    const h0 = env.fake.headOf()
+    let n = 0
+    env.fake.onBefore('getRef', () => {
+      if (++n === 2) env.fake.putFile('README.md', new TextEncoder().encode('x'), 'other')
+    })
+    env.calls.length = 0
+    const r = await push(env, { notes: base.notes, leaves: [base.leaves[0]] })
+    expect(r).toMatchObject({ success: false, errorCode: 'E-1016', raced: true, parentSha: h0 })
+    expect(r.httpStatus).toBeUndefined()
+    expect(commitsCalls()).toHaveLength(0)
+    expect(env.fake.opCounts.get('commitActions')).toBe(1) // 最初の Push のぶんだけ
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', { reason: 'head-moved' })
+  })
+
+  it('読み直しから送信までに他端末の Push が着地（metadata.json を更新）→ 400 file-changed → raced。他端末の編集を上書きしない', async () => {
+    await push(env, base)
+    const h0 = env.fake.headOf()!
+    env.fake.onBefore('commitActions', () => {
+      if (env.fake.headOf() !== h0) return
+      env.fake.seed([
+        {
+          ...Object.fromEntries(
+            [...env.fake.files()].map(([p]) => [p, env.fake.fileText(p) ?? ''])
+          ),
+          '.agasteer/notes/Work/todo.md': 'from the other device\n',
+          '.agasteer/notes/metadata.json': '{"version":1,"notes":{},"leaves":{},"pushCount":9}',
+        },
+      ])
+    })
+    const r = await push(env, { notes: base.notes, leaves: [leaf('11', '1', 'todo', 'mine\n')] })
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.pushRaced',
+      errorCode: 'E-1016',
+      httpStatus: 400,
+      raced: true,
+      parentSha: h0,
+    })
+    expect(env.fake.fileText('.agasteer/notes/Work/todo.md')).toBe('from the other device\n')
+    expect(commitsCalls()[commitsCalls().length - 1].status).toBe(400)
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', {
+      httpStatus: 400,
+      reason: 'file-changed',
+    })
+  })
+
+  it('読み直しから送信までに、metadata.json を触らないコミットが着地 → 201 でも親が H0 でないので成功扱いにしない（raced）', async () => {
+    await push(env, base)
+    const h0 = env.fake.headOf()!
+    env.fake.onBefore('commitActions', () => {
+      if (env.fake.headOf() === h0) {
+        env.fake.putFile('README.md', new TextEncoder().encode('web edit\n'), 'web')
+      }
+    })
+    const r = await push(env, { notes: base.notes, leaves: [base.leaves[0]] })
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.pushRaced',
+      errorCode: 'E-1016',
+      raced: true,
+      parentSha: h0,
+    })
+    expect(r.httpStatus).toBeUndefined()
+    expect(r.commitSha).toBeUndefined()
+    // コミット自体は他端末のコミットの上に載った（次の stale 判定が検出して比較に回す）
+    const head = env.fake.headOf()!
+    expect(env.fake.getCommit(head).parents[0]).not.toBe(h0)
+    expect(env.fake.fileText('README.md')).toBe('web edit\n')
+    expect(refVerify.fn).toHaveBeenCalledTimes(1) // 最初の Push のぶんだけ
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', {
+      httpStatus: 201,
+      reason: 'parent-moved',
+    })
+  })
+
+  it.each([
+    [
+      '保護ブランチ（403）',
+      403,
+      'You are not allowed to push into this branch',
+      'E-1016',
+      'github.branchUpdateFailed',
+    ],
+    [
+      '保護ブランチ（400）',
+      400,
+      'You are not allowed to force push code to a protected branch on this project.',
+      'E-1016',
+      'github.branchUpdateFailed',
+    ],
+    ['500', 500, 'Internal Server Error', 'E-1014', 'github.commitCreateFailed'],
+    [
+      '400（その他）',
+      400,
+      '13:writing tree writing tree: exit status 128.',
+      'E-1014',
+      'github.commitCreateFailed',
+    ],
+  ])('%s → %s', async (_n, status, message, code, key) => {
+    await push(env, base)
+    env.fake.failNext('commitActions', status, message)
+    const r = await push(env, { notes: base.notes, leaves: [base.leaves[0]] })
+    expect(r).toMatchObject({ success: false, errorCode: code, message: key, httpStatus: status })
+    expect(r.raced).toBeUndefined()
+  })
+
+  it('429 はレート制限（E-1013）', async () => {
+    await push(env, base)
+    env.fake.rateLimit('commitActions')
+    const r = await push(env, { notes: base.notes, leaves: [base.leaves[0]] })
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.rateLimited',
+      errorCode: 'E-1013',
+      httpStatus: 429,
+      rateLimitInfo: { isRateLimited: true, remainingSeconds: 60 },
+    })
+  })
+
+  it('last_commit_id を読めなければ送らない（窓を開けたまま送らない）', async () => {
+    await push(env, base)
+    env.fake.failNext('getContents', 500)
+    const r = await push(env, { notes: base.notes, leaves: [base.leaves[0]] })
+    expect(r).toMatchObject({ success: false, errorCode: 'E-1014', httpStatus: 500 })
+    expect(env.fake.opCounts.get('commitActions')).toBe(1) // 最初の Push のぶんだけ
+  })
+
+  it('送る直前の読み直しが失敗したら送らない（ref の段階の失敗）', async () => {
+    await push(env, base)
+    let n = 0
+    env.fake.onBefore('getRef', () => {
+      if (++n === 2) env.fake.failNext('getRef', 503)
+    })
+    const r = await push(env, { notes: base.notes, leaves: [base.leaves[0]] })
+    expect(r).toMatchObject({ success: false, errorCode: 'E-1016', httpStatus: 503 })
+    expect(env.fake.opCounts.get('commitActions')).toBe(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 4. GitLabWire の Commits API が実測（C4・C10・C20）どおりに振る舞うこと（偽リモートの忠実さ）
+// ---------------------------------------------------------------------------
+
+describe('GitLabWire: POST /repository/commits の規則', () => {
+  let env: Env
+  const P = 'https://gitlab.com/api/v4/projects/group%2Fsub%2Fproject'
+  const b64 = (s: string) => Buffer.from(s).toString('base64')
+  beforeEach(() => {
+    env = makeEnv('gitlab')
+    env.fake.seed([{ 'a.md': 'file', 'dir/k.md': 'k' }])
+  })
+  async function commit(actions: unknown[]) {
+    const res = await fetch(`${P}/repository/commits`, {
+      method: 'POST',
+      headers: { 'PRIVATE-TOKEN': TOKEN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ branch: 'main', commit_message: 'm', actions }),
+    })
+    return { status: res.status, body: await res.json() }
+  }
+  const create = (file_path: string, content?: string) => ({
+    action: 'create',
+    file_path,
+    encoding: 'base64',
+    ...(content === undefined ? {} : { content: b64(content) }),
+  })
+
+  it('既にあるパスへの create・無いパスへの update / delete は 400', async () => {
+    expect(await commit([create('a.md', 'x')])).toEqual({
+      status: 400,
+      body: { message: 'A file with this name already exists' },
+    })
+    expect((await commit([{ action: 'delete', file_path: 'nope.md' }])).status).toBe(400)
+    expect(
+      (await commit([{ action: 'update', file_path: 'nope.md', encoding: 'base64', content: '' }]))
+        .body.message
+    ).toBe("A file with this name doesn't exist")
+  })
+
+  it('create a.md/x.md → delete a.md は 201 だが黙って落ちる。delete が先なら作られる', async () => {
+    const before = env.fake.headOf()
+    const r1 = await commit([create('a.md/x.md', 'x'), { action: 'delete', file_path: 'a.md' }])
+    expect(r1.status).toBe(201)
+    expect(r1.body.parent_ids).toEqual([before])
+    expect(Object.keys(fileSet(env.fake)).sort()).toEqual(['dir/k.md'])
+    const r2 = await commit([
+      create('dir/k.md/y.md', 'y'),
+      { action: 'delete', file_path: 'dir/k.md' },
+    ])
+    expect(r2.status).toBe(201)
+    expect(Object.keys(fileSet(env.fake))).toEqual([])
+  })
+
+  it('親がファイルのまま残る create は 400（writing tree）', async () => {
+    expect((await commit([create('a.md/x.md', 'x')])).status).toBe(400)
+  })
+
+  it('今ディレクトリのパスへの create は、下のファイルを黙って消してファイルにする', async () => {
+    expect((await commit([create('dir', 'now a file')])).status).toBe(201)
+    expect(Object.keys(fileSet(env.fake)).sort()).toEqual(['a.md', 'dir'])
+  })
+
+  it('content を省いた create は空ファイル（C20）', async () => {
+    await commit([create('.gitkeep')])
+    expect(fileSet(env.fake)['.gitkeep']).toBe('e69de29bb2d1d6434b8b29ae775ad8c2e48c5391')
+  })
+
+  it('先頭の .. は 400、途中の .. は黙って解決する（C10）', async () => {
+    expect((await commit([create('../evil.md', 'x')])).body.message).toBe(
+      'Path cannot include directory traversal'
+    )
+    expect((await commit([create('.agasteer/notes/../note/leaf.md', 'x')])).status).toBe(201)
+    expect(fileSet(env.fake)['.agasteer/note/leaf.md']).toBeDefined()
+  })
+
+  it('last_commit_id が、そのパスを最後に変えたコミットと違えば 400（C22）', async () => {
+    const h0 = env.fake.headOf()!
+    const meta = await (
+      await fetch(`${P}/repository/files/a.md?ref=${h0}`, {
+        headers: { 'PRIVATE-TOKEN': TOKEN },
+      })
+    ).json()
+    expect(meta.last_commit_id).toBe(h0)
+    // 他のパスだけを変えたコミットでは、a.md の最終コミットは変わらない
+    env.fake.putFile('b.md', new TextEncoder().encode('b'), 'other')
+    const upd = (id: string) => ({
+      action: 'update',
+      file_path: 'a.md',
+      encoding: 'base64',
+      content: b64('v2'),
+      last_commit_id: id,
+    })
+    expect((await commit([upd(h0)])).status).toBe(201)
+    // 今度は a.md を変えたコミットが先端にある
+    expect(await commit([upd(h0)])).toEqual({
+      status: 400,
+      body: { message: 'The file has changed since you started editing it: a.md' },
+    })
+  })
+
+  it('空のリポジトリへの最初のコミットはブランチを作る（親なし）', async () => {
+    const e = makeEnv('gitlab')
+    const res = await fetch(`${P}/repository/commits`, {
+      method: 'POST',
+      headers: { 'PRIVATE-TOKEN': TOKEN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ branch: 'main', commit_message: 'm', actions: [create('.gitkeep')] }),
+    })
+    expect(res.status).toBe(201)
+    expect((await res.json()).parent_ids).toEqual([])
+    expect(e.fake.headOf()).not.toBeNull()
+  })
+})

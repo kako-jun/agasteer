@@ -31,6 +31,12 @@ export type RemoteOp =
   | 'getBlob'
   | 'getContents'
   | 'putContents'
+  /**
+   * GitLab の `POST /repository/commits`（tree・コミット・先端の更新を 1 回でする。#381）。
+   * GitHub の `createTree`→`createCommit`→`updateRef` に当たる着地の操作で、`dropResponse` は
+   * 「コミットは作られ、応答だけ失われる」（GitHub の `updateRef` の `dropResponse` と同じ状態）
+   */
+  | 'commitActions'
 
 export interface RemoteFile {
   mode: string
@@ -417,6 +423,40 @@ export class FakeRemote {
       throw new RemoteError('not_fast_forward', 'Update is not a fast forward')
     }
     this.setRef(branch, sha)
+  }
+
+  /**
+   * ブランチの先端の上に、ファイル集合全体を与えたコミットを 1 つ積み、先端を進める（GitLab の Commits API の着地）。
+   * ブランチが無ければ親なしで作る（空リポジトリの最初のコミット。GitLab は既定ブランチになる）。
+   * `files` の各 SHA は既存の blob であること
+   */
+  commitOnBranch(branch: string, files: Map<string, RemoteFile>, message: string): RemoteCommit {
+    const head = this.refs.get(branch)
+    const tree = this.createTree(
+      [...files].map(([path, f]) => ({ path, mode: f.mode, type: 'blob', sha: f.sha }))
+    )
+    const commit = this.createCommit({ message, tree, parents: head ? [head] : [] })
+    this.setRef(branch, commit.sha)
+    return commit
+  }
+
+  /**
+   * コミット `from` から最初の親を辿って、`path` のファイルを最後に変えた（作った・内容を変えた）コミット。
+   * `from` にファイルが無ければ null（GitLab の `last_commit_id` の再現）
+   */
+  lastCommitForPath(from: string, path: string): string | null {
+    let cur: string | undefined = from
+    while (cur) {
+      const c = this.commits.get(cur)
+      if (!c) return null
+      const here = this.files(cur).get(path)?.sha
+      if (here === undefined) return null
+      const parent: string | undefined = c.parents[0]
+      const before = parent ? this.files(parent).get(path)?.sha : undefined
+      if (here !== before) return cur
+      cur = parent
+    }
+    return null
   }
 
   /** 空リポジトリへの最初のコミット（Contents API の初期化。tree にファイルを足して作る） */
