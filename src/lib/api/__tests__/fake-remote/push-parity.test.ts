@@ -582,15 +582,97 @@ describe('GitLab の Push だけの規則', () => {
     expect(env.fake.opCounts.get('commitActions')).toBe(1) // 最初の Push のぶんだけ
   })
 
-  it('送る直前の読み直しが失敗したら送らない（ref の段階の失敗）', async () => {
+  it('送る直前の読み直しが失敗したら送らない（先端の読み取りの失敗＝ E-1005。§1.3）', async () => {
     await push(env, base)
     let n = 0
     env.fake.onBefore('getRef', () => {
       if (++n === 2) env.fake.failNext('getRef', 503)
     })
     const r = await push(env, { notes: base.notes, leaves: [base.leaves[0]] })
-    expect(r).toMatchObject({ success: false, errorCode: 'E-1016', httpStatus: 503 })
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.branchFetchFailed',
+      errorCode: 'E-1005',
+      httpStatus: 503,
+    })
+    expect(r.raced).toBeUndefined()
     expect(env.fake.opCounts.get('commitActions')).toBe(1)
+  })
+
+  it('送る直前の読み直しが 429 ならレート制限（E-1003。HEAD の取得と同じ）', async () => {
+    await push(env, base)
+    let n = 0
+    env.fake.onBefore('getRef', () => {
+      if (++n === 2) env.fake.rateLimit('getRef')
+    })
+    const r = await push(env, { notes: base.notes, leaves: [base.leaves[0]] })
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.rateLimited',
+      errorCode: 'E-1003',
+      httpStatus: 429,
+    })
+    expect(env.fake.opCounts.get('commitActions')).toBe(1)
+  })
+
+  it("読み直しから送信までに、Web の編集が同じノートのファイルを削除（metadata.json は触らない）→ 400 doesn't exist → raced", async () => {
+    await push(env, base)
+    const h0 = env.fake.headOf()!
+    env.fake.onBefore('commitActions', () => {
+      if (env.fake.headOf() !== h0) return
+      const files = Object.fromEntries(
+        [...env.fake.files()].map(([p]) => [p, env.fake.fileText(p) ?? ''])
+      )
+      delete files['.agasteer/notes/Work/todo.md']
+      env.fake.seed([files], 'web delete')
+    })
+    const r = await push(env, { notes: base.notes, leaves: [leaf('11', '1', 'todo', 'mine\n')] })
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.pushRaced',
+      errorCode: 'E-1016',
+      httpStatus: 400,
+      raced: true,
+      parentSha: h0,
+    })
+    // 何も着地していない（Web の削除が先端のまま。次の取得で比較に回る）
+    expect(env.fake.fileText('.agasteer/notes/Work/todo.md')).toBeNull()
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', { httpStatus: 400, reason: 'missing' })
+  })
+
+  it('既知の限界: 読み直しから送信までに、Web の編集が同じノートのファイルを書き換え（metadata.json は触らない）→ raced になるが、Web の編集は上書きされる', async () => {
+    // metadata.json の last_commit_id は Agasteer 同士の同時 Push にしか効かない。metadata.json に触れない
+    // コミットが 1 往復分の窓に入ると、同じパスの update が先端の上に当たり、その編集を置き換える（§1.2・§4.9）。
+    // 親が H0 でないので成功扱いにはしない（raced）が、先端はもう自分の内容なので、比較しても取り戻せない
+    await push(env, base)
+    const h0 = env.fake.headOf()!
+    env.fake.onBefore('commitActions', () => {
+      if (env.fake.headOf() === h0) {
+        env.fake.putFile(
+          '.agasteer/notes/Work/todo.md',
+          new TextEncoder().encode('web edit\n'),
+          'web'
+        )
+      }
+    })
+    const r = await push(env, { notes: base.notes, leaves: [leaf('11', '1', 'todo', 'mine\n')] })
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.pushRaced',
+      errorCode: 'E-1016',
+      raced: true,
+      parentSha: h0,
+    })
+    const head = env.fake.headOf()!
+    const web = env.fake.getCommit(head).parents[0]
+    expect(web).not.toBe(h0)
+    expect(env.fake.fileText('.agasteer/notes/Work/todo.md', web)).toBe('web edit\n')
+    // 今の挙動: Web の編集は先端で自分の内容に置き換わっている
+    expect(env.fake.fileText('.agasteer/notes/Work/todo.md')).toBe('mine\n')
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', {
+      httpStatus: 201,
+      reason: 'parent-moved',
+    })
   })
 })
 
@@ -691,6 +773,34 @@ describe('GitLabWire: POST /repository/commits の規則', () => {
     expect(await commit([upd(h0)])).toEqual({
       status: 400,
       body: { message: 'The file has changed since you started editing it: a.md' },
+    })
+  })
+
+  it('last_commit_id の照合は、どの action も当てる前に全部行う（照合の拒否が「無い」より先に返る）', async () => {
+    const h0 = env.fake.headOf()!
+    env.fake.putFile('a.md', new TextEncoder().encode('changed'), 'other')
+    expect(
+      await commit([
+        { action: 'update', file_path: 'nope.md', encoding: 'base64', content: b64('x') },
+        {
+          action: 'update',
+          file_path: 'a.md',
+          encoding: 'base64',
+          content: b64('v2'),
+          last_commit_id: h0,
+        },
+      ])
+    ).toEqual({
+      status: 400,
+      body: { message: 'The file has changed since you started editing it: a.md' },
+    })
+  })
+
+  it('先端にそのパスが無ければ last_commit_id で拒否せず、適用の「無い」になる', async () => {
+    const h0 = env.fake.headOf()!
+    expect(await commit([{ action: 'delete', file_path: 'nope.md', last_commit_id: h0 }])).toEqual({
+      status: 400,
+      body: { message: "A file with this name doesn't exist" },
     })
   })
 

@@ -22,8 +22,14 @@
  *   消えなければ 400 `13:writing tree …`。今ディレクトリのパスへの `create` は、下のファイルを黙って消してファイルにする。
  *   先頭が `..` のパスは 400 `Path cannot include directory traversal`、途中の `..` は黙って解決する。
  *   空リポジトリへの最初のコミットはブランチを作る（親なし）。応答は 201 `{ id, parent_ids, … }`
- * - `last_commit_id`（C22。実機では未実測。GitLab の実装の文言）: `update`・`delete` に付いていて、ブランチの先端で
- *   そのパスを最後に変えたコミットと違えば 400 `The file has changed since you started editing it: <path>`
+ * - `last_commit_id`（C22。実機では未実測。GitLab の実装の文言と順序）: どの action も当てる前に、付いている全 action を
+ *   照合する（`Files::MultiService#validate!`）。ブランチの先端でそのパスを最後に変えたコミットと違えば
+ *   400 `The file has changed since you started editing it: <path>`（「無い」「既にある」より先に返る）。
+ *   先端にそのパスが無ければ照合しない（GitLab は最終コミットが見つからなければ照合で拒否しない。
+ *   消されたパスで履歴に最終コミットが見つかる場合の扱いは再現していない）
+ * - 最終コミット（`last_commit_id`。`FakeRemote.lastCommitForPath`）は**最初の親だけ**を辿って探す。GitLab の
+ *   `last_for_path` は履歴全体（マージの 2 番目以降の親の側も）から探すので、マージコミットを挟む履歴では
+ *   値が違いうる（アプリはマージコミットを作らず、テストもマージを積まないので、差は出ない）
  * - 実測が無く、形を推測した箇所（アプリは本文を読まない）: 401 の本文（`{"message":"401 Unauthorized"}`）、
  *   blob・ファイル 404 の本文、ブランチの無い空でないプロジェクトへのコミットの 400 の本文
  *
@@ -337,19 +343,23 @@ function commitActions(remote: FakeRemote, rawBody: string | undefined): Respons
       throw new CommitRejected('You can only create or edit files when you are on a branch')
     }
     const files = new Map(head ? remote.files(head) : [])
+    // 1 周目: 全 action の `last_commit_id` を、どの action も当てる前に照合する（GitLab の
+    // `Files::MultiService#validate!` → `validate_file_status!`。照合の拒否は「無い」「既にある」より先に返る）
+    for (const a of actions) {
+      if (typeof a.last_commit_id !== 'string') continue
+      const path = normalizePath(String(a.file_path ?? ''))
+      // 先端でそのパスの最終コミットが見つからなければ照合しない（GitLab の `file_has_changed?` は false）
+      const last = head ? remote.lastCommitForPath(head, path) : null
+      if (last !== null && last !== a.last_commit_id) {
+        throw new CommitRejected(`The file has changed since you started editing it: ${path}`)
+      }
+    }
+    // 2 周目: 先頭から順に当てる
     // 親がファイルだったために落とした create（あとでその親が消えなければ 400）
     const dropped: string[] = []
     for (const a of actions) {
       const path = normalizePath(String(a.file_path ?? ''))
       const exists = files.has(path)
-      if (
-        (a.action === 'update' || a.action === 'delete') &&
-        typeof a.last_commit_id === 'string'
-      ) {
-        if (!head || remote.lastCommitForPath(head, path) !== a.last_commit_id) {
-          throw new CommitRejected(`The file has changed since you started editing it: ${path}`)
-        }
-      }
       switch (a.action) {
         case 'delete':
           if (!exists) throw new CommitRejected("A file with this name doesn't exist")

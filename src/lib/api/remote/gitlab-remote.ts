@@ -21,7 +21,12 @@ import { getSyncBranch } from '../github/sync-target'
 import type { RateLimitInfo } from '../github/rate-limit'
 import { NOTES_METADATA_PATH } from '../github/paths'
 import { recordDiag } from '../../diagnostics/record'
-import { buildGitLabActions, verifyGitLabActions, type GitLabAction } from './gitlab-actions'
+import {
+  buildGitLabActions,
+  verifyGitLabActions,
+  type ActionsErrorCode,
+  type GitLabAction,
+} from './gitlab-actions'
 import type {
   CheckConnectionResult,
   CommitInfoResult,
@@ -288,30 +293,32 @@ export class GitLabRemote implements SyncRemote {
     const { branch, baseCommitSha, onStage } = plan
     onStage?.('upload')
 
-    // 1. 差分と検算（送る前に、送ってはいけないものを全部止める）
-    if (baseCommitSha !== null && plan.baseEntries === undefined) {
+    // 1. 差分と検算（送る前に、送ってはいけないものを全部止める）。止めたときは何も送らず、
+    // 診断に固定分類だけを残す（呼び出し側の写像では E-1017。応答が無いので、通信エラーと見分けるのは診断だけ）
+    const notSent = (code: ActionsErrorCode): CommitTreeResult => {
+      recordDiag('commit-failed', { reason: code })
       return { kind: 'failed', stage: 'commit', failure: { kind: 'malformed' } }
     }
+    if (baseCommitSha !== null && plan.baseEntries === undefined) return notSent('self-check')
     const baseEntries = plan.baseEntries ?? []
     const built = await buildGitLabActions(baseEntries, plan.entries)
     if (built.kind === 'error') {
       console.warn('GitLabRemote.commitTree: actions were not built:', built.reason)
-      return { kind: 'failed', stage: 'commit', failure: { kind: 'malformed' } }
+      return notSent(built.code)
     }
     const actions = built.actions
     // 変更が無ければ呼び出し側が先に成功で返す。ここで空のコミットは作らない
-    if (actions.length === 0) {
-      return { kind: 'failed', stage: 'commit', failure: { kind: 'malformed' } }
-    }
+    if (actions.length === 0) return notSent('self-check')
     const verified = await verifyGitLabActions(baseEntries, actions, plan.entries)
     if (verified.kind === 'error') {
       console.warn('GitLabRemote.commitTree: actions did not pass the check:', verified.reason)
-      return { kind: 'failed', stage: 'commit', failure: { kind: 'malformed' } }
+      return notSent(verified.code)
     }
 
-    // 2. 送る直前に先端を読み直す。H0 から動いていたら送らない（同時 Push で負けた。取得し直して比較の流れへ）
+    // 2. 送る直前に先端を読み直す。H0 から動いていたら送らない（同時 Push で負けた。取得し直して比較の流れへ）。
+    // 読み直しの失敗は先端の読み取りの失敗なので、GitHub の HEAD の取得と同じ写像（E-1005・429 は E-1003）に乗せる段階 `head`
     const head = await this.getHead(branch, { cache: 'no-store' })
-    if (head.kind === 'failed') return { kind: 'failed', stage: 'ref', failure: head.failure }
+    if (head.kind === 'failed') return { kind: 'failed', stage: 'head', failure: head.failure }
     if (
       baseCommitSha === null
         ? head.kind === 'ok'
@@ -321,13 +328,15 @@ export class GitLabRemote implements SyncRemote {
       return { kind: 'failed', stage: 'ref', failure: { kind: 'headMoved' }, raced: true }
     }
     if (baseCommitSha !== null && head.kind === 'empty') {
-      return { kind: 'failed', stage: 'ref', failure: { kind: 'http', httpStatus: 404 } }
+      return { kind: 'failed', stage: 'head', failure: { kind: 'http', httpStatus: 404 } }
     }
 
-    // 3. C22 の窓を閉じる: metadata.json の update・delete にだけ、H0 での最終コミットを `last_commit_id` で付ける。
-    // Agasteer の Push は毎回 metadata.json（pushCount）を書き換えるので、読み直しから送信までの間に
-    // 他端末が Push していれば、GitLab が 400（The file has changed since you started editing it）で拒否する
-    // （同じパスの編集を黙って上書きしない）。全ファイルに付けると、ファイルの数だけリクエストが増えるので付けない
+    // 3. C22 の窓を Agasteer 同士の同時 Push に対して閉じる: metadata.json の update・delete にだけ、
+    // H0 での最終コミットを `last_commit_id` で付ける。Agasteer の Push は毎回 metadata.json（pushCount）を
+    // 書き換えるので、読み直しから送信までの間に他端末が Push していれば、GitLab が 400
+    // （The file has changed since you started editing it）で拒否する（同じパスの編集を黙って上書きしない）。
+    // metadata.json に触れない他のコミット（GitLab の Web の編集・他のツール）には 1 往復分の窓が残る（§1.2）。
+    // 全ファイルに付けると、ファイルの数だけリクエストが増えるので付けない
     const metaIndex = actions.findIndex(
       (a) => a.file_path === NOTES_METADATA_PATH && a.action !== 'create'
     )
@@ -364,10 +373,15 @@ export class GitLabRemote implements SyncRemote {
     if (!res.ok) {
       const reason = await rejectionReason(res)
       recordDiag('commit-failed', { httpStatus: res.status, reason })
-      // 同時 Push で負けた（`last_commit_id` の照合・既にあるパス・ブランチの更新の比較）。取得し直して比較の流れへ
+      // 同時 Push で負けた（`last_commit_id` の照合・既にあるパス・無いパス・ブランチの更新の比較）。取得し直して比較の流れへ。
+      // 検算で全 action が H0 に対して正しいことを確かめ、読み直しで先端が H0 だと確かめているので、
+      // 「既にある」「無い」は読み直しのあとに着地した他のコミットからしか来ない
       if (
         res.status === 400 &&
-        (reason === 'file-changed' || reason === 'already-exists' || reason === 'ref-moved')
+        (reason === 'file-changed' ||
+          reason === 'already-exists' ||
+          reason === 'missing' ||
+          reason === 'ref-moved')
       ) {
         return {
           kind: 'failed',
@@ -486,7 +500,13 @@ function isGitLabApiUrl(raw: string): boolean {
   }
 }
 
-type CommitRejection = 'file-changed' | 'already-exists' | 'ref-moved' | 'protected' | 'other'
+type CommitRejection =
+  | 'file-changed'
+  | 'already-exists'
+  | 'missing'
+  | 'ref-moved'
+  | 'protected'
+  | 'other'
 
 /** 応答の `message` を文字列にする（文字列・配列・オブジェクトのどれでも。読めなければ空） */
 function messageText(message: unknown): string {
@@ -519,6 +539,7 @@ async function rejectionReason(res: Response): Promise<CommitRejection> {
   if (res.status === 400) {
     if (text.includes('The file has changed since you started editing it')) return 'file-changed'
     if (text.includes('A file with this name already exists')) return 'already-exists'
+    if (text.includes("A file with this name doesn't exist")) return 'missing'
     if (text.includes('reference does not point to expected object')) return 'ref-moved'
   }
   if (

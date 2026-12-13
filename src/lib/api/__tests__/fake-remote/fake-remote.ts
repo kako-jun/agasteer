@@ -442,7 +442,8 @@ export class FakeRemote {
 
   /**
    * コミット `from` から最初の親を辿って、`path` のファイルを最後に変えた（作った・内容を変えた）コミット。
-   * `from` にファイルが無ければ null（GitLab の `last_commit_id` の再現）
+   * `from` にファイルが無ければ null（GitLab の `last_commit_id` の再現）。
+   * GitLab の `last_for_path` は履歴全体から探すが、ここは最初の親だけを辿る（マージを挟むと違いうる。gitlab-wire.ts の冒頭）
    */
   lastCommitForPath(from: string, path: string): string | null {
     let cur: string | undefined = from

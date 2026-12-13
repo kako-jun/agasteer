@@ -210,10 +210,35 @@ describe('buildGitLabActions', () => {
         await buildGitLabActions([], [{ path, mode: '100644', type: 'blob', content: 'x' }])
       ).toEqual({
         kind: 'error',
+        code: 'unsafe-path',
         reason: 'unsafe path',
       })
     }
   )
+
+  it('目標に同じパスが 2 回あれば、片方に寄せずに送らない（内容が同じでも）', async () => {
+    const b = await base({ [`${N}/a.md`]: 'a' })
+    const twice: TreeItem[] = [
+      { path: `${N}/a.md`, mode: '100644', type: 'blob', content: 'x' },
+      { path: `${N}/a.md`, mode: '100644', type: 'blob', content: 'y' },
+    ]
+    const expected = { kind: 'error', code: 'duplicate-path', reason: 'duplicate path' }
+    expect(await buildGitLabActions(b, twice)).toEqual(expected)
+    expect(await buildGitLabActions(b, [twice[0], twice[0]])).toEqual(expected)
+    // 検算も同じ入力を拒否する
+    const update: GitLabAction = {
+      action: 'update',
+      file_path: `${N}/a.md`,
+      encoding: 'base64',
+      content: encodeContent('x'),
+    }
+    expect(await verifyGitLabActions(b, [update], twice)).toEqual(expected)
+  })
+
+  it('内容の不整合は self-check の分類', async () => {
+    const t: TreeItem[] = [{ path: `${N}/a.md`, mode: '100644', type: 'blob', sha: 'a'.repeat(40) }]
+    expect(await buildGitLabActions([], t)).toMatchObject({ kind: 'error', code: 'self-check' })
+  })
 
   it('危ないパスの delete も送らない', async () => {
     const b: RemoteTreeEntry[] = [
@@ -272,18 +297,22 @@ describe('verifyGitLabActions（GitLab の適用規則で検算）', () => {
     const b = await base({ 'a.md': 'a' })
     expect(await verifyGitLabActions(b, [create('a.md')], await target({ 'a.md': 'x' }))).toEqual({
       kind: 'error',
+      code: 'self-check',
       reason: 'create of existing path',
     })
     expect(await verifyGitLabActions(b, [upd('b.md', 'y')], await target({}))).toEqual({
       kind: 'error',
+      code: 'self-check',
       reason: 'update of missing path',
     })
     expect(await verifyGitLabActions(b, [del('b.md')], await target({}))).toEqual({
       kind: 'error',
+      code: 'self-check',
       reason: 'delete of missing path',
     })
     expect(await verifyGitLabActions(b, [del('a.md'), del('a.md')], await target({}))).toEqual({
       kind: 'error',
+      code: 'self-check',
       reason: 'delete of missing path',
     })
   })
@@ -292,6 +321,7 @@ describe('verifyGitLabActions（GitLab の適用規則で検算）', () => {
     const b = await base({ 'dir/k.md': 'k' })
     expect(await verifyGitLabActions(b, [create('dir')], await target({ dir: 'x' }))).toEqual({
       kind: 'error',
+      code: 'self-check',
       reason: 'create over a directory',
     })
     // delete が先なら通る（ディレクトリ → ファイル）
@@ -367,6 +397,7 @@ describe('verifyGitLabActions（GitLab の適用規則で検算）', () => {
   it('危ないパスの action は検算でも拒否', async () => {
     expect(await verifyGitLabActions([], [create(`${N}/../x.md`)], [])).toEqual({
       kind: 'error',
+      code: 'unsafe-path',
       reason: 'unsafe path',
     })
   })
