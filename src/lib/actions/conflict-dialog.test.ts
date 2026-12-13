@@ -27,8 +27,7 @@ vi.mock('../ui', () => ({
 vi.mock('../diagnostics/record', () => ({ recordDiag: diag.recordDiag }))
 
 vi.mock('../ui/icons', () => ({
-  PULL_ICON: 'PULL_ICON',
-  PUSH_ICON: 'PUSH_ICON',
+  syncIcons: () => ({ pull: 'PULL_ICON', push: 'PUSH_ICON' }),
 }))
 
 vi.mock('../i18n', () => ({

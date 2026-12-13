@@ -2,7 +2,8 @@ import { get } from 'svelte/store'
 import type { Settings, StaleCheckResult } from '../types'
 import { fetchRemotePushCount } from '../api'
 import { choiceAsync, type ChoiceOption } from '../ui'
-import { PULL_ICON, PUSH_ICON } from '../ui/icons'
+import { syncIcons } from '../ui/icons'
+import { syncProvider } from '../i18n/provider-name'
 import { lastKnownCommitSha } from '../stores'
 import { _ } from '../i18n'
 // #317: バグレポート用診断ログ（記録専用）
@@ -259,6 +260,8 @@ function buttonsFor(
   $_: (key: string) => string
 ): ChoiceOption[] {
   const cancel: ChoiceOption = { label: $_('modal.cancel'), value: 'cancel', variant: 'cancel' }
+  // ヘッダーの Push/Pull ボタンと同じく、同期先に合わせた絵にする（#384・§3.5）
+  const icons = syncIcons(get(syncProvider))
 
   // kind による pull/push のラベル違い:
   // - stale-push: 「リモートが新しい」状況。pull で取り込むのが安全な primary
@@ -274,13 +277,13 @@ function buttonsFor(
         label: $_('modal.pullFirst'),
         value: 'pull',
         variant: 'primary',
-        icon: PULL_ICON,
+        icon: icons.pull,
       }
       const push: ChoiceOption = {
         label: $_('modal.pushOverwrite'),
         value: 'push',
         variant: 'secondary',
-        icon: PUSH_ICON,
+        icon: icons.push,
       }
       return disablePush ? [pull, cancel] : [pull, push, cancel]
     }
@@ -290,13 +293,13 @@ function buttonsFor(
         label: $_('modal.pullOverwrite'),
         value: 'pull',
         variant: 'primary',
-        icon: PULL_ICON,
+        icon: icons.pull,
       }
       const push: ChoiceOption = {
         label: $_('modal.pushFirst'),
         value: 'push',
         variant: 'secondary',
-        icon: PUSH_ICON,
+        icon: icons.push,
       }
       return disablePush ? [pull, cancel] : [pull, push, cancel]
     }

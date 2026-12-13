@@ -21,3 +21,28 @@ describe.each([
     expect(get(_)('settings.github.title')).toBe(expected)
   })
 })
+
+describe('アイコンの出し分けに使う同期先（#384・§3.5）', () => {
+  it('既定は null（認識前）。setI18nProvider で gitlab・null に追従し、表示名は認識前も GitHub', async () => {
+    vi.resetModules()
+    const { syncProvider, providerName, setI18nProvider } = await import('./provider-name')
+    const seen: (string | null)[] = []
+    const stop = syncProvider.subscribe((p) => seen.push(p))
+    setI18nProvider('gitlab')
+    expect(get(providerName as never)).toBe('GitLab')
+    setI18nProvider(null)
+    expect(get(providerName as never)).toBe('GitHub')
+    setI18nProvider(null)
+    stop()
+    expect(seen).toEqual([null, 'gitlab', null])
+  })
+
+  it('Pull/Push の絵は GitLab のときだけ tanuki（同じ枠 900x512）', async () => {
+    const { syncIcons, PULL_ICON, PUSH_ICON, GITLAB_PULL_ICON, GITLAB_PUSH_ICON } =
+      await import('../ui/icons')
+    expect(syncIcons(null)).toEqual({ pull: PULL_ICON, push: PUSH_ICON })
+    expect(syncIcons('github')).toEqual({ pull: PULL_ICON, push: PUSH_ICON })
+    expect(syncIcons('gitlab')).toEqual({ pull: GITLAB_PULL_ICON, push: GITLAB_PUSH_ICON })
+    expect(GITLAB_PUSH_ICON).toContain('viewBox="0 0 900 512"')
+  })
+})
