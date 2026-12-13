@@ -13,6 +13,7 @@
 
 import type { RateLimitInfo } from '../github/rate-limit'
 import type { TreeItem } from '../github/push-tree'
+import type { MediaRemote } from './media-types'
 
 /** リクエストごとの追加指定（今の `RequestExtras` と同じ意味。呼び出し側がそのまま渡す） */
 export interface RemoteRequestOptions {
@@ -232,6 +233,11 @@ export interface VerifyHeadResult {
 
 export interface SyncRemote {
   readonly id: 'github' | 'gitlab'
+  /**
+   * メディア添付（`{ノートのリポ}-media`）の操作（#383 PR 11a。型は `media-types.ts`）。
+   * メディアの URL は、URL のホストで同期先を決めるので、URL から始まる操作は `createMediaRemote` で選ぶ
+   */
+  readonly media: MediaRemote
 
   /** リポジトリ情報（同期先ブランチ） */
   getRepoInfo(options?: RemoteRequestOptions): Promise<RepoInfoResult>

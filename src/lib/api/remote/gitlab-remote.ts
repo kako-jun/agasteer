@@ -22,6 +22,8 @@ import { getSyncBranch } from '../github/sync-target'
 import { attachLastCommitId, prepareActions, rereadResult, sendCommit } from './gitlab-commit'
 import { GITLAB_API, gitlabFailure, gitlabGet, type GitLabClient } from './gitlab-http'
 import { RateLimitRetry, defaultSleep, openGitLabBlobBatch, type Sleep } from './gitlab-bulk'
+import { GitLabMedia } from './gitlab-media'
+import type { MediaRemote } from './media-types'
 import type {
   BlobBatch,
   BlobBatchRequest,
@@ -61,12 +63,15 @@ export class GitLabRemote implements SyncRemote {
   private project: ProjectInfo | null = null
   /** 本文の取得の 429 の待ち（この窓口＝1 回の Pull・1 つのスナップショットにつき 1 回まで。#382） */
   private readonly bodyRetry: RateLimitRetry
+  /** メディアの操作（#383。PR 11a は「未対応」を返すだけ。11b で埋める） */
+  readonly media: MediaRemote
 
   constructor(
     private readonly settings: { projectPath: string; token: string },
     deps: { sleep?: Sleep } = {}
   ) {
     this.bodyRetry = new RateLimitRetry(deps.sleep ?? defaultSleep)
+    this.media = new GitLabMedia(settings.projectPath)
   }
 
   private get projectUrl(): string {

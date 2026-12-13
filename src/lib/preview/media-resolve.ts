@@ -1,14 +1,14 @@
 /**
  * プレビューでのメディア表示解決（#244）
  *
- * sanitize 済みプレビュー DOM から本機能のメディア raw URL（parseRawMediaUrl 受理）を
+ * sanitize 済みプレビュー DOM から本機能のメディア URL（parseMediaUrl 受理。今は GitHub の raw URL）を
  * 検出し、同期層の resolveMedia（pending → cache → 認証 fetch）で得た実体を
  * Blob URL に変換して `<img>` / `<video>` / `<audio>` / ダウンロードリンクに差し替える。
  *
  * XSS 面の判断: DOMPurify の ALLOWED_URI_REGEXP には blob: を追加しない
  * （追加すると本文由来の任意の blob: URL まで sanitize を通過してしまう）。
  * sanitize は現行ポリシーのまま行い、sanitize 後の DOM に対して
- * parseRawMediaUrl が受理した URL だけをこちらが生成した Blob URL に置き換える。
+ * parseMediaUrl が受理した URL だけをこちらが生成した Blob URL に置き換える。
  *
  * 純粋関数（種別判定・MIME 解決・ファイル名抽出）と副作用（resolveMedia 呼び出し・
  * DOM 差し替え・Blob URL ライフサイクル）を分けている。前者のみ node 環境でテストする。
@@ -16,7 +16,8 @@
 
 import type { Settings } from '../types'
 import { resolveMedia } from '../api/media'
-import { parseRawMediaUrl, getMediaExtension } from '../api/media/naming'
+import { getMediaExtension } from '../api/media/naming'
+import { parseMediaUrl } from '../api/media/media-url'
 import {
   IMAGE_MEDIA_EXTENSIONS,
   VIDEO_MEDIA_EXTENSIONS,
@@ -34,7 +35,7 @@ export type PreviewMediaKind = 'image' | 'video' | 'audio' | 'download'
  * ホワイトリスト外の拡張子（過去仕様や手書き URL）は download にフォールバックする。
  */
 export function classifyPreviewMediaKind(url: string): PreviewMediaKind | null {
-  const parsed = parseRawMediaUrl(url)
+  const parsed = parseMediaUrl(url)
   if (!parsed) return null
   const ext = getMediaExtension(parsed.path)
   if (IMAGE_MEDIA_EXTENSIONS.has(ext)) return 'image'
@@ -67,7 +68,7 @@ export function previewMediaMimeType(fileName: string): string {
 
 /** raw URL からプレースホルダ表示・download 属性用のファイル名を取り出す */
 export function previewMediaFileName(url: string): string {
-  return parseRawMediaUrl(url)?.path ?? url
+  return parseMediaUrl(url)?.path ?? url
 }
 
 // ============================================
