@@ -191,10 +191,24 @@ function hasFileAncestor(files: Map<string, string>, path: string): boolean {
   return false
 }
 
-async function actionBlobSha(a: GitLabAction): Promise<string> {
+/** 内容が base64 として読めない action（例外を投げずに、送らない検算の失敗にする） */
+const NOT_BASE64: VerifyActionsResult = {
+  kind: 'error',
+  code: 'self-check',
+  reason: 'content is not base64',
+}
+
+/** action の内容の blob SHA。内容が base64 として読めなければ null */
+async function actionBlobSha(a: GitLabAction): Promise<string | null> {
   if (a.action === 'delete') return ''
   if (a.content === undefined || a.content === '') return EMPTY_BLOB_SHA
-  return calculateGitBlobShaFromBytes(decodeBase64ToBytes(a.content))
+  let bytes: Uint8Array
+  try {
+    bytes = decodeBase64ToBytes(a.content)
+  } catch {
+    return null
+  }
+  return calculateGitBlobShaFromBytes(bytes)
 }
 
 /**
@@ -203,6 +217,8 @@ async function actionBlobSha(a: GitLabAction): Promise<string> {
  * - 既にあるパスへの `create`、無いパスへの `update`・`delete` は失敗（400。C4）
  * - 親のどれかが今ファイルのパスへの `create` は、黙って落ちる（201 なのに作られない。C4）
  * - 今ディレクトリのパスへの `create` は失敗にする（GitLab は下のファイルを黙って消すので、送らない）
+ *
+ * `create`・`update` の内容が base64 として読めなければ、例外を投げずに `self-check` の失敗を返す
  */
 export async function verifyGitLabActions(
   baseEntries: RemoteTreeEntry[],
@@ -219,19 +235,25 @@ export async function verifyGitLabActions(
         if (!exists) return { kind: 'error', code: 'self-check', reason: 'delete of missing path' }
         files.delete(a.file_path)
         break
-      case 'update':
+      case 'update': {
         if (!exists) return { kind: 'error', code: 'self-check', reason: 'update of missing path' }
-        files.set(a.file_path, await actionBlobSha(a))
+        const sha = await actionBlobSha(a)
+        if (sha === null) return NOT_BASE64
+        files.set(a.file_path, sha)
         break
-      case 'create':
+      }
+      case 'create': {
         if (exists) return { kind: 'error', code: 'self-check', reason: 'create of existing path' }
         if (isDirectory(files, a.file_path)) {
           return { kind: 'error', code: 'self-check', reason: 'create over a directory' }
         }
         // 黙って落ちる（このあと目標と合わずに失敗になる）
         if (hasFileAncestor(files, a.file_path)) break
-        files.set(a.file_path, await actionBlobSha(a))
+        const sha = await actionBlobSha(a)
+        if (sha === null) return NOT_BASE64
+        files.set(a.file_path, sha)
         break
+      }
     }
   }
 

@@ -234,3 +234,288 @@ describe('GitLabRemote.commitTree', () => {
     })
   })
 })
+
+/**
+ * 観点表 T-C1〜C17。読み直し・照合値の読み取り・POST の応答を、それぞれ差し替えられるスタブ。
+ * 既定はどれも成功（先端は H0、照合値は H0、POST は 201 で親が H0）
+ */
+function stubWith(over: {
+  branch?: (init?: RequestInit) => Response
+  project?: () => Response
+  files?: (init?: RequestInit) => Response
+  post?: () => Response
+}) {
+  const fn = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST')
+      return (over.post ?? (() => json(201, { id: NEW, parent_ids: [H0] })))()
+    if (url.includes('/repository/branches/')) {
+      return (over.branch ?? (() => json(200, { commit: { id: H0 } })))(init)
+    }
+    if (url.includes('/repository/files/')) {
+      return (over.files ?? (() => json(200, { last_commit_id: H0 })))(init)
+    }
+    if (url.endsWith('/projects/g%2Fp')) {
+      return (over.project ?? (() => json(200, { default_branch: 'main', empty_repo: false })))()
+    }
+    throw new Error(`unexpected ${url}`)
+  })
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
+
+const posts = (fn: ReturnType<typeof stubWith>) =>
+  fn.mock.calls.filter(([, i]) => i?.method === 'POST')
+const postedActions = (fn: ReturnType<typeof stubWith>) =>
+  JSON.parse(posts(fn)[0][1]!.body as string).actions as Record<string, unknown>[]
+const filesCalls = (fn: ReturnType<typeof stubWith>) =>
+  fn.mock.calls.filter(([u]) => String(u).includes('/repository/files/'))
+
+const META_SHA = 'c'.repeat(40)
+/** metadata.json を含む H0 と、それを書き換える目標 */
+const metaPlan = (): CommitTreePlan => ({
+  branch: 'main',
+  baseCommitSha: H0,
+  baseEntries: [{ path: META, mode: '100644', type: 'blob', sha: META_SHA }],
+  entries: [{ path: META, mode: '100644', type: 'blob', content: '{"pushCount":2}' }],
+  startedAt: 0,
+})
+
+describe('GitLabRemote.commitTree（観点表 T-C1〜C17）', () => {
+  it('基準なし（空のリポジトリ）なのに読み直すとブランチがある → 送らずに raced（headMoved）。診断は head-moved だけ', async () => {
+    const fn = stubWith({})
+    const r = await remote().commitTree({
+      branch: 'main',
+      baseCommitSha: null,
+      entries: [{ path: '.agasteer/notes/a.md', mode: '100644', type: 'blob', content: 'x' }],
+      startedAt: 0,
+    })
+    expect(r).toEqual({ kind: 'failed', stage: 'ref', failure: { kind: 'headMoved' }, raced: true })
+    expect(posts(fn)).toHaveLength(0)
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { reason: 'head-moved' }]])
+  })
+
+  it('metadata.json の action が無ければ、照合値を読まず last_commit_id も付けない', async () => {
+    const fn = stubWith({})
+    expect(await remote().commitTree(plan())).toMatchObject({ kind: 'ok' })
+    expect(filesCalls(fn)).toHaveLength(0)
+    for (const a of postedActions(fn)) expect(a).not.toHaveProperty('last_commit_id')
+  })
+
+  it('metadata.json が create のときは、照合値を読まず create に last_commit_id を付けない', async () => {
+    const fn = stubWith({})
+    const r = await remote().commitTree({
+      ...plan([
+        { path: '.agasteer/notes/a.md', mode: '100644', type: 'blob', sha: 'c'.repeat(40) },
+        { path: META, mode: '100644', type: 'blob', content: '{"pushCount":1}' },
+      ]),
+    })
+    expect(r).toMatchObject({ kind: 'ok' })
+    expect(filesCalls(fn)).toHaveLength(0)
+    const actions = postedActions(fn)
+    expect(actions).toEqual([expect.objectContaining({ action: 'create', file_path: META })])
+    expect(actions[0]).not.toHaveProperty('last_commit_id')
+  })
+
+  it.each([
+    ['空文字', ''],
+    ['null', null],
+    ['数値', 123],
+  ])(
+    '照合値（last_commit_id）が%sなら malformed（httpStatus 200）で送らない',
+    async (_n, value) => {
+      const fn = stubWith({ files: () => json(200, { last_commit_id: value }) })
+      expect(await remote().commitTree(metaPlan())).toEqual({
+        kind: 'failed',
+        stage: 'commit',
+        failure: { kind: 'malformed', httpStatus: 200 },
+      })
+      expect(posts(fn)).toHaveLength(0)
+    }
+  )
+
+  it('照合値の応答が JSON でない 200 なら malformed で送らない', async () => {
+    const fn = stubWith({ files: () => new Response('<html>ok</html>', { status: 200 }) })
+    expect(await remote().commitTree(metaPlan())).toEqual({
+      kind: 'failed',
+      stage: 'commit',
+      failure: { kind: 'malformed', httpStatus: 200 },
+    })
+    expect(posts(fn)).toHaveLength(0)
+  })
+
+  it('metadata.json の delete にも last_commit_id を付ける', async () => {
+    const fn = stubWith({})
+    const r = await remote().commitTree({ ...metaPlan(), entries: [] })
+    expect(r).toMatchObject({ kind: 'ok' })
+    expect(postedActions(fn)).toEqual([{ action: 'delete', file_path: META, last_commit_id: H0 }])
+  })
+
+  it('201 の id が空文字なら malformed（commit の段階）', async () => {
+    stubWith({ post: () => json(201, { id: '', parent_ids: [H0] }) })
+    expect(await remote().commitTree(plan())).toEqual({
+      kind: 'failed',
+      stage: 'commit',
+      failure: { kind: 'malformed', httpStatus: 201 },
+    })
+  })
+
+  it.each([
+    ['[]', []],
+    ['[null]', [null]],
+    ['[123]', [123]],
+  ])('201 の parent_ids が %s なら parentSha null で、診断は parent-moved', async (_n, parents) => {
+    stubWith({ post: () => json(201, { id: NEW, parent_ids: parents }) })
+    expect(await remote().commitTree(plan())).toEqual({
+      kind: 'ok',
+      commitSha: NEW,
+      parentSha: null,
+    })
+    expect(diag.fn.mock.calls).toEqual([
+      ['commit-failed', { httpStatus: 201, reason: 'parent-moved' }],
+    ])
+  })
+
+  it.each([
+    [
+      '401（競合の文言つき）',
+      401,
+      json(401, { message: 'The file has changed since you started editing it' }),
+    ],
+    ['409（競合の文言つき）', 409, json(409, { message: 'A file with this name already exists' })],
+    ['本文が空の 400', 400, new Response('', { status: 400 })],
+  ])('%s は raced にせず commit の段階の失敗（診断 other）', async (_n, status, response) => {
+    stubWith({ post: () => response })
+    expect(await remote().commitTree(plan())).toEqual({
+      kind: 'failed',
+      stage: 'commit',
+      failure: { kind: 'http', httpStatus: status },
+    })
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { httpStatus: status, reason: 'other' }]])
+  })
+
+  it('404 に protected branch の文言があっても保護ブランチ扱いにせず commit の段階（other）', async () => {
+    stubWith({ post: () => json(404, { message: 'protected branch not found' }) })
+    expect(await remote().commitTree(plan())).toEqual({
+      kind: 'failed',
+      stage: 'commit',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { httpStatus: 404, reason: 'other' }]])
+  })
+
+  it('POST の 403 insufficient_granular_scope は commit の段階で insufficientScope の印を付ける（診断 other）', async () => {
+    stubWith({
+      post: () =>
+        json(403, {
+          error: 'insufficient_granular_scope',
+          error_description: 'requires [Repository: Write]',
+        }),
+    })
+    expect(await remote().commitTree(plan())).toEqual({
+      kind: 'failed',
+      stage: 'commit',
+      failure: { kind: 'http', httpStatus: 403, insufficientScope: true },
+    })
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { httpStatus: 403, reason: 'other' }]])
+  })
+
+  it.each([428, 430])('POST の %s はレート制限にしない（rateLimitInfo なし）', async (status) => {
+    stubWith({ post: () => json(status, { message: 'x' }) })
+    expect(await remote().commitTree(plan())).toEqual({
+      kind: 'failed',
+      stage: 'commit',
+      failure: { kind: 'http', httpStatus: status },
+    })
+  })
+
+  it('POST の 429 だけがレート制限（約 60 秒）', async () => {
+    stubWith({ post: () => new Response('Rate limit exceeded', { status: 429 }) })
+    expect(await remote().commitTree(plan())).toEqual({
+      kind: 'failed',
+      stage: 'commit',
+      failure: {
+        kind: 'http',
+        httpStatus: 429,
+        rateLimitInfo: { isRateLimited: true, remainingSeconds: 60 },
+      },
+    })
+  })
+
+  it('400 の本文に message が無く、error 欄に file-changed の文言があれば raced', async () => {
+    stubWith({
+      post: () => json(400, { error: 'The file has changed since you started editing it: x.md' }),
+    })
+    expect(await remote().commitTree(plan())).toEqual({
+      kind: 'failed',
+      stage: 'commit',
+      failure: { kind: 'http', httpStatus: 400 },
+      raced: true,
+    })
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', {
+      httpStatus: 400,
+      reason: 'file-changed',
+    })
+  })
+
+  it('基準 H0 で差分が 0 件なら、空のコミットを作らず malformed（診断 self-check。通信しない）', async () => {
+    const fn = stubWith({})
+    const r = await remote().commitTree(
+      plan([{ path: '.agasteer/notes/a.md', mode: '100644', type: 'blob', sha: 'c'.repeat(40) }])
+    )
+    expect(r).toEqual({ kind: 'failed', stage: 'commit', failure: { kind: 'malformed' } })
+    expect(fn).not.toHaveBeenCalled()
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { reason: 'self-check' }]])
+  })
+
+  it('読み直し（/repository/branches/）と照合値（/repository/files/）の GET は cache: no-store', async () => {
+    const fn = stubWith({})
+    await remote().commitTree(metaPlan())
+    const gets = fn.mock.calls.filter(([, i]) => i?.method !== 'POST')
+    expect(gets.map(([u]) => String(u).replace(/^.*\/repository\//, ''))).toEqual([
+      'branches/main',
+      `files/${encodeURIComponent(META)}?ref=${H0}`,
+    ])
+    for (const [, init] of gets) expect(init?.cache).toBe('no-store')
+  })
+
+  it('基準なし・baseEntries なしで、.gitkeep（SHA）と新しいリーフ（内容）を目標にすると、読み直しが空（ブランチ 404 → empty_repo）なら送る', async () => {
+    const fn = stubWith({
+      branch: () => json(404, { message: '404 Branch Not Found' }),
+      project: () => json(200, { default_branch: 'main', empty_repo: true }),
+      post: () => json(201, { id: NEW, parent_ids: [] }),
+    })
+    const r = await remote().commitTree({
+      branch: 'main',
+      baseCommitSha: null,
+      entries: [
+        {
+          path: '.gitkeep',
+          mode: '100644',
+          type: 'blob',
+          sha: 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391',
+        },
+        { path: '.agasteer/notes/n/a.md', mode: '100644', type: 'blob', content: 'hello' },
+      ],
+      startedAt: 0,
+    })
+    expect(r).toEqual({ kind: 'ok', commitSha: NEW, parentSha: null })
+    expect(postedActions(fn).map((a) => `${a.action} ${a.file_path}`)).toEqual([
+      'create .agasteer/notes/n/a.md',
+      'create .gitkeep',
+    ])
+    expect(diag.fn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['502', () => json(502, { message: '502 Bad Gateway' })],
+    ['500', () => json(500, { message: '500 Internal Server Error' })],
+    [
+      '400（その他）',
+      () => json(400, { message: '13:writing tree writing tree: exit status 128.' }),
+    ],
+  ])('POST が %s でも送り直さない（POST はちょうど 1 回）', async (_n, post) => {
+    const fn = stubWith({ post })
+    expect(await remote().commitTree(plan())).toMatchObject({ kind: 'failed', stage: 'commit' })
+    expect(posts(fn)).toHaveLength(1)
+  })
+})

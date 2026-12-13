@@ -816,3 +816,541 @@ describe('GitLabWire: POST /repository/commits の規則', () => {
     expect(e.fake.headOf()).not.toBeNull()
   })
 })
+
+// ---------------------------------------------------------------------------
+// 5. GitLab の Push だけの規則（観点表 T-P1〜P24）
+// ---------------------------------------------------------------------------
+
+describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
+  let env: Env
+  beforeEach(() => {
+    env = makeEnv('gitlab')
+  })
+  const P = 'https://gitlab.com/api/v4/projects/group%2Fsub%2Fproject'
+  const META = '.agasteer/notes/metadata.json'
+  const commitsCalls = () => env.calls.filter((c) => c.method === 'POST')
+  const commitCount = () => env.fake.opCounts.get('commitActions') ?? 0
+  const filesCalls = () => env.calls.filter((c) => c.url.includes('/repository/files/'))
+  type Action = { action: string; file_path: string; last_commit_id?: string }
+  const actionsOf = (call: { body?: unknown }) => (call.body as { actions: Action[] }).actions
+  const lastPostActions = () => actionsOf(commitsCalls()[commitsCalls().length - 1])
+  const edited: LocalState = { notes: base.notes, leaves: [leaf('11', '1', 'todo', 'mine\n')] }
+  /** 2 回目の getRef（送る直前の読み直し）にだけ `fn` を当てる */
+  const onReread = (fn: () => void) => {
+    let n = 0
+    env.fake.onBefore('getRef', () => {
+      if (++n === 2) fn()
+    })
+  }
+  /** 先端の全ファイルを写し、`changes` を当てた内容で 1 コミット積む（他端末の Push） */
+  const landOther = (changes: Record<string, string>, message = 'other device') => {
+    const files = Object.fromEntries(
+      [...env.fake.files()].map(([p]) => [p, env.fake.fileText(p) ?? ''])
+    )
+    env.fake.seed([{ ...files, ...changes }], message)
+  }
+  const otherPush = {
+    '.agasteer/notes/Work/todo.md': 'from the other device\n',
+    [META]: '{"version":1,"notes":{},"leaves":{},"pushCount":9}',
+  }
+  const manyLeaves: LocalState = {
+    notes: [N1],
+    leaves: Array.from({ length: 110 }, (_, i) =>
+      leaf(String(100 + i), '1', `l${String(i).padStart(3, '0')}`, `body ${i}\n`, i)
+    ),
+  }
+
+  it('空のリポジトリで送る直前の読み直しが 503 → E-1005 で送らない', async () => {
+    onReread(() => env.fake.failNext('getRef', 503))
+    const r = await push(env, base)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.branchFetchFailed',
+      errorCode: 'E-1005',
+      httpStatus: 503,
+    })
+    expect(commitsCalls()).toHaveLength(0)
+    expect(env.fake.isEmpty()).toBe(true)
+  })
+
+  it('Push の途中でブランチが消えた（読み直しが 404）→ E-1005・httpStatus 404 で、raced にしない', async () => {
+    await push(env, base)
+    onReread(() => env.fake.failNext('getRef', 404, '404 Branch Not Found'))
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.branchFetchFailed',
+      errorCode: 'E-1005',
+      httpStatus: 404,
+    })
+    expect(r.raced).toBeUndefined()
+    expect(commitCount()).toBe(1)
+  })
+
+  it('読み直しの応答が 200 で commit.id が無い → E-1017 で送らない', async () => {
+    await push(env, base)
+    onReread(() => env.fake.failNext('getRef', 200, 'no commit here'))
+    const r = await push(env, edited)
+    expect(r).toMatchObject({ success: false, message: 'github.networkError', errorCode: 'E-1017' })
+    expect(commitCount()).toBe(1)
+  })
+
+  it('読み直しの応答が失われた（dropResponse reject）→ E-1017 で送らない', async () => {
+    await push(env, base)
+    onReread(() => env.fake.dropResponse('getRef', 'reject'))
+    const r = await push(env, edited)
+    expect(r).toMatchObject({ success: false, message: 'github.networkError', errorCode: 'E-1017' })
+    expect(commitCount()).toBe(1)
+  })
+
+  it('README だけの既存リポジトリへの最初の Push: README を残し、ルートの .gitkeep は足さず、metadata.json は last_commit_id なしの create（照合値を読まない）', async () => {
+    env.fake.seed([{ 'README.md': '# readme\n' }])
+    const r = await push(env, base)
+    expect(r.success).toBe(true)
+    const files = fileSet(env.fake)
+    expect(env.fake.fileText('README.md')).toBe('# readme\n')
+    expect(files['.gitkeep']).toBeUndefined()
+    expect(files[META]).toBeDefined()
+    const meta = lastPostActions().find((a) => a.file_path === META)!
+    expect(meta.action).toBe('create')
+    expect(meta).not.toHaveProperty('last_commit_id')
+    expect(filesCalls()).toHaveLength(0)
+  })
+
+  it('照合値の読み取りが 429 → E-1013 で送らない', async () => {
+    await push(env, base)
+    env.fake.rateLimit('getContents')
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.rateLimited',
+      errorCode: 'E-1013',
+      httpStatus: 429,
+    })
+    expect(commitCount()).toBe(1)
+  })
+
+  it('照合値の読み取りが 404 → E-1014・httpStatus 404 で送らない', async () => {
+    await push(env, base)
+    env.fake.failNext('getContents', 404, '404 File Not Found')
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.commitCreateFailed',
+      errorCode: 'E-1014',
+      httpStatus: 404,
+    })
+    expect(commitCount()).toBe(1)
+  })
+
+  it('照合値の読み取りの応答が失われた（dropResponse reject）→ E-1017 で送らない', async () => {
+    await push(env, base)
+    env.fake.dropResponse('getContents', 'reject')
+    const r = await push(env, edited)
+    expect(r).toMatchObject({ success: false, message: 'github.networkError', errorCode: 'E-1017' })
+    expect(commitCount()).toBe(1)
+  })
+
+  it('README だけの H0 で、読み直しから送信までに他端末の最初の Push（metadata.json を create）が着地 → 400 already-exists → E-1016。他端末の metadata.json が残る', async () => {
+    env.fake.seed([{ 'README.md': '# readme\n' }])
+    const h0 = env.fake.headOf()!
+    const theirs = '{"version":1,"notes":{},"leaves":{},"pushCount":1}'
+    env.fake.onBefore('commitActions', () => {
+      if (env.fake.headOf() === h0) landOther({ [META]: theirs })
+    })
+    const r = await push(env, base)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.pushRaced',
+      errorCode: 'E-1016',
+      httpStatus: 400,
+      raced: true,
+      parentSha: h0,
+    })
+    expect(env.fake.fileText(META)).toBe(theirs)
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', {
+      httpStatus: 400,
+      reason: 'already-exists',
+    })
+  })
+
+  it('送信が 400「reference does not point to expected object」（真に同時）→ E-1016 raced・httpStatus 400・parentSha は H0', async () => {
+    await push(env, base)
+    const h0 = env.fake.headOf()!
+    env.fake.failNext(
+      'commitActions',
+      400,
+      '9:reference update: reference does not point to expected object.'
+    )
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.pushRaced',
+      errorCode: 'E-1016',
+      httpStatus: 400,
+      raced: true,
+      parentSha: h0,
+    })
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', { httpStatus: 400, reason: 'ref-moved' })
+  })
+
+  it('送信が 403 insufficient_granular_scope → E-1014（commitCreateFailed）・httpStatus 403', async () => {
+    await push(env, base)
+    env.fake.failNext('commitActions', 403, 'insufficient_granular_scope')
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.commitCreateFailed',
+      errorCode: 'E-1014',
+      httpStatus: 403,
+    })
+    expect(r.raced).toBeUndefined()
+  })
+
+  it('送信が 401 → E-1014・httpStatus 401', async () => {
+    await push(env, base)
+    env.fake.failNext('commitActions', 401)
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.commitCreateFailed',
+      errorCode: 'E-1014',
+      httpStatus: 401,
+    })
+  })
+
+  it('同じノートに「a/b」と「a:b」のリーフ（同じパスが 2 つ）→ 送らずに E-1017。診断 duplicate-path、リモートは変わらない', async () => {
+    await push(env, base)
+    const before = fileSet(env.fake)
+    const head = env.fake.headOf()
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const r = await push(env, {
+        notes: [N1],
+        leaves: [leaf('21', '1', 'a/b', 'one\n'), leaf('22', '1', 'a:b', 'two\n', 1)],
+      })
+      expect(r).toMatchObject({
+        success: false,
+        message: 'github.networkError',
+        errorCode: 'E-1017',
+      })
+    } finally {
+      errSpy.mockRestore()
+      warnSpy.mockRestore()
+    }
+    expect(commitCount()).toBe(1)
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', { reason: 'duplicate-path' })
+    expect(env.fake.headOf()).toBe(head)
+    expect(fileSet(env.fake)).toEqual(before)
+  })
+
+  it('同じパスが 2 つで送らずに止めたとき console.error が呼ばれ、console.warn・console.error にノートの本文が入らない', async () => {
+    await push(env, base)
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const SECRET_A = 'secret body alpha 7f3a'
+    const SECRET_B = 'secret body beta 91c2'
+    try {
+      await push(env, {
+        notes: [N1],
+        leaves: [
+          leaf('21', '1', 'a/b', `${SECRET_A}\n`),
+          leaf('22', '1', 'a:b', `${SECRET_B}\n`, 1),
+        ],
+      })
+      expect(errSpy).toHaveBeenCalled()
+      const text = [...errSpy.mock.calls, ...warnSpy.mock.calls]
+        .flat()
+        .map((a) =>
+          a instanceof Error
+            ? `${a.message} ${a.stack ?? ''}`
+            : typeof a === 'string'
+              ? a
+              : JSON.stringify(a)
+        )
+        .join('\n')
+      expect(text).not.toContain(SECRET_A)
+      expect(text).not.toContain(SECRET_B)
+    } finally {
+      errSpy.mockRestore()
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('空のリポジトリで、読み直しのあと送信直前に他端末が README.md だけのコミット → 201 でも親が null でないので raced（parentSha なし・httpStatus なし）。README が残る', async () => {
+    env.fake.onBefore('commitActions', () => {
+      if (env.fake.isEmpty())
+        env.fake.putFile('README.md', new TextEncoder().encode('web\n'), 'web')
+    })
+    const r = await push(env, base)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.pushRaced',
+      errorCode: 'E-1016',
+      raced: true,
+    })
+    expect(r.parentSha).toBeUndefined()
+    expect(r.httpStatus).toBeUndefined()
+    expect(env.fake.fileText('README.md')).toBe('web\n')
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', {
+      httpStatus: 201,
+      reason: 'parent-moved',
+    })
+  })
+
+  it('201 の応答に parent_ids が無ければ、基準 H0 に対して raced（成功扱いにせず、ref 検証を呼ばない）', async () => {
+    await push(env, base)
+    const h0 = env.fake.headOf()!
+    refVerify.fn.mockClear()
+    const inner = globalThis.fetch
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await inner(input, init)
+      if (init?.method !== 'POST' || res.status !== 201) return res
+      const { parent_ids: _drop, ...rest } = await res.json()
+      return new Response(JSON.stringify(rest), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.pushRaced',
+      errorCode: 'E-1016',
+      raced: true,
+      parentSha: h0,
+    })
+    expect(r.commitSha).toBeUndefined()
+    expect(refVerify.fn).not.toHaveBeenCalled()
+  })
+
+  it('空のリポジトリに中身の無い Push は noChanges（コミット・送信・tree の読み取りなし）。続く中身のある Push はルートの .gitkeep を含む 1 コミット', async () => {
+    const r = await push(env, { notes: [], leaves: [] })
+    expect(r).toMatchObject({ success: true, message: 'github.noChanges' })
+    expect(r.commitSha).toBeUndefined()
+    expect(r.parentSha).toBeUndefined()
+    expect(commitsCalls()).toHaveLength(0)
+    expect(env.fake.history()).toHaveLength(0)
+    expect(env.fake.opCounts.get('getTree')).toBeUndefined()
+
+    const r2 = await push(env, base)
+    expect(r2.success).toBe(true)
+    expect(env.fake.history()).toHaveLength(1)
+    expect(fileSet(env.fake)['.gitkeep']).toBe('e69de29bb2d1d6434b8b29ae775ad8c2e48c5391')
+  })
+
+  it('H0 の tree が 101 件以上（ページをまたぐ）で 1 リーフだけ変えると、actions はリーフと metadata.json の update 2 件', async () => {
+    await push(env, manyLeaves)
+    const treeReadsBefore = env.fake.opCounts.get('getTree') ?? 0
+    const changed: LocalState = {
+      ...manyLeaves,
+      leaves: manyLeaves.leaves.map((l, i) => (i === 5 ? { ...l, content: 'changed\n' } : l)),
+    }
+    const r = await push(env, changed)
+    expect(r.success).toBe(true)
+    expect((env.fake.opCounts.get('getTree') ?? 0) - treeReadsBefore).toBeGreaterThanOrEqual(2)
+    expect(lastPostActions().map((a) => `${a.action} ${a.file_path}`)).toEqual([
+      'update .agasteer/notes/Work/l005.md',
+      `update ${META}`,
+    ])
+    expect(env.fake.fileText('.agasteer/notes/Work/l005.md')).toBe('changed\n')
+  })
+
+  it('H0 の tree の 2 ページ目が 500 → E-1019（treeFetchFailed）で送らない', async () => {
+    await push(env, manyLeaves)
+    let n = 0
+    env.fake.onBefore('getTree', () => {
+      if (++n === 2) env.fake.failNext('getTree', 500)
+    })
+    const r = await push(env, {
+      ...manyLeaves,
+      leaves: manyLeaves.leaves.map((l, i) => (i === 0 ? { ...l, content: 'x\n' } : l)),
+    })
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.treeFetchFailed',
+      errorCode: 'E-1019',
+      httpStatus: 500,
+    })
+    expect(commitCount()).toBe(1)
+  })
+
+  it('照合値を読む直前に他端末の Push（metadata.json と同じリーフ）が着地 → 400 file-changed → raced。照合値を H0 で読むので、他端末の内容が残る', async () => {
+    await push(env, base)
+    const h0 = env.fake.headOf()!
+    env.fake.onBefore('getContents', () => {
+      if (env.fake.headOf() === h0) landOther(otherPush)
+    })
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.pushRaced',
+      errorCode: 'E-1016',
+      httpStatus: 400,
+      raced: true,
+      parentSha: h0,
+    })
+    expect(env.fake.fileText('.agasteer/notes/Work/todo.md')).toBe('from the other device\n')
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', {
+      httpStatus: 400,
+      reason: 'file-changed',
+    })
+  })
+
+  async function racePair(a: LocalState, b: LocalState) {
+    await push(env, base)
+    const h0 = env.fake.headOf()!
+    const history = env.fake.history().length
+    const gate = env.fake.hold('commitActions')
+    const p1 = push(env, a)
+    const p2 = push(env, b)
+    await gate.arrived(2)
+    gate.releaseNext()
+    gate.releaseNext()
+    const results = await Promise.all([p1, p2])
+    gate.releaseAll()
+    return { h0, history, results }
+  }
+
+  it('同じ偽リモートに別々の手元から 2 つの Push を同時に → 片方は成功、片方は 400 file-changed で raced（E-1016）。履歴は 1 つだけ増える', async () => {
+    const { h0, history, results } = await racePair(edited, {
+      notes: base.notes,
+      leaves: [base.leaves[0], leaf('12', '2', 'memo', 'other side\n')],
+    })
+    const ok = results.filter((r) => r.success)
+    const lost = results.filter((r) => !r.success)
+    expect(ok).toHaveLength(1)
+    expect(lost).toHaveLength(1)
+    expect(lost[0]).toMatchObject({
+      message: 'github.pushRaced',
+      errorCode: 'E-1016',
+      httpStatus: 400,
+      raced: true,
+      parentSha: h0,
+    })
+    expect(env.fake.history()).toHaveLength(history + 1)
+    expect(env.fake.getCommit(env.fake.headOf()!).parents).toEqual([h0])
+    expect(diag.fn).toHaveBeenCalledWith('commit-failed', {
+      httpStatus: 400,
+      reason: 'file-changed',
+    })
+  })
+
+  it('同じ端末で同じ手元の状態を 2 回同時に Push → 後着は 400 になり、兄弟コミットを作らない', async () => {
+    const { h0, history, results } = await racePair(edited, edited)
+    expect(results.filter((r) => r.success)).toHaveLength(1)
+    expect(results.filter((r) => r.raced && r.httpStatus === 400)).toHaveLength(1)
+    expect(
+      commitsCalls()
+        .slice(-2)
+        .map((c) => c.status)
+    ).toEqual([201, 400])
+    expect(env.fake.history()).toHaveLength(history + 1)
+    expect(env.fake.getCommit(env.fake.headOf()!).parents).toEqual([h0])
+  })
+
+  it('Agasteer の Push → README だけを変える Web のコミット（これが H0）→ もう一度 Push: 成功し、送る last_commit_id は最初の Push のコミット（H0 ではない）', async () => {
+    await push(env, base)
+    const first = env.fake.headOf()!
+    env.fake.putFile('README.md', new TextEncoder().encode('web\n'), 'web')
+    const h0 = env.fake.headOf()!
+    const r = await push(env, edited)
+    expect(r).toMatchObject({ success: true, parentSha: h0 })
+    const meta = lastPostActions().find((a) => a.file_path === META)!
+    expect(meta.last_commit_id).toBe(first)
+    expect(meta.last_commit_id).not.toBe(h0)
+  })
+
+  it('既定ブランチが release/notes でも、読み直しの URL は release%2Fnotes、送る branch は release/notes で成功する', async () => {
+    vi.unstubAllGlobals()
+    const fake = new FakeRemote({ now: () => T0, tokens: [TOKEN], defaultBranch: 'release/notes' })
+    const wire = createGitLabWire({ remote: fake, project: 'group/sub/project' })
+    vi.stubGlobal('fetch', wire.fetch)
+    env = { ...env, fake, calls: wire.calls }
+    expect((await push(env, base)).success).toBe(true)
+    wire.resetCalls()
+    const r = await push(env, edited)
+    expect(r.success).toBe(true)
+    const branchReads = env.calls.filter((c) => c.url.includes('/repository/branches/'))
+    expect(branchReads.length).toBeGreaterThanOrEqual(2)
+    for (const c of branchReads) expect(c.url).toBe(`${P}/repository/branches/release%2Fnotes`)
+    expect((commitsCalls()[0].body as { branch: string }).branch).toBe('release/notes')
+    expect(fake.fileText('.agasteer/notes/Work/todo.md', fake.headOf('release/notes')!)).toBe(
+      'mine\n'
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 6. ファイル集合のパリティの追加（観点表 T-R1〜R4。GitHub 側の期待値は変えない）
+// ---------------------------------------------------------------------------
+
+describe('Push のファイル集合のパリティ（観点表 T-R1〜R4）', () => {
+  it('全ファイルを削除したコミットが先端の状態から Push → 両形式で同じ集合。ルートの .gitkeep は足さない', async () => {
+    const r = await runBoth([base, (fake) => void fake.seed([{}], 'delete everything'), base])
+    expect(r.gitlab).toEqual(r.github)
+    expect(r.gitlab[1]).toEqual({})
+    expect(r.gitlab[2]['.gitkeep']).toBeUndefined()
+    expect(r.gitlab[2]['.agasteer/notes/Work/todo.md']).toBeDefined()
+  })
+
+  it('範囲内の野良ファイル（notes/stray.txt）は両形式とも消え、範囲外（notes-backup/x.md）は両形式とも残る', async () => {
+    const r = await runBoth([
+      base,
+      (fake) => {
+        fake.putFile('.agasteer/notes/stray.txt', new TextEncoder().encode('stray'), 'web')
+        fake.putFile('.agasteer/notes-backup/x.md', new TextEncoder().encode('backup'), 'web')
+      },
+      { notes: base.notes, leaves: [base.leaves[0]] },
+    ])
+    expect(r.gitlab).toEqual(r.github)
+    expect(r.gitlab[2]['.agasteer/notes/stray.txt']).toBeUndefined()
+    expect(r.gitlab[2]['.agasteer/notes-backup/x.md']).toBe(
+      r.gitlab[1]['.agasteer/notes-backup/x.md']
+    )
+  })
+
+  it('日本語・絵文字のノート名とリーフ名、BOM・CRLF、0 → 1 → 0 文字の更新で両形式の集合が同じ', async () => {
+    const jp = note('7', '日本語🍣ノート')
+    const state = (content: string): LocalState => ({
+      notes: [jp],
+      leaves: [
+        leaf('71', '7', 'メモ✨', content),
+        leaf('72', '7', 'bom', '﻿bom first\r\nsecond\r\n', 1),
+      ],
+    })
+    const r = await runBoth([state(''), state('a'), state('')])
+    expect(r.gitlab).toEqual(r.github)
+    expect(r.gitlab[1]['.agasteer/notes/日本語🍣ノート/メモ✨.md']).toBeDefined()
+    expect(r.gitlab[2]['.agasteer/notes/日本語🍣ノート/メモ✨.md']).toBe(
+      r.gitlab[0]['.agasteer/notes/日本語🍣ノート/メモ✨.md']
+    )
+  })
+
+  it('成功時の onProgress の段階の並びが両形式で同じ（空のリポジトリと空でないリポジトリ）', async () => {
+    const stagesOf = async (kind: Kind) => {
+      const env = makeEnv(kind)
+      const out: number[][] = []
+      for (const state of [base, { notes: base.notes, leaves: [base.leaves[0]] }]) {
+        const seen: number[] = []
+        const r = await pushAllWithTreeAPI({
+          leaves: state.leaves,
+          notes: state.notes,
+          settings: env.settings,
+          isArchiveLoaded: false,
+          onProgress: (s) => seen.push(s),
+        })
+        expect(r.success, `${kind}: ${r.message}`).toBe(true)
+        out.push(seen)
+      }
+      vi.unstubAllGlobals()
+      return out
+    }
+    const github = await stagesOf('github')
+    const gitlab = await stagesOf('gitlab')
+    expect(gitlab).toEqual(github)
+    expect(gitlab[0].length).toBeGreaterThan(0)
+    expect(gitlab[1]).toEqual(expect.arrayContaining([5, 4]))
+  })
+})

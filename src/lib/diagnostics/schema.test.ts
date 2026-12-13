@@ -344,3 +344,36 @@ describe('buildEntry: 新種別の enum 欄は候補外を捨てる（#317）', 
     expect(buildEntry('conflict-choice', { choice: null, dialogKind: 'x' }, 1)!.data).toEqual({})
   })
 })
+
+describe('buildEntry: commit-failed の reason（GitLab の Push。#381）', () => {
+  // コードが出す 11 種: ActionsErrorCode 3 種・応答の分類 6 種・head-moved・parent-moved
+  const emitted = [
+    ['self-check', undefined],
+    ['unsafe-path', undefined],
+    ['duplicate-path', undefined],
+    ['file-changed', 400],
+    ['already-exists', 400],
+    ['missing', 400],
+    ['ref-moved', 400],
+    ['protected', 403],
+    ['other', 500],
+    ['head-moved', undefined],
+    ['parent-moved', 201],
+  ] as const
+
+  it.each(emitted)('%s（httpStatus %s）はそのまま保存される', (reason, httpStatus) => {
+    const data = httpStatus === undefined ? { reason } : { httpStatus, reason }
+    expect(buildEntry('commit-failed', data, 1)).toEqual({ at: 1, kind: 'commit-failed', data })
+  })
+
+  it.each([
+    'unknown-reason',
+    'File-Changed',
+    '.agasteer/notes/Work/todo.md',
+    'The file has changed since you started editing it: .agasteer/notes/a.md',
+  ])('未知の reason・パスを含む文字列 %j は捨てる（httpStatus だけ残る）', (reason) => {
+    expect(buildEntry('commit-failed', { httpStatus: 400, reason }, 1)!.data).toEqual({
+      httpStatus: 400,
+    })
+  })
+})
