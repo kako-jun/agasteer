@@ -360,6 +360,19 @@ function pushFailure(
 }
 
 /**
+ * GitLab の Push の最初のプロジェクトの読み取りの失敗の文言（§3.4。§4.14 の直し 1）。E コードはその段階の E-1002 のまま。
+ * - 401: トークンが無効か期限切れ（GitLab の 401 は認証の失敗だけ。トークンには最長 1 年の期限がある）
+ * - 404: プロジェクトが無いか、アクセス権が無い（GitLab は見えないプロジェクトにも 404 を返す）
+ * それ以外（権限不足の 403・429 など）は null で、`pushFailure` に任せる。GitHub では呼ばない
+ */
+function gitlabRepoInfoWording(failure: RemoteFailure & { kind: 'http' }): string | null {
+  if (failure.insufficientScope) return null
+  if (failure.httpStatus === 401) return 'settings.gitlab.invalidToken'
+  if (failure.httpStatus === 404) return 'github.repoNotFoundOrNoAccess'
+  return null
+}
+
+/**
  * Push の最初の metadata.json の読み取りの HTTP の失敗（E-1009）。
  * レート制限も E-1009 の `github.metadataFetchFailed` のまま（pushFailure の rateLimited には通さない）。
  * 権限不足の 403（GitLab だけ）は E-1009 のまま文言だけ `settings.gitlab.scopeMissing`（#384）
@@ -446,6 +459,11 @@ export async function pushAllWithTreeAPI(
     // 1. デフォルトブランチを取得
     const repoInfo = await remote.getRepoInfo({ ...pushExtras, cache: 'no-store' })
     if (repoInfo.kind === 'failed') {
+      const f = repoInfo.failure
+      const wording = remote.id === 'gitlab' && f.kind === 'http' ? gitlabRepoInfoWording(f) : null
+      if (wording && f.kind === 'http') {
+        return { success: false, message: wording, errorCode: 'E-1002', httpStatus: f.httpStatus }
+      }
       return pushFailure(repoInfo.failure, 'github.repoFetchFailed', 'E-1002', 'E-1001')
     }
     const branch = repoInfo.branch
@@ -1201,7 +1219,10 @@ export async function testGitHubConnection(settings: Settings): Promise<TestResu
       return fail(gitlab ? 'github.repoNotFoundOrNoAccess' : 'github.repoNotFound', 'E-3005')
     }
     if (isRateLimitedFailure(f)) return rateLimited('E-3006')
-    if (f.httpStatus === 401) return fail('github.noPermission', 'E-3007')
+    // GitLab のツリーの 401 も、トークンが無効か期限切れ（GitLab の 401 は認証の失敗だけ。Pull の 401 と揃える。§4.14）
+    if (f.httpStatus === 401) {
+      return fail(gitlab ? 'settings.gitlab.invalidToken' : 'github.noPermission', 'E-3007')
+    }
     return fail('github.repoFetchFailed', 'E-3008')
   } catch (error) {
     console.error('GitHub test error:', error)
