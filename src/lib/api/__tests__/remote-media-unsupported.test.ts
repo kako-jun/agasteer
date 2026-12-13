@@ -440,7 +440,7 @@ describe('URL のホストで同期先を選ぶ（本物の窓口）', () => {
 // 設定の同期先が GitLab でトークンが無い（PR 12 まで画面からは来ない）
 // ============================================
 
-describe('設定の同期先が GitLab で gitlabToken が無ければ、メディアは全部 not_configured（通信しない）', () => {
+describe('設定の同期先が GitLab で gitlabToken が無く、GitHub のトークンも無ければ、メディアは全部 not_configured（通信しない）', () => {
   it('アップロード・一覧・削除・取得・確保は not_configured、リトライは {0, 0}', async () => {
     vi.doMock('../../sync/sync-target', async (importOriginal) => ({
       ...(await importOriginal<typeof import('../../sync/sync-target')>()),
@@ -449,7 +449,7 @@ describe('設定の同期先が GitLab で gitlabToken が無ければ、メデ�
     seedPending(FILE_NAME, RAW_URL)
     const media = await import('../media')
     const library = await import('../media-library')
-    const settings = makeSettings()
+    const settings = makeSettings({ token: '' })
     const notConfigured = { ok: false, errorKind: 'not_configured' }
     expect(await media.uploadMedia(makeFile('x.png', 'data'), settings)).toEqual(notConfigured)
     expect(await library.listMediaAssets(settings)).toEqual(notConfigured)
@@ -460,6 +460,31 @@ describe('設定の同期先が GitLab で gitlabToken が無ければ、メデ�
     expect(mediaStore.pending.size).toBe(1)
     expect(fetchFn).not.toHaveBeenCalled()
     expectSilent()
+  })
+})
+
+describe('URL から始まる操作は、設定の同期先でなく URL の同期先のトークンで決める（#384・E-2）', () => {
+  it('設定の同期先が GitLab で gitlabToken が無くても、GitHub の URL は token で読み、保留も上げる', async () => {
+    vi.doMock('../../sync/sync-target', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('../../sync/sync-target')>()),
+      getSyncTarget: () => ({ provider: 'gitlab', token: '', repoName: 'g/p' }),
+    }))
+    const remote = makeFakeRemote()
+    const { media, library, createMediaRemote } = await loadWithRemote(remote)
+    seedPending(FILE_NAME, RAW_URL)
+    const settings = makeSettings()
+    const notConfigured = { ok: false, errorKind: 'not_configured' }
+    // 置き場を設定から決める操作は、設定の同期先のトークンが無いので止まる
+    expect(await media.uploadMedia(makeFile('x.png', 'data'), settings)).toEqual(notConfigured)
+    expect(await library.listMediaAssets(settings)).toEqual(notConfigured)
+    expect(await media.ensureMediaRepo(settings)).toEqual(notConfigured)
+    // URL から始まる操作は GitHub のトークンで進む
+    expect((await media.fetchMedia(RAW_URL, settings)).ok).toBe(true)
+    expect(await media.retryPendingUploads(settings)).toEqual({ attempted: 1, uploaded: 1 })
+    expect(createMediaRemote).toHaveBeenCalledWith(settings, 'github')
+    expect(remote.fetchFile).toHaveBeenCalledTimes(1)
+    expect(remote.upload).toHaveBeenCalledTimes(1)
+    expect(mediaStore.pending.size).toBe(0)
   })
 })
 
