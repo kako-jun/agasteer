@@ -10,6 +10,7 @@ vi.mock('../../diagnostics/record', () => ({ recordDiag: diag.fn }))
 
 import { GitLabRemote } from './gitlab-remote'
 import type { CommitTreePlan, RemoteTreeEntry } from './types'
+import type { TreeItem } from '../github/push-tree'
 
 const H0 = 'a'.repeat(40)
 const NEW = 'b'.repeat(40)
@@ -40,7 +41,9 @@ const baseEntries: RemoteTreeEntry[] = [
   { path: '.agasteer/notes/a.md', mode: '100644', type: 'blob', sha: 'c'.repeat(40) },
 ]
 const plan = (
-  entries = [{ path: '.agasteer/notes/a.md', mode: '100644', type: 'blob', content: 'v2' }]
+  entries: TreeItem[] = [
+    { path: '.agasteer/notes/a.md', mode: '100644', type: 'blob', content: 'v2' },
+  ]
 ): CommitTreePlan => ({
   branch: 'main',
   baseCommitSha: H0,
@@ -97,6 +100,7 @@ describe('GitLabRemote.commitTree', () => {
   it.each([
     ['文字列', 'The file has changed since you started editing it: x.md', 'file-changed'],
     ['配列', ['A file with this name already exists'], 'already-exists'],
+    ['文字列（無いパス）', "A file with this name doesn't exist", 'missing'],
     [
       'オブジェクト',
       { base: ['9:reference update: reference does not point to expected object.'] },
@@ -146,6 +150,26 @@ describe('GitLabRemote.commitTree', () => {
     )
     expect(r).toEqual({ kind: 'failed', stage: 'commit', failure: { kind: 'malformed' } })
     expect(fn).not.toHaveBeenCalled()
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { reason: 'unsafe-path' }]])
+  })
+
+  it('目標に同じパスが 2 回あれば送らない（診断 duplicate-path。通信もしない）', async () => {
+    const fn = stub(() => json(201, { id: NEW, parent_ids: [H0] }))
+    const item = { path: '.agasteer/notes/a.md', mode: '100644', type: 'blob', content: 'x' }
+    const r = await remote().commitTree(plan([item, { ...item, content: 'y' }]))
+    expect(r).toEqual({ kind: 'failed', stage: 'commit', failure: { kind: 'malformed' } })
+    expect(fn).not.toHaveBeenCalled()
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { reason: 'duplicate-path' }]])
+  })
+
+  it('差分の不整合（内容の無い新しい SHA）は送らない（診断 self-check。通信もしない）', async () => {
+    const fn = stub(() => json(201, { id: NEW, parent_ids: [H0] }))
+    const r = await remote().commitTree(
+      plan([{ path: '.agasteer/notes/new.md', mode: '100644', type: 'blob', sha: 'd'.repeat(40) }])
+    )
+    expect(r).toEqual({ kind: 'failed', stage: 'commit', failure: { kind: 'malformed' } })
+    expect(fn).not.toHaveBeenCalled()
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { reason: 'self-check' }]])
   })
 
   it('基準コミットがあるのに H0 の tree が渡されなければ送らない', async () => {
@@ -157,9 +181,23 @@ describe('GitLabRemote.commitTree', () => {
       failure: { kind: 'malformed' },
     })
     expect(fn).not.toHaveBeenCalled()
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { reason: 'self-check' }]])
   })
 
-  it('読み直しで基準コミットがあるのにブランチが空 → ref の段階の 404', async () => {
+  it('読み直しが失敗したら送らない（head の段階。GitHub の HEAD の取得と同じ写像に乗せる）', async () => {
+    const fn = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') throw new Error('must not post')
+      return json(503, { message: '503 Service Unavailable' })
+    })
+    vi.stubGlobal('fetch', fn)
+    expect(await remote().commitTree(plan())).toEqual({
+      kind: 'failed',
+      stage: 'head',
+      failure: { kind: 'http', httpStatus: 503 },
+    })
+  })
+
+  it('読み直しで基準コミットがあるのにブランチが空 → head の段階の 404', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
@@ -170,7 +208,7 @@ describe('GitLabRemote.commitTree', () => {
     )
     expect(await remote().commitTree(plan())).toEqual({
       kind: 'failed',
-      stage: 'ref',
+      stage: 'head',
       failure: { kind: 'http', httpStatus: 404 },
     })
   })

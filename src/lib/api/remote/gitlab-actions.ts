@@ -13,6 +13,7 @@
  *   `create` が先に来ると黙って落ちる組がある（C4）
  * - `move`・作者・mode は使わない
  * - `.`・`..`・空の段を含むパスは送らない（GitLab は途中の `..` を黙って解決し、別の場所に書く。C10）
+ * - 目標に同じパスが 2 回ある入力は送らない（どちらを書くべきか決まらない。黙って片方に寄せない）
  */
 
 import type { TreeItem } from '../github/push-tree'
@@ -34,11 +35,20 @@ export type GitLabAction =
   /** `content` を省いた `create` は空ファイルになる（C20） */
   | { action: 'create'; file_path: string; encoding: 'base64'; content?: string }
 
+/**
+ * 送らずに止めた理由の固定分類（診断 `commit-failed` の `reason` にそのまま使う）。
+ * unsafe-path = `.`・`..`・空の段・先頭の `/` を含むパス、duplicate-path = 目標に同じパスが 2 回ある、
+ * self-check = それ以外の不整合（内容の無い新しい SHA・検算の不一致）
+ */
+export type ActionsErrorCode = 'unsafe-path' | 'duplicate-path' | 'self-check'
+
 export type BuildActionsResult =
   | { kind: 'ok'; actions: GitLabAction[] }
-  | { kind: 'error'; reason: string }
+  | { kind: 'error'; code: ActionsErrorCode; reason: string }
 
-export type VerifyActionsResult = { kind: 'ok' } | { kind: 'error'; reason: string }
+export type VerifyActionsResult =
+  | { kind: 'ok' }
+  | { kind: 'error'; code: ActionsErrorCode; reason: string }
 
 /** 空の blob の SHA（`.gitkeep`） */
 const EMPTY_BLOB_SHA = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
@@ -71,11 +81,15 @@ interface TargetBlob {
   content?: string
 }
 
-/** 目標のファイル集合を path → {SHA, 内容} にする（同じパスが重なったら後のものを使う） */
-async function targetMap(entries: TreeItem[]): Promise<Map<string, TargetBlob>> {
+/**
+ * 目標のファイル集合を path → {SHA, 内容} にする。同じパスが 2 回あれば null（どちらを書くべきか決まらないので、
+ * 黙ってどちらかに寄せず、送らずに失敗させる）
+ */
+async function targetMap(entries: TreeItem[]): Promise<Map<string, TargetBlob> | null> {
   const out = new Map<string, TargetBlob>()
   for (const e of entries) {
     if (e.type !== 'blob') continue
+    if (out.has(e.path)) return null
     if (e.content !== undefined) {
       out.set(e.path, { sha: await calculateGitBlobSha(e.content), content: e.content })
     } else if (e.sha) {
@@ -98,6 +112,7 @@ export async function buildGitLabActions(
 ): Promise<BuildActionsResult> {
   const base = blobMap(baseEntries)
   const target = await targetMap(targetEntries)
+  if (!target) return { kind: 'error', code: 'duplicate-path', reason: 'duplicate path' }
   const actions: GitLabAction[] = []
 
   for (const [path, t] of target) {
@@ -119,7 +134,7 @@ export async function buildGitLabActions(
       } else if (t.sha === EMPTY_BLOB_SHA) {
         actions.push({ action: 'create', file_path: path, encoding: 'base64' })
       } else {
-        return { kind: 'error', reason: 'new path without content' }
+        return { kind: 'error', code: 'self-check', reason: 'new path without content' }
       }
       continue
     }
@@ -135,7 +150,7 @@ export async function buildGitLabActions(
     } else if (t.sha === EMPTY_BLOB_SHA) {
       actions.push({ action: 'update', file_path: path, encoding: 'base64', content: '' })
     } else {
-      return { kind: 'error', reason: 'changed path without content' }
+      return { kind: 'error', code: 'self-check', reason: 'changed path without content' }
     }
   }
 
@@ -144,7 +159,8 @@ export async function buildGitLabActions(
   }
 
   for (const a of actions) {
-    if (!isSafeActionPath(a.file_path)) return { kind: 'error', reason: 'unsafe path' }
+    if (!isSafeActionPath(a.file_path))
+      return { kind: 'error', code: 'unsafe-path', reason: 'unsafe path' }
   }
 
   actions.sort((a, b) =>
@@ -195,21 +211,22 @@ export async function verifyGitLabActions(
 ): Promise<VerifyActionsResult> {
   const files = blobMap(baseEntries)
   for (const a of actions) {
-    if (!isSafeActionPath(a.file_path)) return { kind: 'error', reason: 'unsafe path' }
+    if (!isSafeActionPath(a.file_path))
+      return { kind: 'error', code: 'unsafe-path', reason: 'unsafe path' }
     const exists = files.has(a.file_path)
     switch (a.action) {
       case 'delete':
-        if (!exists) return { kind: 'error', reason: 'delete of missing path' }
+        if (!exists) return { kind: 'error', code: 'self-check', reason: 'delete of missing path' }
         files.delete(a.file_path)
         break
       case 'update':
-        if (!exists) return { kind: 'error', reason: 'update of missing path' }
+        if (!exists) return { kind: 'error', code: 'self-check', reason: 'update of missing path' }
         files.set(a.file_path, await actionBlobSha(a))
         break
       case 'create':
-        if (exists) return { kind: 'error', reason: 'create of existing path' }
+        if (exists) return { kind: 'error', code: 'self-check', reason: 'create of existing path' }
         if (isDirectory(files, a.file_path)) {
-          return { kind: 'error', reason: 'create over a directory' }
+          return { kind: 'error', code: 'self-check', reason: 'create over a directory' }
         }
         // 黙って落ちる（このあと目標と合わずに失敗になる）
         if (hasFileAncestor(files, a.file_path)) break
@@ -219,9 +236,12 @@ export async function verifyGitLabActions(
   }
 
   const target = await targetMap(targetEntries)
-  if (target.size !== files.size) return { kind: 'error', reason: 'result differs from target' }
+  if (!target) return { kind: 'error', code: 'duplicate-path', reason: 'duplicate path' }
+  if (target.size !== files.size)
+    return { kind: 'error', code: 'self-check', reason: 'result differs from target' }
   for (const [path, t] of target) {
-    if (files.get(path) !== t.sha) return { kind: 'error', reason: 'result differs from target' }
+    if (files.get(path) !== t.sha)
+      return { kind: 'error', code: 'self-check', reason: 'result differs from target' }
   }
   return { kind: 'ok' }
 }

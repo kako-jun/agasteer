@@ -170,7 +170,11 @@ export type CommitTreeResult =
     }
   | {
       kind: 'failed'
-      stage: 'tree' | 'commit' | 'ref'
+      /**
+       * 失敗した段階（呼び出し側が E コードを選ぶ）。`head` は GitLab だけで、送る直前の先端の読み直し
+       * （GitHub の HEAD の取得と同じ写像。E-1005・429 は E-1003）。GitHub は `head` を返さない
+       */
+      stage: 'tree' | 'commit' | 'ref' | 'head'
       failure: RemoteFailure
       /**
        * 同時 Push で他の端末が先に着地した（#387）。GitHub は先端の更新が非 fast-forward で拒否されたとき。

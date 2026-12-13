@@ -664,6 +664,11 @@ export async function pushAllWithTreeAPI(
       if (committed.stage === 'commit') {
         return pushFailure(committed.failure, 'github.commitCreateFailed', 'E-1014', 'E-1013')
       }
+      // 送る直前の先端の読み直しの失敗（GitLab だけ）。先端の読み取りなので、上の HEAD の取得と同じ写像（§1.3）。
+      // GitHub は `head` を返さない
+      if (committed.stage === 'head') {
+        return pushFailure(committed.failure, 'github.branchFetchFailed', 'E-1005', 'E-1003')
+      }
       return pushFailure(committed.failure, 'github.branchUpdateFailed', 'E-1016', 'E-1015')
     }
     // できたコミットの親が Push の開始時の先端（H0）でなければ、成功扱いにしない（設計書 §1.2）。
