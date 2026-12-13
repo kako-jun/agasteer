@@ -93,14 +93,15 @@ describe('testGitHubConnection × GitLabRemote（実物）', () => {
     })
   })
 
-  // 表 A（§4.14 の直し 1 との整合）。GitLab の 401 は認証の失敗だけなので、ツリーの 401 も「無効か期限切れ」
-  it('ツリーの 404 は repoNotFoundOrNoAccess / E-3005', async () => {
+  // 表 A（§4.14 の直し 1 との整合）。プロジェクトが読めたあとのツリーの 404 はプロジェクトの有無を意味しないので、
+  // 以前の文言のまま。GitLab の 401 は認証の失敗だけなので、ツリーの 401 は「無効か期限切れ」
+  it('ツリーの 404 は repoNotFound / E-3005（プロジェクトは読めたので「見つからないか、アクセス権がない」にしない）', async () => {
     const { fake } = setup()
     fake.seed([{ 'a.md': 'x' }])
     fake.failNext('getTree', 404, '404 Tree Not Found')
     expect(await testGitHubConnection(settingsWith())).toEqual({
       success: false,
-      message: 'github.repoNotFoundOrNoAccess',
+      message: 'github.repoNotFound',
       errorCode: 'E-3005',
       httpStatus: 404,
     })

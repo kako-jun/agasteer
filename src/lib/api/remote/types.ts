@@ -184,7 +184,16 @@ export type InitEmptyRepoResult =
  */
 export type CheckConnectionResult =
   | { kind: 'ok' }
-  | { kind: 'failed'; stage: 'user' | 'repo'; failure: RemoteFailure }
+  | {
+      kind: 'failed'
+      stage: 'user' | 'repo'
+      failure: RemoteFailure
+      /**
+       * GitLab だけ: プロジェクトは読めたあとの、ツリーの読み取りで失敗した（stage は 'repo' のまま）。
+       * この段階の 404 はプロジェクトの有無を意味しないので、文言を分ける（設計書 §4.14）
+       */
+      step?: 'tree'
+    }
 
 /** Push の進捗の段階（`sync/push-stages.ts` の段階番号への対応は呼び出し側が持つ） */
 export type CommitStage = 'upload' | 'commit' | 'finalize'

@@ -496,6 +496,7 @@ describe('GitLab 形式だけの規則', () => {
     expect(await gl.checkConnection()).toEqual({
       kind: 'failed',
       stage: 'repo',
+      step: 'tree',
       failure: { kind: 'http', httpStatus: 403, insufficientScope: true },
     })
     // Pull 側の読み取り
@@ -1006,6 +1007,7 @@ describe('GitLab: 接続テスト（checkConnection）', () => {
     expect(await env.remote.checkConnection()).toEqual({
       kind: 'failed',
       stage: 'repo',
+      step: 'tree',
       failure: { kind: 'http', httpStatus: 404 },
     })
   })
@@ -1016,6 +1018,7 @@ describe('GitLab: 接続テスト（checkConnection）', () => {
     expect(await env.remote.checkConnection()).toEqual({
       kind: 'failed',
       stage: 'repo',
+      step: 'tree',
       failure: { kind: 'http', httpStatus: 401 },
     })
   })

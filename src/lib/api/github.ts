@@ -1214,9 +1214,14 @@ export async function testGitHubConnection(settings: Settings): Promise<TestResu
     // リポジトリ参照確認
     // トークンの権限不足（GitLab の 403 `insufficient_granular_scope`）は固定文言でマニュアルへ誘導する（権限名は出さない）
     if (f.insufficientScope) return fail('settings.gitlab.scopeMissing', 'E-3008')
-    // GitLab は見えないプロジェクトにも 404 を返す（権限が無いのか、無いのかを区別できない。§3.4）
+    // GitLab は見えないプロジェクトにも 404 を返す（権限が無いのか、無いのかを区別できない。§3.4）。
+    // プロジェクトが読めたあとのツリーの 404 はプロジェクトの有無を意味しないので、以前の文言のまま（§4.14）
     if (f.httpStatus === 404) {
-      return fail(gitlab ? 'github.repoNotFoundOrNoAccess' : 'github.repoNotFound', 'E-3005')
+      const projectMissing = gitlab && result.step !== 'tree'
+      return fail(
+        projectMissing ? 'github.repoNotFoundOrNoAccess' : 'github.repoNotFound',
+        'E-3005'
+      )
     }
     if (isRateLimitedFailure(f)) return rateLimited('E-3006')
     // GitLab のツリーの 401 も、トークンが無効か期限切れ（GitLab の 401 は認証の失敗だけ。Pull の 401 と揃える。§4.14）

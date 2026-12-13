@@ -359,7 +359,9 @@ export class GitLabRemote implements SyncRemote {
       `${this.projectUrl}/repository/tree?ref=${encodeURIComponent(branch)}&per_page=1`,
       options
     )
-    if (!res.ok) return { kind: 'failed', stage: 'repo', failure: await gitlabFailure(res) }
+    if (!res.ok) {
+      return { kind: 'failed', stage: 'repo', step: 'tree', failure: await gitlabFailure(res) }
+    }
     return { kind: 'ok' }
   }
 
