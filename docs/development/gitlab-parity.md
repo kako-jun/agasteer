@@ -142,25 +142,25 @@ T32（#316、Push 直後の ref が古い）は、その後も再現しておら
 
 `src` 全体を `api.github`・`fetch(`・`repoName`・`token`・`sha`・`Base64`・`rate`・`truncated`・`.gitkeep`・`404|409|422` 等で洗い、GitHub に依存する処理が上の表に入っていることを確認した。
 
-| 洗い出した場所                                                                                                                                                 | 対応する行            |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| `api/github.ts`（`saveToGitHub`・`pushAllWithTreeAPI`・`pullFromGitHub`・`fetchRemoteHeadSha`・`fetchRemotePushCount`・`testGitHubConnection`・`pullArchive`） | 1〜12、19〜22、25〜34 |
-| `api/github/http.ts`（`fetchGitHubContents`・`validateGitHubSettings`・並列ワーカー）                                                                          | 7、19、20             |
-| `api/github/pull-base.ts`（ref・tree・commit・blob、空 tree、truncated）                                                                                       | 12〜15、18、22        |
-| `api/github/pull-archive.ts`・`pull-map.ts`（葉の取得、SHA キャッシュ）                                                                                        | 17、19                |
-| `api/github/snapshot.ts`（commit→tree→blob の SHA 指定読み）                                                                                                   | 13、24                |
-| `api/github/create-tree.ts`・`tree-error.ts`（422 再送）                                                                                                       | 31                    |
-| `api/github/push-tree.ts`（tree エントリ、SHA 再利用、`.gitkeep`）                                                                                             | 26〜28                |
-| `api/github/rate-limit.ts`・`sha.ts`・`encoding.ts`・`paths.ts`                                                                                                | 45、17、35、36        |
-| `api/media.ts`・`media-library.ts`・`media/history.ts`・`media/http.ts`・`media/naming.ts`・`media/validation.ts`                                              | 11、37〜43            |
-| `diagnostics/ref-verify.ts`・`stale-extras.ts`                                                                                                                 | 47、48                |
-| `api/sync.ts`・`actions/conflict-merge.ts`・`sync/three-way-merge.ts`・`sync/push-stages.ts`                                                                   | 30、49                |
-| `data/storage.ts`・`archive-cache.ts`（`repoName` をキーにした保存）                                                                                           | 51                    |
-| `app-state.svelte.ts`（Push ハング検出・`promptPushHangRecovery`）・`stores/stale-checker.svelte.ts`（`tryRescueStalePush`）                                   | 54                    |
-| `components/settings/GitHubSettings.svelte`（リポジトリを開くリンク・ガイドの URL）                                                                            | 53、7                 |
-| `actions/stale-check-failure.ts`・`actions/conflict-merge.ts`・`conflict-resolve.ts`・`conflict-dialog.ts`（T13・T27・T37・T38 の層）                          | 22、24、45、49、50    |
-| `preview/media-resolve.ts`（メディアの解決。プロバイダ経由）                                                                                                   | 41、42                |
-| `index.html`・`vite.config.ts`（CSP・Service Worker の接続先制限）                                                                                             | 6（制限なしを確認）   |
+| 洗い出した場所                                                                                                                                                                  | 対応する行            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `api/github.ts`（`saveToGitHub`・`pushAllWithTreeAPI`・`pullFromGitHub`・`fetchRemoteHeadSha`・`fetchRemotePushCount`・`testGitHubConnection`・`pullArchive`）                  | 1〜12、19〜22、25〜34 |
+| `api/github/http.ts`（`fetchGitHubContents`・`validateGitHubSettings`・並列ワーカー）                                                                                           | 7、19、20             |
+| `api/github/pull-base.ts`（ref・tree・commit・blob、空 tree、truncated）                                                                                                        | 12〜15、18、22        |
+| `api/github/pull-archive.ts`・`pull-map.ts`（葉の取得、SHA キャッシュ）                                                                                                         | 17、19                |
+| `api/github/snapshot.ts`（commit→tree→blob の SHA 指定読み）                                                                                                                    | 13、24                |
+| `api/github/create-tree.ts`・`tree-error.ts`（422 再送）                                                                                                                        | 31                    |
+| `api/github/push-tree.ts`（tree エントリ、SHA 再利用、`.gitkeep`）                                                                                                              | 26〜28                |
+| `api/github/rate-limit.ts`・`sha.ts`・`encoding.ts`・`paths.ts`                                                                                                                 | 45、17、35、36        |
+| `api/media.ts`・`media-library.ts`・`remote/github-media.ts`・`remote/github-media-history.ts`・`media/media-url.ts`・`media/http.ts`・`media/naming.ts`・`media/validation.ts` | 11、37〜43            |
+| `diagnostics/ref-verify.ts`・`stale-extras.ts`                                                                                                                                  | 47、48                |
+| `api/sync.ts`・`actions/conflict-merge.ts`・`sync/three-way-merge.ts`・`sync/push-stages.ts`                                                                                    | 30、49                |
+| `data/storage.ts`・`archive-cache.ts`（`repoName` をキーにした保存）                                                                                                            | 51                    |
+| `app-state.svelte.ts`（Push ハング検出・`promptPushHangRecovery`）・`stores/stale-checker.svelte.ts`（`tryRescueStalePush`）                                                    | 54                    |
+| `components/settings/GitHubSettings.svelte`（リポジトリを開くリンク・ガイドの URL）                                                                                             | 53、7                 |
+| `actions/stale-check-failure.ts`・`actions/conflict-merge.ts`・`conflict-resolve.ts`・`conflict-dialog.ts`（T13・T27・T37・T38 の層）                                           | 22、24、45、49、50    |
+| `preview/media-resolve.ts`（メディアの解決。プロバイダ経由）                                                                                                                    | 41、42                |
+| `index.html`・`vite.config.ts`（CSP・Service Worker の接続先制限）                                                                                                              | 6（制限なしを確認）   |
 
 アプリ外の GitHub 参照（`app-state.svelte.ts` の Nostalgic カウンタ、`ui/font.ts` の Google Fonts、ユーザーガイドの GitHub 上のリンク）は同期先に無関係。
 
