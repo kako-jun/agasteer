@@ -63,7 +63,7 @@ Add the permissions listed in the next section, [3. Token permissions](#3-token-
 
 ### Step 5: Create and copy the token
 
-Click "Generate token" and copy the token that appears (it starts with `glpat-`).
+Click the button at the bottom that creates the token (such as "Generate token"; the button's name has not been checked on the screen) and copy the token that appears (it starts with `glpat-`).
 
 > **Important**: The token is shown only once. Be sure to copy it on this screen.
 
@@ -71,7 +71,7 @@ Click "Generate token" and copy the token that appears (it starts with `glpat-`)
 
 ## 3. Token permissions
 
-During Agasteer's development, the following set of permissions was **confirmed to work** (with a fine-grained token limited to the one sync project, every API call Agasteer makes succeeded: reading the project and branch, committing to main, reading files and trees, and the bulk download).
+During Agasteer's development, the following set of permissions was **confirmed to work for syncing notes** (with a fine-grained token limited to the one sync project, every API call Agasteer makes to sync your notes succeeded: reading the project and branch, committing to main, reading files and trees, and the bulk download). Attachments (the `-media` project) and the API used to show the attachments' storage size were not tried with this token (see [If you use attachments](#if-you-use-attachments) below).
 
 | Permission (name on GitLab's screen) | Type            | Used by Agasteer for                                                                                            |
 | ------------------------------------ | --------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -83,7 +83,7 @@ During Agasteer's development, the following set of permissions was **confirmed 
 | **Personal Access Token: Read**      | User (optional) | Showing the token's expiration date in the connection test. Without it, no date is shown; everything else works |
 
 - This is a set that was **confirmed to work**. Whether fewer permissions would do (whether each one is required on its own) has not been checked.
-- **Branch: Create, Branch: Delete and User: Read were not needed** (Agasteer only writes to the existing main branch).
+- **Branch: Create, Branch: Delete and User: Read were not needed for syncing notes** (Agasteer only writes to the existing main branch).
 - If a permission is missing, Agasteer shows "The token does not have enough permissions. See "Token permissions" in the manual." It does not say which permission is missing. Compare your token with this table.
 
 ### If you use attachments
@@ -91,7 +91,7 @@ During Agasteer's development, the following set of permissions was **confirmed 
 Attachments (images, videos and so on) are stored in a separate project named `{project name}-media` (e.g. `memo-media` if your notes are in `memo`, under the same group). Agasteer tries to create this project the first time you attach a file.
 
 - **The permissions needed to create and read the `-media` project have not been confirmed on a real account yet.** This section will be updated once they are.
-- If you limit the token (Group and project access) to the sync project only, the token cannot read the `-media` project. To use attachments, the token must also include the `-media` project. Only existing projects can be selected, so create the `-media` project yourself first (as Private) to be able to select it. Whether attachments work this way has not been confirmed yet either.
+- If you limit the token (Group and project access) to the sync project only, the token should not be able to read the `-media` project (because that project is not included; this has not been tried with Agasteer). To use attachments, the token must also include the `-media` project. Only existing projects can be selected, so create the `-media` project yourself first (as Private) to be able to select it. Whether attachments work this way has not been confirmed yet either.
 - On GitLab, deleting attachments does not reduce the project's storage size (see "About Storage Size" in [File Attachments](./features/attachments.md#about-storage-size)).
 
 ---
@@ -125,6 +125,7 @@ Agasteer's error messages end with a code starting with `E-`. The code tells you
 | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The token is invalid or has expired.                                                                    | The token was copied incorrectly, or it has expired. Create a new token and paste it again. The code tells you the step (E-3002 or E-3007 for the connection test, E-2003 for Pull, E-4004 for reading the archive, E-1002 for Push)                                      |
 | The repository was not found, or you do not have access to it.                                          | The URL is wrong, or the project is not included in the token. GitLab answers "not found" even for projects you cannot see, so check both. The code tells you the step (E-3005 for the connection test, E-2001 for Pull, E-4002 for reading the archive, E-1002 for Push) |
+| Repository not found                                                                                    | In the connection test, the project was read, but the list of files on the default branch could not be read (E-3005). The project was found, so the URL and the token's projects are right. Check that the default branch exists under the project's "Code" → "Branches"  |
 | The token does not have enough permissions. See "Token permissions" in the manual.                      | The token lacks a required permission. Compare it with the table in [3. Token permissions](#3-token-permissions). The code tells you the step (E-3008 for the connection test; for Push and Pull, the code of that step)                                                  |
 | The branch is protected and cannot be written. Check the project's protected branch settings on GitLab. | Under the project's "Settings" → "Repository" → "Protected branches", you are not allowed to push to main. Allow your role to push                                                                                                                                        |
 | Some notes or leaves end up with the same file path after … so they cannot be pushed.                   | Symbols, spaces or tabs, or long names made two notes or leaves map to the same file name. Rename one of them                                                                                                                                                             |

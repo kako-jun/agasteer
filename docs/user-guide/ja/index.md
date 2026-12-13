@@ -23,6 +23,8 @@
 - トークンの取得
 - Agasteerでの設定
 
+> GITLAB is a trademark of GitLab Inc. in the United States and other countries and regions.
+
 ---
 
 ## 使い方
@@ -87,7 +89,3 @@ Agasteerの見た目を自分好みに変えましょう。
 
 - **デモサイト**: [https://agasteer.llll-ll.com](https://agasteer.llll-ll.com)
 - **リポジトリ**: [https://github.com/kako-jun/agasteer](https://github.com/kako-jun/agasteer)
-
----
-
-> GITLAB is a trademark of GitLab Inc. in the United States and other countries and regions.

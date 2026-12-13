@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <sub>インストール不要・ブラウザで開くだけ（GitHub か GitLab のアカウントが必要です）</sub>
+  <sub>インストール不要・ブラウザで開くだけ（GitHubかGitLabのアカウントが必要です）</sub>
 </p>
 
 <p align="center">

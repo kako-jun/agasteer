@@ -23,6 +23,8 @@ Detailed instructions for setting up sync with GitHub or GitLab, required to cre
 - Getting a token
 - Configuring Agasteer
 
+> GITLAB is a trademark of GitLab Inc. in the United States and other countries and regions.
+
 ---
 
 ## Usage
@@ -87,7 +89,3 @@ Frequently asked questions and troubleshooting.
 
 - **Demo Site**: [https://agasteer.llll-ll.com](https://agasteer.llll-ll.com)
 - **Repository**: [https://github.com/kako-jun/agasteer](https://github.com/kako-jun/agasteer)
-
----
-
-> GITLAB is a trademark of GitLab Inc. in the United States and other countries and regions.
