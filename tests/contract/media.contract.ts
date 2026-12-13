@@ -4,6 +4,8 @@
  * メディアは、ノートのリポとは別の `{リポ}-media` の既定ブランチに置く（同期先ブランチの上書きは効かない。
  * `src/lib/api/remote/sync-branch.ts`）。そのため実行ごとの分離はせず、毎回ちがう内容の小さな画像を上げ、
  * 終わりに `finally` で消す（§4.3）。テスト用リポの `-media` も、中身が消えてよい使い捨てであること。
+ * 書き込みの前に、置き場が契約用の `{リポ}-media` と完全に一致することを確かめ、実行中は書き込みの見張り
+ * （`write-guard.ts`。ノートのリポへは書かせず、`-media` 以外への書き込みを送る前に止める）を付ける。
  * GitHub の履歴の畳み込みは `-media` の履歴を 1 コミットに置き換える。
  *
  * 通信はアプリのメディアの窓口（`createMediaRemote`。GitHub は `GithubMedia`、GitLab は `GitLabMedia`）をそのまま通す。
@@ -14,7 +16,7 @@
 import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
 import { OPTIONAL_ENV, readEnv } from './env'
-import { TIMEOUT, loadApp, observe } from './harness'
+import { TIMEOUT, loadApp, observe, useWriteGuard } from './harness'
 import { HOST_NAMES, createHost } from './hosts'
 
 const app = await loadApp()
@@ -40,13 +42,22 @@ const LIMIT_PROBE_MB = [1, 5, 10, 25, 50, 100]
 describe.each(HOST_NAMES)('契約テスト（メディア）: %s', (name) => {
   const host = createHost(name)
   const settings = host.settings()
+  useWriteGuard({ host: name, target: host.target, branch: null })
+
+  /** メディアの窓口を作り、置き場が契約用の `-media` と完全に一致することを書き込みの前に確かめる */
+  function mediaRemote() {
+    const media = app.createMediaRemote(settings)
+    expect(media.repoPath, 'メディアの置き場が契約用の -media ではありません').toBe(
+      `${host.target}-media`
+    )
+    return media
+  }
 
   it(
     'T74 画像添付 → 別端末で表示 → 削除 →（GitHub のみ）履歴の畳み込み',
     async () => {
-      const media = app.createMediaRemote(settings)
+      const media = mediaRemote()
       const repoPath = media.repoPath
-      expect(repoPath.endsWith('-media')).toBe(true)
 
       const ensured = await media.ensureRepo(repoPath)
       expect(ensured, 'メディアリポの確保（無ければ作る）').toEqual({ kind: 'ok' })
@@ -118,7 +129,7 @@ describe.each(HOST_NAMES)('契約テスト（メディア）: %s', (name) => {
     it(
       'T74 記録: アップロードの上限（失敗にしない）',
       async () => {
-        const media = app.createMediaRemote(settings)
+        const media = mediaRemote()
         const repoPath = media.repoPath
         const results: string[] = []
         const uploaded: string[] = []

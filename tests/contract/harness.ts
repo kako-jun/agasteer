@@ -5,15 +5,17 @@
  *   このファイルを各 `*.contract.ts` の先頭で静的に import し、アプリは `loadApp()` で動的に読み込む）
  * - 実行ごとの分離（`useIsolatedBranch`）: 既定ブランチから `contract-<日時>-<乱数>` を作り、GitLab では保護してから、
  *   同期先ブランチの上書き（`src/lib/api/remote/sync-branch.ts`）でそこへ向ける。終わりに `afterAll` の `finally` で
- *   保護を外して消す。既定ブランチの先頭が実行の前後で変わらないことを確かめる
+ *   保護を外して消す。既定ブランチの先頭が実行の前後で変わらないことを確かめる。実行中は書き込みの見張り
+ *   （`write-guard.ts`）で fetch を包み、契約用ブランチ以外へ向いた書き込みを送る前に止める
  * - 観測（失敗にしない値の記録）と、通信の数え上げ（fetch を包んで URL の種類と HTTP ステータスだけを数える。
  *   通信の中身・宛先は変えない。トークンはヘッダにだけあり、記録しない）
  */
-import { afterAll, beforeAll, expect } from 'vitest'
+import { afterAll, afterEach, beforeAll, expect } from 'vitest'
 import type { Leaf, Metadata, Note } from '../../src/lib/types'
 import { getSyncBranch, setBranchOverrideForTest } from '../../src/lib/api/remote/sync-branch'
 import { makeBranchName } from './branch-name'
 import type { ContractHost } from './hosts'
+import { installWriteGuard, type InstalledWriteGuard, type WriteGuardScope } from './write-guard'
 
 // ---------------------------------------------------------------------------
 // localStorage（端末ローカルの保存値）
@@ -174,14 +176,44 @@ export interface IsolatedBranch {
   expectDefaultBranchUntouched(): Promise<void>
 }
 
+/** 見張りが止めた書き込みが無いこと（アプリが例外を握りつぶして「失敗」に読み替えた場合も、ここで失敗にする） */
+function expectNoBlockedWrites(guard: InstalledWriteGuard | null): void {
+  if (!guard) return
+  const blocked = guard.violations.splice(0)
+  expect(blocked, '契約テストの見張りが、契約用ブランチ以外への書き込みを止めました').toEqual([])
+}
+
+/**
+ * describe の中で呼ぶ。書き込みの見張り（`write-guard.ts`）だけを付ける（使い捨てブランチを作らないテスト用。
+ * `branch: null` ならノートのリポへの書き込みをすべて止める）。beforeAll で付け、各テストの後に止めた書き込みが
+ * 無いことを確かめ、afterAll で外す
+ */
+export function useWriteGuard(scope: WriteGuardScope): void {
+  let guard: InstalledWriteGuard | null = null
+  beforeAll(() => {
+    guard = installWriteGuard(scope)
+  })
+  afterEach(() => expectNoBlockedWrites(guard))
+  afterAll(() => {
+    try {
+      expectNoBlockedWrites(guard)
+    } finally {
+      guard?.uninstall()
+      guard = null
+    }
+  })
+}
+
 /**
  * describe の中で呼ぶ。beforeAll で使い捨てブランチを作って向け先を切り替え、afterAll で必ず後始末する。
- * 最初の書き込みの前に、上書きが書き込み・読み取りの両方に効いていることを確かめる（効かなければ書く前に失敗）
+ * 最初の書き込みの前に、上書きが読み取りに効いていることを確かめる（効かなければ書く前に失敗）。
+ * 書き込みは、準備・後始末を含めて見張り（`write-guard.ts`）を通し、契約用ブランチ以外へ向いたものは送る前に止める
  */
 export function useIsolatedBranch(host: ContractHost, app: () => App): IsolatedBranch {
   const branch = makeBranchName()
   let defaultHeadBefore: string | null = null
   let created = false
+  let guard: InstalledWriteGuard | null = null
   const ctx: IsolatedBranch = {
     branch,
     defaultBranch: '',
@@ -195,6 +227,10 @@ export function useIsolatedBranch(host: ContractHost, app: () => App): IsolatedB
   }
 
   beforeAll(async () => {
+    // 同じファイルの前の suite（別の同期先）が残した端末ローカルの保存値を持ち込まない
+    switchToFreshDevice()
+    // 最初の通信（古いブランチの掃除）より前に見張りを付ける
+    guard = installWriteGuard({ host: host.name, target: host.target, branch })
     // 中断で残った古い contract-* ブランチを掃除（contract- で始まるものだけ。既定ブランチは消さない）
     await host.sweepStaleBranches()
     ctx.defaultBranch = await host.getDefaultBranch()
@@ -207,14 +243,24 @@ export function useIsolatedBranch(host: ContractHost, app: () => App): IsolatedB
     await expectOverrideEffective(host, app(), ctx)
   }, TIMEOUT)
 
+  afterEach(() => expectNoBlockedWrites(guard))
+
   afterAll(async () => {
     setBranchOverrideForTest(null)
-    if (!created) return
     try {
-      // 失敗してもブランチの後始末は必ず行う
-      await ctx.expectDefaultBranchUntouched()
+      if (created) {
+        try {
+          // 失敗してもブランチの後始末は必ず行う
+          await ctx.expectDefaultBranchUntouched()
+          expectNoBlockedWrites(guard)
+        } finally {
+          await host.cleanupBranch(branch)
+        }
+      }
     } finally {
-      await host.cleanupBranch(branch)
+      // 後始末の書き込みも見張りを通してから外す
+      guard?.uninstall()
+      guard = null
     }
   }, TIMEOUT)
 
@@ -233,8 +279,13 @@ async function expectOverrideEffective(
   // 読み取りの経路も使い捨てブランチを向いていること。存在しないブランチへ向けると、既定ブランチを
   // 読んでいれば success になるはず（GitHub は ref 無し＝empty_repository、GitLab は 404 の失敗）
   setBranchOverrideForTest(`${ctx.branch}-probe-none`)
-  const probe = await app.fetchRemoteHeadSha(settings)
-  setBranchOverrideForTest(ctx.branch)
+  let probe: Awaited<ReturnType<App['fetchRemoteHeadSha']>>
+  try {
+    probe = await app.fetchRemoteHeadSha(settings)
+  } finally {
+    // 読み取りが投げても、上書きを必ず使い捨てブランチへ戻す（存在しないブランチを向いたまま書かせない）
+    setBranchOverrideForTest(ctx.branch)
+  }
   expect(probe.status, '読み取りが同期先の上書きに従っていません').toBe(
     host.missingBranchHead.status
   )

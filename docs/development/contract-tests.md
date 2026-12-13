@@ -102,16 +102,22 @@ rm -f "$XDG_RUNTIME_DIR/agasteer-contract-gh-token" "$XDG_RUNTIME_DIR/agasteer-c
 
 アプリは常に既定ブランチへ書くので、契約テストは、ファイル（`*.contract.ts`）と同期先ごとに既定ブランチから `contract-<日時>-<乱数>` を作り、そこへ向けて流し、終わりに `afterAll` の `finally` で消します（`harness.ts` の `useIsolatedBranch`）。
 
-- **GitLab では、作ったブランチを保護してから流します**（gitlab.com が既定ブランチに付けるのと同じ条件: push・merge は Maintainers、force push は不可）。保護が付いて force を許していないことを読み直して確かめ、その上でアプリの Push が通ることを確かめます。後始末では、保護を外してから消します。
+- **GitLab では、作ったブランチを保護してから流します**（gitlab.com が既定ブランチに付けるのと同じ条件: push・merge は Maintainers、force push は不可）。保護が付いて push・merge が Maintainers（40）だけ・force を許していないことを読み直して確かめ、その上でアプリの Push が通ることを確かめます。後始末では、保護を外してから消します。
 - **既定ブランチへ書いていないことは、テストの中で確かめます**（実行前の先頭 SHA を記録し、各シナリオの最後と終了時に同じであることを `expect`。変わっていれば失敗。ブランチの後始末は必ず実行）。
-- 実行の開始時に、24 時間より古い `contract-*` ブランチ（中断で残ったもの）も消します（`contract-` で始まるものだけ。GitLab は保護を外してから）。それでも残ったら手で消してください。
+- 実行の開始時に、24 時間より古い `contract-*` ブランチ（中断で残ったもの）も消します（`contract-` で始まるものだけ。GitLab は保護を外してから）。一覧の前方一致（GitHub の `matching-refs`・GitLab の `search=^contract-`）が効かずに全ブランチが返っても、消すかどうかは名前で判断します。それでも残ったら手で消してください。
+- 壊す補助関数（ブランチの削除、GitLab の保護の解除、T78 の全ファイル削除）は、名前が `contract-` で始まらなければ通信の前に投げます。全ファイル削除は既定ブランチでないことも確かめます。
 - 向け先の切り替えは `src/lib/api/remote/sync-branch.ts` の `setBranchOverrideForTest` だけです（#385 で `api/github/sync-target.ts` から移した。`GithubRemote` と `GitLabRemote` の両方がここで同期先ブランチを決める）。画面・設定・保存値からは設定できません。上書きが無いとき（アプリの通常動作）は従来の `default_branch || 'main'` と同じ値です（`sync-branch.test.ts` と、通信ゴールデンが無変更で通ることで確認）。
-- メディア（`-media`）は上書きが効きません（メディアリポの既定ブランチに置く）。T74 は毎回ちがう内容の小さな画像を上げ、`finally` で消します。
+- メディア（`-media`）は上書きが効きません（メディアリポの既定ブランチに置く）。T74 は書き込みの前に、置き場が `<対象>-media` と完全に一致することを確かめ、毎回ちがう内容の小さな画像を上げ、`finally` で消します。
 - T75 は空のリポを使うので、上書きを使いません（アプリの通常どおり既定ブランチへ最初のコミットを作る）。
 
 ## 既定ブランチへ書かない保証
 
-- 最初の書き込みの前に、`getSyncBranch(既定ブランチ)` が使い捨てブランチを返すことと、読み取り（`fetchRemoteHeadSha`）が上書きに従うことを確かめる。存在しないブランチへ向けると、GitHub は `empty_repository`（ref が無い）、GitLab は 404 の失敗（`network_error`。空でないプロジェクトのブランチ 404 を空と推論しない。§1.4）になり、使い捨てブランチへ向けるとその先頭 SHA と一致する。効かない経路があれば、書き込み前に失敗する。
+- 最初の書き込みの前に、`getSyncBranch(既定ブランチ)` が使い捨てブランチを返すことと、読み取り（`fetchRemoteHeadSha`）が上書きに従うことを確かめる。存在しないブランチへ向けると、GitHub は `empty_repository`（ref が無い）、GitLab は 404 の失敗（`network_error`。空でないプロジェクトのブランチ 404 を空と推論しない。§1.4）になり、使い捨てブランチへ向けるとその先頭 SHA と一致する。読み取りが上書きに従わなければ、書き込み前に失敗する。
+- 書き込みは、上書きの確かめだけでは守れない（上書きを通らない書き込みの経路がある。例: GitHub で同期先のブランチが無いとき、アプリは空のリポとみなして `initEmptyRepo` で Contents API の PUT を `branch` なしで送り、既定ブランチへ `.gitkeep` を書く）。そのため実行中は `write-guard.ts` の見張りで fetch を包み、書き込み（GET・HEAD 以外）を 1 件ずつ宛先とブランチで確かめ、**許す範囲の外へ向いたものは送る前に投げて止めます**。アプリが例外を握りつぶして失敗に読み替えても、止めた記録を各テストの後と終了時に確かめて失敗にします。許す範囲:
+  - ノートのリポ（プロジェクト）: 契約用ブランチへの書き込み（GitHub は Contents API の PUT・DELETE の `branch` と `git/refs/heads/<ブランチ>` の PATCH、GitLab は Commits API の `branch`）と、ref を動かさない GitHub のオブジェクトの作成（`git/blobs`・`git/trees`・`git/commits`）。
+  - 準備: 契約用ブランチの作成と GitLab の保護（名前が今回の契約用ブランチと一致するものだけ）。後始末: `contract-` で始まるブランチの削除と GitLab の保護の解除（古い契約用ブランチの掃除も通すため）。
+  - メディアのリポ（`<対象>-media` と完全に一致するもの）: アプリのメディアの書き込み（リポの作成・アップロード・削除・GitHub の履歴の畳み込み）。上書きが効かず、アプリは常に既定ブランチへ書くので、ブランチは見ません。T74 はノートのリポへは一切書かせません。
+  - これ以外（別のリポ・別の同期先・知らない API）はすべて止めます。T75（空のリポ）は既定ブランチへ書くのが目的なので、見張りを付けません。
 - **テスト用リポには、実行中に誰も push しないこと。** 起きたら「既定ブランチの先頭が実行中に変わりました」で失敗する。
 
 ## 記録だけにする値（失敗にしない）
@@ -130,7 +136,7 @@ rm -f "$XDG_RUNTIME_DIR/agasteer-contract-gh-token" "$XDG_RUNTIME_DIR/agasteer-c
 
 トークンが来て流したときに、まずここを疑ってください。
 
-- GitLab の保護ブランチ API（`POST /protected_branches` の引数、`GET` の `allow_force_push`）と、ブランチの検索（`search=^contract-`）の応答。
+- GitLab の保護ブランチ API（`POST /protected_branches` の引数、`GET` の `allow_force_push`・`push_access_levels`・`merge_access_levels`）と、ブランチの検索（`search=^contract-`）の応答。
 - T78 の全ファイル削除: GitHub で、全 blob を消した tree（空の tree）を Git Data API で作れるか。GitLab で、全ファイルを `delete` するコミットが通るか。そのあとのアプリの Pull が「空の成功」になるか（C3 の実測では、全ファイル削除のコミットのルートのツリーは 200 の `[]`）。
 - T76 の GitLab の E コードと文言（コードから読んだ期待値: Pull は E-2003／E-2001、Push は E-1002。文言は `settings.gitlab.invalidToken`・`github.repoNotFoundOrNoAccess`）。GitHub の文言（`github.noPermission`・`github.repoNotFound`・`github.repoFetchFailed`）と Push の E-1002 も、コードから読んだもので実機では未確認。権限不足の 403 で、どの段階で止まるか（E コードは見ずに文言だけ確かめる）。
 - T74 の `-media` の確保・アップロード・削除・一覧が、このトークンの権限で通るか。削除の直後の存在確認が `absent` になるか（遅れて消える場合がある）。GitHub の畳み込みの結果。
