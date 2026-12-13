@@ -388,9 +388,11 @@ export function handleSettingsChange(payload: Partial<typeof settings.value>) {
     payload.repoName !== undefined ? getSyncTarget({ repoName: payload.repoName }).key : null
   const repoChanged =
     payload.repoName !== undefined && nextRepoKey !== getSyncTarget(settings.value).key
-  // トークンは同期先ごと（GitHub は `token`、GitLab は `gitlabToken`。#384）。どちらを変えても、閉じたときに取り直す
+  // トークンは同期先ごと（GitHub は `token`、GitLab は `gitlabToken`。#384）。どちらを変えても、閉じたときに取り直す。
+  // 未設定（undefined）と空文字は同じとみなす（`gitlabToken` は省略可。空の欄に触っただけで取り直さない）
   const tokenChanged = (['token', 'gitlabToken'] as const).some(
-    (field) => payload[field] !== undefined && payload[field] !== settings.value[field]
+    (field) =>
+      payload[field] !== undefined && (payload[field] ?? '') !== (settings.value[field] ?? '')
   )
   const next = { ...settings.value, ...payload }
   if (repoChanged) {
