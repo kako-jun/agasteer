@@ -21,7 +21,6 @@ import { getSyncTarget } from '../../sync/sync-target'
 import { getSyncBranch } from '../github/sync-target'
 import { attachLastCommitId, prepareActions, rereadResult, sendCommit } from './gitlab-commit'
 import {
-  GITLAB_API,
   gitlabFailure,
   gitlabGet,
   gitlabProjectUrl,
@@ -31,6 +30,7 @@ import {
 } from './gitlab-http'
 import { RateLimitRetry, defaultSleep, openGitLabBlobBatch, type Sleep } from './gitlab-bulk'
 import { GitLabMedia } from './gitlab-media'
+import { readGitLabTokenExpiry } from './gitlab-token-expiry'
 import type { MediaRemote } from './media-types'
 import type {
   BlobBatch,
@@ -57,10 +57,6 @@ import type {
 const TREE_PER_PAGE = 100
 /** ページ数の上限（10 万エントリ。超えたら truncated と同じ扱い。§1.5） */
 export const TREE_MAX_PAGES = 1000
-/** トークンの有効期限の読み取りの上限（接続テストの成功を待たせない。§4.14） */
-export const TOKEN_EXPIRY_TIMEOUT_MS = 5000
-/** 有効期限の形（`YYYY-MM-DD`。月は 01〜12、日は 01〜31 の範囲だけ見る。暦の検査まではしない） */
-const TOKEN_EXPIRY_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
 
 interface ProjectInfo {
   defaultBranch: string | null
@@ -367,45 +363,9 @@ export class GitLabRemote implements SyncRemote {
     return { kind: 'ok' }
   }
 
-  /**
-   * `GET /personal_access_tokens/self` の `expires_at`（C9 で形を確認済み）。細粒度のトークンでは
-   * `Personal Access Token: Read` が要り、無ければ 403 になるので、そのときは出さないだけ（§1.9）。
-   * 接続テストの成功を待たせないよう、5 秒（`TOKEN_EXPIRY_TIMEOUT_MS`）で打ち切る。呼び出し側の `signal` の
-   * 打ち切りも受ける。時間切れ・打ち切りも null（接続テストの成功はそのまま。§4.14 の直し 2）
-   */
-  async readTokenExpiry(options?: RemoteRequestOptions): Promise<string | null> {
-    const outer = options?.signal
-    if (outer?.aborted) return null
-    // `AbortSignal.timeout`・`AbortSignal.any` は使わない（偽のタイマーに乗らない。media/http.ts と同じやり方）
-    const controller = new AbortController()
-    const abort = () => controller.abort()
-    outer?.addEventListener('abort', abort, { once: true })
-    const timer = setTimeout(abort, TOKEN_EXPIRY_TIMEOUT_MS)
-    // 本文の読みが止まっても待ち続けないよう、打ち切りと競争させる
-    const aborted = new Promise<null>((resolve) => {
-      controller.signal.addEventListener('abort', () => resolve(null), { once: true })
-    })
-    try {
-      return await Promise.race([
-        this.fetchTokenExpiry({ ...options, signal: controller.signal }),
-        aborted,
-      ])
-    } finally {
-      clearTimeout(timer)
-      outer?.removeEventListener('abort', abort)
-    }
-  }
-
-  private async fetchTokenExpiry(options: RemoteRequestOptions): Promise<string | null> {
-    try {
-      const res = await this.get(`${GITLAB_API}/personal_access_tokens/self`, options)
-      if (!res.ok) return null
-      const data: unknown = await res.json()
-      const expiresAt = (data as { expires_at?: unknown } | null)?.expires_at
-      return typeof expiresAt === 'string' && TOKEN_EXPIRY_DATE.test(expiresAt) ? expiresAt : null
-    } catch {
-      return null
-    }
+  /** トークンの有効期限（手順は `gitlab-token-expiry.ts`。読めない・時間切れ・打ち切りは null。§1.9・§4.14） */
+  readTokenExpiry(options?: RemoteRequestOptions): Promise<string | null> {
+    return readGitLabTokenExpiry(this.client, options)
   }
 }
 
