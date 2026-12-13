@@ -7,6 +7,7 @@ import {
   RateLimitRetry,
   defaultSleep,
   fetchArchiveBlobs,
+  openGitLabBlobBatch,
   type Sleep,
 } from './gitlab-bulk'
 import type { ReadBlobResult } from './types'
@@ -297,6 +298,42 @@ describe('fetchArchiveBlobs', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+})
+
+describe('openGitLabBlobBatch: 429 で待つか（waitOnRateLimit）', () => {
+  const client = { projectUrl: 'https://gitlab.com/api/v4/projects/g%2Fp', token: 't' }
+  const file = { path: '.agasteer/notes/a.md', sha: 'a'.repeat(40) }
+
+  async function open(waitOnRateLimit: boolean | undefined) {
+    const { sleep, calls, release } = manualSleep()
+    const retry = new RateLimitRetry(sleep)
+    const readOne = sequence(LIMITED, OK)
+    const batch = await openGitLabBlobBatch({
+      client,
+      request: { commitSha: 'c'.repeat(40), scope: 'notes', files: [file], waitOnRateLimit },
+      retry,
+      readOne,
+    })
+    return { batch, retry, readOne, calls, release }
+  }
+
+  it('false（スナップショット）: 429 は待たずにそのまま返し、取り直さない', async () => {
+    const env = await open(false)
+    expect(await env.batch.readBytes(file)).toEqual(LIMITED)
+    expect(env.readOne).toHaveBeenCalledTimes(1)
+    expect(env.calls).toEqual([])
+    expect(env.retry.used).toBe(false)
+  })
+
+  it('省略（Pull）: 60 秒待ってから 1 回だけ取り直す', async () => {
+    const env = await open(undefined)
+    const p = env.batch.readBytes(file)
+    await flush()
+    expect(env.calls).toEqual([GITLAB_RATE_LIMIT_WAIT_MS])
+    env.release()
+    expect(await p).toEqual(OK)
+    expect(env.readOne).toHaveBeenCalledTimes(2)
   })
 })
 

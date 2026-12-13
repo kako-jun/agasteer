@@ -3,7 +3,8 @@
  * GitLab の本文のまとめ取り（archive.zip）と 429 の 1 回の待ち（#382 / #360 PR 10。設計書 §1.6・§4.10）。
  *
  * `GitLabWire`（偽リモート）の上で、`SyncRemote.openBlobBatch` と、それを使う Pull（`pullFromGitHub`）・
- * スナップショット（`fetchCommitSnapshot`）を流す。GitHub 版の窓口が通信を変えないことも確かめる。
+ * スナップショット（`fetchCommitSnapshot`）を流す。スナップショットは 429 で待たない（比較の 20 秒の上限に
+ * 負けるため）。GitHub 版の窓口が通信を変えないことも確かめる。
  * 同期先の判別だけ GitLab を認識する版に差し替える（PR 12 まで）。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +12,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../../sync/sync-target', async (importOriginal) =>
   (await import('./push-kit-mocks')).gitlabAwareSyncTarget(importOriginal)
 )
+// 診断の記録（Push の送信の失敗が書く）は IndexedDB に触れるので止める（push-gitlab.test.ts と同じ）
+const diag = vi.hoisted(() => ({ fn: vi.fn() }))
+vi.mock('../../../diagnostics/record', () => ({ recordDiag: diag.fn }))
 
 import type { Leaf, Settings } from '../../../types'
 import { FakeRemote } from './fake-remote'
@@ -396,7 +400,7 @@ describe('Pull（GitLab）: まとめ取りと 429 の待ち', () => {
   })
 })
 
-describe('スナップショット（GitLab）: まとめ取りと 429 の待ち', () => {
+describe('スナップショット（GitLab）: まとめ取りと、429 で待たないこと', () => {
   it('31 件: 範囲ごとに archive.zip を 1 回（Home と アーカイブ）', async () => {
     const env = gitlabEnv()
     const [c] = env.fake.seed([{ ...leafFiles(31), ...leafFiles(31, 'archive', 'old') }])
@@ -424,21 +428,21 @@ describe('スナップショット（GitLab）: まとめ取りと 429 の待ち
     expect(env.count(BLOB)).toBe(30)
   })
 
-  it('本文の 429 が 2 回続けば rateLimited（1 回目のあとに 60 秒待つ）', async () => {
+  it('本文の 429 は待たずに rateLimited（タイマーを進めずに終わり、待ちのタイマーを作らない。取り直さない）', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const env = gitlabEnv()
     const [c] = env.fake.seed([leafFiles(1)])
-    env.fake.rateLimit('getBlob', 2)
+    env.fake.rateLimit('getBlob')
     const p = fetchCommitSnapshot(env.settings, c, {
       includeArchive: false,
       contentCache: new Map(),
     })
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(await p).toMatchObject({ status: 'error', reason: 'rateLimited' })
-    expect(env.count(BLOB)).toBe(2)
+    expect(await settles(p)).toMatchObject({ status: 'error', reason: 'rateLimited' })
+    expect(vi.getTimerCount()).toBe(0)
+    expect(env.count(BLOB)).toBe(1)
   })
 
-  it('待っている間に比較の時間上限で打ち切られたら timeout', async () => {
+  it('時間上限の signal を渡していても、本文の 429 は timeout でなく rateLimited（待たない）', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const env = gitlabEnv()
     const [c] = env.fake.seed([leafFiles(1)])
@@ -449,10 +453,29 @@ describe('スナップショット（GitLab）: まとめ取りと 429 の待ち
       contentCache: new Map(),
       signal: ctrl.signal,
     })
-    await vi.advanceTimersByTimeAsync(10_000)
-    ctrl.abort()
-    expect(await p).toEqual({ status: 'error', reason: 'timeout' })
+    expect(await settles(p)).toMatchObject({ status: 'error', reason: 'rateLimited' })
+    expect(ctrl.signal.aborted).toBe(false)
     expect(env.count(BLOB)).toBe(1)
+  })
+
+  it('31 件で zip が 429 なら、1 件ずつに落とし、1 件ずつの 429 も待たずに rateLimited', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const env = gitlabEnv()
+    const [c] = env.fake.seed([leafFiles(31)])
+    env.fake.rateLimit('getArchive')
+    env.fake.rateLimit('getBlob')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const p = fetchCommitSnapshot(env.settings, c, {
+        includeArchive: false,
+        contentCache: new Map(),
+      })
+      expect(await settles(p)).toMatchObject({ status: 'error', reason: 'rateLimited' })
+      expect(env.count(ARCHIVE)).toBe(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 
@@ -1002,18 +1025,18 @@ describe('スナップショット（GitLab）: 追加の境界', () => {
     expect(env.count(BLOB)).toBe(0)
   })
 
-  it('Home の 429 で待って成功したあと、アーカイブの本文の 429 は待たずに rateLimited', async () => {
+  it('Home は 429 なし、アーカイブの本文だけ 429: 待たずに rateLimited（タイマーを進めない）', async () => {
     fakeTimers()
     const env = gitlabEnv()
     const [c] = env.fake.seed([{ ...leafFiles(1), ...leafFiles(1, 'archive', 'old') }])
-    rateLimitBlobCalls(env.fake, 1, 3)
+    rateLimitBlobCalls(env.fake, 2)
     const p = fetchCommitSnapshot(env.settings, c, {
       includeArchive: true,
       contentCache: new Map(),
     })
-    await vi.advanceTimersByTimeAsync(60_000)
     expect(await settles(p)).toMatchObject({ status: 'error', reason: 'rateLimited' })
-    expect(env.count(BLOB)).toBe(3)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(env.count(BLOB)).toBe(2)
   })
 
   it('includeArchive: true でアーカイブが無い: zip も 1 件ずつも読まずに成功する', async () => {
