@@ -41,6 +41,8 @@ const note = () => target.querySelector('.media-history-note')?.textContent?.tri
 afterEach(() => {
   if (comp) unmount(comp)
   comp = null
+  vi.mocked(mediaLibrary.readMediaRepositorySize).mockClear()
+  vi.unstubAllGlobals()
 })
 
 describe('表示中の同期先の変更', () => {
@@ -76,5 +78,77 @@ describe('表示中の同期先の変更', () => {
     props.settings = { ...props.settings, repoName: 'https://gitlab.com/g/q' }
     await flush()
     expect(read).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('読み直しの順序と、読まない場面', () => {
+  it('古い同期先の応答が後から届いても、新しい同期先の表示を上書きしない', async () => {
+    const read = vi.mocked(mediaLibrary.readMediaRepositorySize)
+    const pending: Record<string, (n: number) => void> = {}
+    read.mockImplementation(
+      (s: Settings) =>
+        new Promise<number | null>((resolve) => {
+          pending[s.gitlabToken!] = resolve
+        })
+    )
+    const props = $state({
+      settings: {
+        token: '',
+        gitlabToken: 'glpat-a',
+        repoName: 'https://gitlab.com/g/p',
+      } as Settings,
+      onSettingsChange: () => {},
+    })
+    comp = mount(MediaOptimizeToggle, { target, props })
+    await flush()
+    props.settings = { ...props.settings, gitlabToken: 'glpat-b' }
+    await flush()
+    expect(read).toHaveBeenCalledTimes(2)
+    // 新しい応答（b）が先、古い応答（a）が後に届く
+    pending['glpat-b'](2048)
+    await flush()
+    pending['glpat-a'](1024)
+    await flush()
+    expect(note()).toBe('settings.gitlab.mediaHistoryNote:2.0 KB')
+    read.mockReset()
+    read.mockImplementation(async (s: Settings) => (s.gitlabToken === 'glpat-b' ? 2048 : 1024))
+  })
+
+  it('GitLab → GitHub に変えると一言が消え、容量は読まない', async () => {
+    const props = $state({
+      settings: {
+        token: 't',
+        gitlabToken: 'glpat-a',
+        repoName: 'https://gitlab.com/g/p',
+      } as Settings,
+      onSettingsChange: () => {},
+    })
+    comp = mount(MediaOptimizeToggle, { target, props })
+    await flush()
+    const read = vi.mocked(mediaLibrary.readMediaRepositorySize)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(note()).not.toBeNull()
+    props.settings = { ...props.settings, repoName: 'https://github.com/o/r' }
+    await flush()
+    expect(note()).toBeNull()
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('GitLab で gitlabToken が空なら、通信せずに数字なしの文', async () => {
+    const actual = await vi.importActual<typeof import('../../lib/api/media-library')>(
+      '../../lib/api/media-library'
+    )
+    const read = vi.mocked(mediaLibrary.readMediaRepositorySize)
+    read.mockImplementationOnce(actual.readMediaRepositorySize)
+    const fetchSpy = vi.fn(async () => new Response(null, { status: 500 }))
+    vi.stubGlobal('fetch', fetchSpy)
+    const props = $state({
+      settings: { token: 't', gitlabToken: '', repoName: 'https://gitlab.com/g/p' } as Settings,
+      onSettingsChange: () => {},
+    })
+    comp = mount(MediaOptimizeToggle, { target, props })
+    await flush()
+    expect(note()).toBe('settings.gitlab.mediaHistoryNoteNoSize')
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 })
