@@ -47,11 +47,11 @@ function isValidSegment(seg: string): boolean {
 }
 
 /**
- * GitLab を認識するか。設計書 §4: GitLab の URL が認識されるのは PR 12 から。
- * それまでは gitlab.com の URL を「未対応」として返す（GitLab のコードは画面から到達できない）。
- * パーサ自体は GitLab の形を解釈でき、単体テストでは `parseSyncUrlWith` に true を渡して固定する。
+ * GitLab を認識するか。設計書 §4: GitLab の URL が認識されるのは PR 12（#384）から。
+ * PR 11 までは false で、gitlab.com の URL を「未対応」として返していた（GitLab のコードは画面から到達できなかった）。
+ * 単体テストは `parseSyncUrlWith` に true／false を渡して、解釈そのものを固定する。
  */
-const GITLAB_RECOGNIZED = false
+const GITLAB_RECOGNIZED = true
 
 /** 認識できるホスト（完全一致。`www.` や自己ホストは未対応） */
 const HOSTS: Record<string, { provider: SyncProvider; host: SyncHost }> = {
@@ -86,7 +86,6 @@ function parseLegacyOwnerRepo(raw: string): ParsedSyncUrl | null {
  * - `https://github.com/owner/repo`（`.git`・末尾 `/`・クエリ・フラグメント・`http://`・
  *   スキーム無し・ホストの大文字つき）→ GitHub
  * - `https://gitlab.com/ns/…/project`（サブグループ可。`/-/` 以降は切る）→ GitLab
- *   （PR 12 まで `unsupportedHost`）
  * - URL でない `owner/repo` → GitHub（期間限定の互換）
  * - userinfo 付きは `credentials`（呼び出し側は保存してはならない）
  * - それ以外は `unrecognized` / `unsupportedHost`
@@ -95,7 +94,7 @@ export function parseSyncUrl(value: string): SyncUrlResult {
   return parseSyncUrlWith(value, GITLAB_RECOGNIZED)
 }
 
-/** `parseSyncUrl` の本体。`gitlabRecognized` は PR 12 までの切替（テストだけが true を渡す） */
+/** `parseSyncUrl` の本体。`gitlabRecognized` は GitLab を認識するかの切替（本番は `GITLAB_RECOGNIZED`） */
 export function parseSyncUrlWith(value: string, gitlabRecognized: boolean): SyncUrlResult {
   const raw = typeof value === 'string' ? value : ''
   const legacy = parseLegacyOwnerRepo(raw)

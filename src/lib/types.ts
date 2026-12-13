@@ -21,7 +21,7 @@ export type WorldType = 'home' | 'archive'
 export interface Settings {
   /** GitHub のトークン（意味は今のまま） */
   token: string
-  /** GitLab（gitlab.com）のトークン。保存の土台だけ（#378）。画面と通信は PR 12 以降 */
+  /** GitLab（gitlab.com）のトークン（#378 で保存の土台、#384 で画面と通信）。GitHub のトークン（`token`）とは別に持つ */
   gitlabToken?: string
   /**
    * 同期先の保存値。`owner/repo`（旧形式）か URL。**生のまま使わない**: 判別・キー・API のパスは
