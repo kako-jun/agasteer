@@ -116,3 +116,26 @@ describe('previewMediaFileName', () => {
     expect(previewMediaFileName('https://example.com/page')).toBe('https://example.com/page')
   })
 })
+
+describe('GitLab のメディア URL（#383 PR 11b）', () => {
+  const GITLAB_BASE = 'https://gitlab.com/group/sub/notes-media/-/raw/main'
+
+  it('種別とファイル名を GitHub と同じ規則で決める', () => {
+    expect(classifyPreviewMediaKind(`${GITLAB_BASE}/20260710-abcd1234-photo.png`)).toBe('image')
+    expect(classifyPreviewMediaKind(`${GITLAB_BASE}/20260710-abcd1234-clip.mp4`)).toBe('video')
+    expect(previewMediaFileName(`${GITLAB_BASE}/20260710-abcd1234-photo.png`)).toBe(
+      '20260710-abcd1234-photo.png'
+    )
+  })
+
+  it('-media でないプロジェクト・別ホストは対象外', () => {
+    expect(
+      classifyPreviewMediaKind('https://gitlab.com/group/notes/-/raw/main/20260710-abcd1234-a.png')
+    ).toBeNull()
+    expect(
+      classifyPreviewMediaKind(
+        'https://gitlab.example.com/g/p-media/-/raw/main/20260710-abcd1234-a.png'
+      )
+    ).toBeNull()
+  })
+})

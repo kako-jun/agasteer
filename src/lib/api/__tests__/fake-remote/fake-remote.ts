@@ -39,6 +39,13 @@ export type RemoteOp =
   | 'commitActions'
   /** GitLab の `GET /repository/archive.zip`（本文のまとめ取り。#382）。GitHub 形式には無い */
   | 'getArchive'
+  /**
+   * リポジトリの作成（メディアリポの lazy 作成。#383 PR 11b）。GitLab の `POST /projects`、
+   * GitHub の `POST /user/repos`（`github-media-wire.ts`）。作られる側の `FakeRemote` で数える
+   */
+  | 'createRepo'
+  /** GitHub の Contents API の DELETE（メディアの削除。`github-media-wire.ts`）。GitLab は `commitActions` */
+  | 'deleteContents'
 
 export interface RemoteFile {
   mode: string
@@ -194,6 +201,21 @@ export class FakeRemote {
     if (this.tokens.size > 0 && (!token || !this.tokens.has(token))) {
       throw new RemoteError('unauthorized', 'Bad credentials')
     }
+  }
+
+  /** リポジトリが今あるか（`setRepoExists` の値。メディアリポの作成の再現に使う） */
+  exists(): boolean {
+    return this.repoExists
+  }
+
+  /**
+   * 保存しているすべての blob のバイト数の合計（履歴にしか無い blob も含む）。GitLab の
+   * `statistics.repository_size` の代わり（削除したファイルも容量に残る。設計書 E-1）
+   */
+  storedBytes(): number {
+    let total = 0
+    for (const blob of this.blobs.values()) total += blob.length
+    return total
   }
 
   /** コミットが 1 つも無い（空リポジトリ）か */

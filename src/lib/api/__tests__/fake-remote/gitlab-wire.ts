@@ -38,6 +38,15 @@
  *   未実測で形を決めた箇所: 存在しない `path`（先頭の 1 段だけの zip を返す）、解決できない `sha`（404）
  * - 実測が無く、形を推測した箇所（アプリは本文を読まない）: 401 の本文（`{"message":"401 Unauthorized"}`）、
  *   blob・ファイル 404 の本文、ブランチの無い空でないプロジェクトへのコミットの 400 の本文
+ * - メディア（#383 PR 11b。`media` を渡したときだけ）: ノートと同じ namespace の `{project}-media` を、別の
+ *   `FakeRemote` に載せる（故障注入・`opCounts` はメディアの側の `FakeRemote` で行う）。経路はノートと同じ
+ *   （`GET /projects/:id`・tree・`files/:path/raw`・`POST /repository/commits`）に、`HEAD /repository/files/:path?ref=`
+ *   （操作名は `getContents`。本文なしで 200・404）と `POST /projects`（操作名は `createRepo`）を足した。
+ *   `POST /projects` は `namespace_id` がノートのプロジェクトの `namespace.id`、`path` がメディアの最後の段のときだけ
+ *   受け、README 付きの最初のコミットを作る（`initialize_with_readme`）。既にあれば 400
+ *   `{"message":{"name":["has already been taken"],"path":["has already been taken"]}}`（未実測。アプリは本文を読まない）。
+ *   `GET /projects/:id?statistics=true` は `statistics.repository_size` に、保存している全 blob のバイト数を返す
+ *   （履歴にしか無いものも含む。実機は遅れて更新される。C12）。ノートの `GET /projects/:id` は `namespace.id` を返す
  *
  * テスト基盤のみ。
  */
@@ -55,10 +64,19 @@ export interface GitLabWireOptions {
   remote: FakeRemote
   /** `namespace/…/project`。他のプロジェクトへのリクエストは 404 */
   project: string
+  /** ノートのプロジェクトの `namespace.id`（メディアのプロジェクトの作成先。既定 101） */
+  namespaceId?: number
+  /** メディアのプロジェクト（`{project}-media`）。無ければメディアの経路は 404 */
+  media?: GitLabMediaWireOptions
   /** トークン → 端末名。無ければ `unknown` */
   deviceByToken?: Record<string, string>
   /** `archive.zip` の形の差し込み（#382） */
   archive?: GitLabArchiveOptions
+}
+
+export interface GitLabMediaWireOptions {
+  /** メディアのプロジェクトの中身。作成前は `setRepoExists(false)` にしておく */
+  remote: FakeRemote
 }
 
 export interface GitLabArchiveOptions {
@@ -78,6 +96,7 @@ export interface GitLabWire {
 
 const API = 'https://gitlab.com/api/v4'
 const CORS = { 'Access-Control-Allow-Origin': '*' }
+const DEFAULT_NAMESPACE_ID = 101
 
 function json(status: number, body: unknown, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -138,10 +157,13 @@ export function createGitLabWire(options: GitLabWireOptions): GitLabWire {
       }
       calls.push(call)
 
-      const route = matchRoute(method, url, project)
+      const mediaProject = options.media ? `${project}-media` : null
+      const route = matchRoute(method, url, project, mediaProject)
       if (!route) throw new UnhandledRouteError(method, url)
+      // メディアの経路は、メディアの側の `FakeRemote` で数え、故障を注入する
+      const target = route.media && options.media ? options.media.remote : remote
 
-      const { fault, gate } = remote.intercept(route.op)
+      const { fault, gate } = target.intercept(route.op)
       if (gate) await gate
 
       if (fault?.kind === 'fail') {
@@ -158,7 +180,9 @@ export function createGitLabWire(options: GitLabWireOptions): GitLabWire {
         return rateLimitResponse()
       }
 
-      const response = await execute(remote, route, token, rawBody, options.archive)
+      const response = route.media
+        ? await executeMedia(remote, options, route, token, rawBody)
+        : await execute(remote, route, token, rawBody, options.archive, options.namespaceId)
 
       if (fault?.kind === 'drop') {
         call.fault = `drop ${fault.mode}`
@@ -173,14 +197,23 @@ export function createGitLabWire(options: GitLabWireOptions): GitLabWire {
 
 interface Route {
   op: RemoteOp
+  /** メディアのプロジェクト（`{project}-media`）への経路か */
+  media?: boolean
+  /** `HEAD` のリクエスト（本文なしの応答） */
+  head?: boolean
   params: Record<string, string>
   query: URLSearchParams
   /** ページ分割の次ページ URL を作るための、クエリを除いた URL */
   base: string
 }
 
-function matchRoute(method: string, rawUrl: string, project: string): Route | null {
-  if (!rawUrl.startsWith(API) || (method !== 'GET' && method !== 'POST')) return null
+function matchRoute(
+  method: string,
+  rawUrl: string,
+  project: string,
+  mediaProject: string | null
+): Route | null {
+  if (!rawUrl.startsWith(API) || !['GET', 'POST', 'HEAD'].includes(method)) return null
   const u = new URL(rawUrl)
   const path = u.pathname.slice('/api/v4'.length)
   const query = u.searchParams
@@ -191,16 +224,35 @@ function matchRoute(method: string, rawUrl: string, project: string): Route | nu
     query,
     base,
   })
+  if (path === '/projects' && method === 'POST') {
+    return mediaProject ? { ...ok('createRepo'), media: true } : null
+  }
   const m0 = /^\/projects\/([^/]+)(\/.*)?$/.exec(path)
   if (!m0) return null
   // `%2F` を含むプロジェクト名は、URL の解釈では 1 つの段になる
   const id = decodeURIComponent(m0[1])
   const rest = m0[2] ?? ''
-  if (method === 'POST') {
-    if (id !== project) return ok('otherRepo')
-    return rest === '/repository/commits' ? ok('commitActions') : null
+  if (mediaProject !== null && id === mediaProject) {
+    const route = matchProjectRoute(method, rest, ok)
+    return route ? { ...route, media: true } : null
   }
   if (id !== project) return ok('otherRepo')
+  return matchProjectRoute(method, rest, ok)
+}
+
+/** プロジェクトの中の経路（ノートとメディアで共通） */
+function matchProjectRoute(
+  method: string,
+  rest: string,
+  ok: (op: RemoteOp, params?: Record<string, string>) => Route
+): Route | null {
+  if (method === 'POST') {
+    return rest === '/repository/commits' ? ok('commitActions') : null
+  }
+  if (method === 'HEAD') {
+    const m = /^\/repository\/files\/([^/]+)$/.exec(rest)
+    return m ? { ...ok('getContents', { path: decodeURIComponent(m[1]) }), head: true } : null
+  }
   if (rest === '') return ok('getRepo')
   let m: RegExpExecArray | null
   if ((m = /^\/repository\/branches\/([^/]+)$/.exec(rest))) {
@@ -228,7 +280,8 @@ function execute(
   route: Route,
   token: string | undefined,
   rawBody: string | undefined,
-  archiveOptions: GitLabArchiveOptions | undefined
+  archiveOptions: GitLabArchiveOptions | undefined,
+  namespaceId: number = DEFAULT_NAMESPACE_ID
 ): Response | Promise<Response> {
   try {
     remote.checkToken(token)
@@ -242,6 +295,10 @@ function execute(
           default_branch: remote.defaultBranch,
           empty_repo: remote.isEmpty(),
           repository_object_format: 'sha1',
+          namespace: { id: namespaceId, kind: 'group' },
+          ...(route.query.get('statistics') === 'true'
+            ? { statistics: { repository_size: remote.storedBytes() } }
+            : {}),
         })
       case 'getRef': {
         // 空リポも存在しないブランチも 404（C16）
@@ -285,6 +342,7 @@ function execute(
         const ref = route.query.get('ref')
         const commitSha = ref ? refToCommit(remote, ref) : null
         if (!commitSha) throw new RemoteError('not_found', '404 Commit Not Found')
+        if (route.head) return fileHead(remote, route.params.path, commitSha)
         if (route.params.meta) return fileMeta(remote, route.params.path, commitSha)
         const bytes = remote.readFile(route.params.path, commitSha)
         return new Response(Buffer.from(bytes), {
@@ -303,6 +361,75 @@ function execute(
 
 /** 400 の応答（GitLab の Commits API の失敗の形） */
 class CommitRejected extends Error {}
+
+/**
+ * メディアのプロジェクトへの経路（#383 PR 11b）。`POST /projects` はここで作り、ほかはノートと同じ処理を
+ * メディアの `FakeRemote` に向ける（`namespace.id` はノートと同じ namespace）
+ */
+function executeMedia(
+  notes: FakeRemote,
+  options: GitLabWireOptions,
+  route: Route,
+  token: string | undefined,
+  rawBody: string | undefined
+): Response | Promise<Response> {
+  const media = options.media!.remote
+  const namespaceId = options.namespaceId ?? DEFAULT_NAMESPACE_ID
+  if (route.op !== 'createRepo') {
+    return execute(media, route, token, rawBody, undefined, namespaceId)
+  }
+  try {
+    notes.checkToken(token)
+    const body = (rawBody ? JSON.parse(rawBody) : {}) as Record<string, unknown>
+    const mediaPath = `${options.project}-media`
+    const name = mediaPath.slice(mediaPath.lastIndexOf('/') + 1)
+    if (
+      body.namespace_id !== namespaceId ||
+      body.path !== name ||
+      body.visibility !== 'private' ||
+      body.initialize_with_readme !== true
+    ) {
+      throw new UnhandledRouteError('POST', `/projects ${JSON.stringify(body)}`)
+    }
+    if (media.exists()) {
+      return json(400, {
+        message: { name: ['has already been taken'], path: ['has already been taken'] },
+      })
+    }
+    media.setRepoExists(true)
+    media.initialCommit(
+      media.defaultBranch,
+      [{ path: 'README.md', content: new TextEncoder().encode(`# ${name}\n`) }],
+      'Initial commit'
+    )
+    return json(201, {
+      id: 2,
+      path_with_namespace: mediaPath,
+      default_branch: media.defaultBranch,
+      empty_repo: false,
+      visibility: 'private',
+      namespace: { id: namespaceId, kind: 'group' },
+    })
+  } catch (e) {
+    if (e instanceof RemoteError) return errorResponse(e)
+    throw e
+  }
+}
+
+/** `HEAD /repository/files/:path?ref=`（本文なし。ある・無いはステータスだけで返る） */
+function fileHead(remote: FakeRemote, path: string, commitSha: string): Response {
+  const hit = remote.files(commitSha).get(path)
+  if (!hit) return new Response(null, { status: 404, headers: CORS })
+  return new Response(null, {
+    status: 200,
+    headers: {
+      ...CORS,
+      'X-Gitlab-Blob-Id': hit.sha,
+      'X-Gitlab-File-Path': path,
+      'X-Gitlab-Size': String(remote.getBlob(hit.sha).length),
+    },
+  })
+}
 
 /**
  * `GET /repository/files/:path?ref=`（JSON。`last_commit_id` は、`ref` のコミットから辿って、そのパスを最後に変えたコミット）。
@@ -487,7 +614,7 @@ async function archiveZip(
   })
 }
 
-/** `GET /repository/tree`。`path` の指定は、アプリが使わないので未対応（PR 11 のメディア一覧で足す） */
+/** `GET /repository/tree`。`path` の指定は、アプリが使わないので未対応（メディアの一覧もルートだけを読む） */
 function tree(remote: FakeRemote, route: Route): Response {
   if (route.query.has('path')) throw new UnhandledRouteError('GET', 'tree?path')
   const ref = route.query.get('ref')
