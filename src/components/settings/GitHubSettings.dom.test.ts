@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('svelte', async () => await import('../../../node_modules/svelte/src/index-client.js'))
 const { mount, unmount, tick } = await import('svelte')
 
+/** 画面の言語（テストごとに切り替える。手順書のリンクの言語の確認に使う） */
+const lang = vi.hoisted(() => ({ value: 'en' }))
 vi.mock('../../lib/i18n', () => ({
   _: {
     subscribe(run: (t: (key: string) => string) => void) {
@@ -16,7 +18,7 @@ vi.mock('../../lib/i18n', () => ({
   },
   locale: {
     subscribe(run: (v: string) => void) {
-      run('en')
+      run(lang.value)
       return () => {}
     },
   },
@@ -25,7 +27,13 @@ vi.mock('../../lib/i18n', () => ({
 const { default: GitHubSettings } = await import('./GitHubSettings.svelte')
 
 let target: HTMLElement
-let comp: ReturnType<typeof mount>
+let comp: ReturnType<typeof mount> | undefined
+
+/** マウント中のものだけを外す（二重に unmount して svelte の警告を出さない） */
+function unmountComp() {
+  if (comp) unmount(comp)
+  comp = undefined
+}
 
 function render(token: string) {
   comp = mount(GitHubSettings, {
@@ -50,11 +58,10 @@ beforeEach(() => {
   document.body.appendChild(target)
 })
 afterEach(() => {
-  try {
-    unmount(comp)
-  } catch {}
+  unmountComp()
   target.remove()
   vi.restoreAllMocks()
+  lang.value = 'en'
 })
 
 describe('トークンの表示切替', () => {
@@ -90,7 +97,7 @@ describe('トークンの表示切替', () => {
     eye()!.click()
     await tick()
     expect(input().type).toBe('text')
-    unmount(comp)
+    unmountComp()
     render('ghp_x')
     await tick()
     expect(input().type).toBe('password')
@@ -271,7 +278,7 @@ describe('認識前のトークン欄（#384・設計書 §3.3）', () => {
         expect(el.hasAttribute('aria-describedby')).toBe(false)
         expect(target.querySelector('#gitlab-token-note')).toBeNull()
       }
-      unmount(comp)
+      unmountComp()
     }
   })
 
@@ -349,6 +356,27 @@ describe('手順書のリンク（#384）', () => {
     expect(repo).toBe(`${BASE}/en/gitlab-setup.md`)
   })
 
+  it('日本語の画面: GitLab は日本語の手順書の「2.」の節', async () => {
+    lang.value = 'ja'
+    const [token, repo] = links('https://gitlab.com/g/p')
+    expect(decodeURIComponent(token)).toBe(
+      `${BASE}/ja/gitlab-setup.md#2-personal-access-token-を作る`
+    )
+    expect(repo).toBe(`${BASE}/ja/gitlab-setup.md`)
+  })
+
+  it.each(['https://github.com/a/b', ''])(
+    '日本語の画面: GitHub と未入力（%j）は今と同じ日本語の github-setup.md の節',
+    async (repoName) => {
+      lang.value = 'ja'
+      const [token, repo] = links(repoName)
+      expect(decodeURIComponent(token)).toBe(
+        `${BASE}/ja/github-setup.md#2-personal-access-tokenを取得する`
+      )
+      expect(repo).toBe(`${BASE}/ja/github-setup.md`)
+    }
+  )
+
   it.each(['https://github.com/a/b', ''])(
     'GitHub と未入力（%j）は今と同じ github-setup.md と、トークンの節のアンカー',
     async (repoName) => {
@@ -357,4 +385,67 @@ describe('手順書のリンク（#384）', () => {
       expect(repo).toBe(`${BASE}/en/github-setup.md`)
     }
   )
+})
+
+describe('トークンの説明の 1 行とリポジトリ欄の例（#384 PR 12b・設計書 §3.3）', () => {
+  const tokenInput = () => target.querySelector<HTMLInputElement>('#github-token, #gitlab-token')!
+  const repoPlaceholder = () => target.querySelector<HTMLInputElement>('#repo-name')!.placeholder
+
+  it.each(['', 'https://example.com/a/b'])(
+    '同期先が決まらない（%j）: 説明の 1 行は出さず、欄は先に URL を入れる案内を参照し、例は GitHub の形',
+    async (repoName) => {
+      comp = mount(GitHubSettings, {
+        target,
+        props: {
+          settings: { token: '', gitlabToken: 'glpat-y', repoName, repoHistory: [] } as any,
+          onSettingsChange: () => {},
+          onTestConnection: () => {},
+        },
+      })
+      await tick()
+      expect(target.querySelector('#gitlab-token-note')).toBeNull()
+      expect(tokenInput().getAttribute('aria-describedby')).toBe('token-hint')
+      expect(repoPlaceholder()).toBe('settings.github.repoPlaceholder')
+    }
+  )
+
+  it('GitLab ↔ GitHub を行き来すると、説明の 1 行・欄の参照・例が追従する', async () => {
+    const { state, set, get } =
+      await import('../../../node_modules/svelte/src/internal/client/index.js')
+    const mk = (repoName: string) =>
+      ({ token: 'ghp_x', gitlabToken: 'glpat-y', repoName, repoHistory: [] }) as any
+    const cur = state(mk('https://gitlab.com/g/p'))
+    comp = mount(GitHubSettings, {
+      target,
+      props: {
+        get settings() {
+          return get(cur)
+        },
+        onSettingsChange: () => {},
+        onTestConnection: () => {},
+      },
+    })
+    const expectGitLab = () => {
+      expect(target.querySelector('#gitlab-token-note')?.textContent).toBe(
+        'settings.gitlab.tokenNote'
+      )
+      expect(tokenInput().id).toBe('gitlab-token')
+      expect(tokenInput().getAttribute('aria-describedby')).toBe('gitlab-token-note')
+      expect(repoPlaceholder()).toBe('settings.gitlab.repoPlaceholder')
+    }
+    const expectGitHub = () => {
+      expect(target.querySelector('#gitlab-token-note')).toBeNull()
+      expect(tokenInput().id).toBe('github-token')
+      expect(tokenInput().hasAttribute('aria-describedby')).toBe(false)
+      expect(repoPlaceholder()).toBe('settings.github.repoPlaceholder')
+    }
+    await tick()
+    expectGitLab()
+    set(cur, mk('https://github.com/a/b'))
+    await tick()
+    expectGitHub()
+    set(cur, mk('https://gitlab.com/g/p'))
+    await tick()
+    expectGitLab()
+  })
 })
