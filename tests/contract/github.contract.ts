@@ -42,7 +42,7 @@ function switchToFreshDevice(): void {
 const { pushAllWithTreeAPI, pullFromGitHub, fetchRemoteHeadSha } =
   await import('../../src/lib/api/github')
 const { setBranchOverrideForTest, getSyncBranch } =
-  await import('../../src/lib/api/github/sync-target')
+  await import('../../src/lib/api/remote/sync-branch')
 
 const TIMEOUT = 120_000
 const STALE_READS = 20

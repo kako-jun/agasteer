@@ -20,7 +20,7 @@ import {
 } from '../hosting'
 import { parseRateLimitResponse } from '../github/rate-limit'
 import { postTreeWithRetry } from '../github/create-tree'
-import { getSyncBranch } from '../github/sync-target'
+import { getSyncBranch } from './sync-branch'
 import { decodeBase64ToBytes, decodeBase64ToString } from '../github/encoding'
 import { GithubMedia } from './github-media'
 import type {
