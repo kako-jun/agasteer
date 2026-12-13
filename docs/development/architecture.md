@@ -159,7 +159,7 @@ agasteer/
 │   │   │       └── StaleCheckIndicator.svelte # Stale検出インジケータ
 │   │   ├── settings/
 │   │   │   ├── QRCodeSection.svelte         # QRコード表示
-│   │   │   ├── GitHubSettings.svelte        # GitHub設定
+│   │   │   ├── GitHubSettings.svelte        # 同期先（GitHub / GitLab）の設定
 │   │   │   ├── LanguageSelector.svelte      # 言語選択
 │   │   │   ├── ThemeSelector.svelte         # テーマ選択
 │   │   │   ├── ToolNameInput.svelte         # ツール名入力
@@ -443,7 +443,7 @@ agasteer/
 **設定コンポーネント:**
 
 - `QRCodeSection.svelte` / `QRCodeDisplay.svelte`: QRコード表示（デモサイトへのリンク）
-- `GitHubSettings.svelte`: GitHub連携設定（Token、リポジトリ名、ユーザー名、メール）
+- `GitHubSettings.svelte`: 同期先との連携の設定（リポジトリの URL、同期先ごとのトークン。URL が GitHub なら `token`、GitLab なら `gitlabToken` の欄を出す。見出しは同期先が決まる前は中立。#384）
 - `LanguageSelector.svelte`: 言語選択ドロップダウン（日本語・英語）
 - `ThemeSelector.svelte`: テーマ選択（yomi, campus, greenboard, whiteboard, dotsD, dotsF）
 - `ToolNameInput.svelte`: ツール名入力フィールド
