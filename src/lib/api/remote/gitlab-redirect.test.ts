@@ -93,6 +93,26 @@ describe("GitLab の通信は redirect: 'error'", () => {
   })
 })
 
+describe('トークンの有効期限の読み取りの送り方（#384 PR 12b）', () => {
+  it("self を GET・redirect: 'error'・no-store で、PRIVATE-TOKEN だけを付けて読む（URL にトークンを載せない）", async () => {
+    const fn = vi.fn(async () => json(200, { expires_at: '2027-03-01' }))
+    vi.stubGlobal('fetch', fn)
+    const SECRET = 'glpat-SECRET'
+    const expiry = await new GitLabRemote({ projectPath: 'g/p', token: SECRET }).readTokenExpiry({
+      cache: 'no-store',
+    })
+    expect(expiry).toBe('2027-03-01')
+    expect(fn).toHaveBeenCalledTimes(1)
+    const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://gitlab.com/api/v4/personal_access_tokens/self')
+    expect(url).not.toContain(SECRET)
+    expect(init.method).toBe('GET')
+    expect(init.redirect).toBe('error')
+    expect(init.cache).toBe('no-store')
+    expect(init.headers).toEqual({ 'PRIVATE-TOKEN': SECRET })
+  })
+})
+
 describe('GitHub の通信には付けない（挙動を変えない）', () => {
   it('GitHub のメディアの取得の init に redirect は無い', async () => {
     const fn = vi.fn(async () => new Response(new Uint8Array([1]), { status: 200 }))
