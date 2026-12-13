@@ -1,7 +1,10 @@
 /**
  * 契約テストの下ごしらえ・後始末に使う GitHub REST の薄い呼び出し。
  * アプリの経路（src/lib/api/github.ts）は使わない（テスト対象と準備を分けるため）。
+ * ここに書くのは、ブランチの作成・削除と、テストの前提を作る操作（全ファイルの削除）だけ。
  */
+import { isStaleContractBranch } from './branch-name'
+
 const API = 'https://api.github.com'
 
 function headers(token: string): Record<string, string> {
@@ -75,16 +78,6 @@ export async function deleteBranch(token: string, repo: string, name: string): P
   }
 }
 
-/** contract-<日時>-<乱数> */
-export function makeBranchName(now: Date = new Date()): string {
-  const stamp = now
-    .toISOString()
-    .replace(/[-:]/g, '')
-    .replace(/\.\d+Z$/, 'Z')
-  const rand = Math.random().toString(36).slice(2, 8)
-  return `contract-${stamp}-${rand}`
-}
-
 /** `contract-` で始まるブランチの一覧（名前のみ。100 件ずつ、尽きるまでページを進める） */
 export async function listContractBranches(token: string, repo: string): Promise<string[]> {
   const names: string[] = []
@@ -102,13 +95,6 @@ export async function listContractBranches(token: string, repo: string): Promise
   return names
 }
 
-/** ブランチ名 contract-<yyyymmddThhmmssZ>-<乱数> から作成時刻を読む。読めなければ null */
-export function branchCreatedAt(name: string): number | null {
-  const m = /^contract-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-/.exec(name)
-  if (!m) return null
-  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])
-}
-
 /** 中断で残った古い contract-* ブランチを消す（既定ブランチと、contract- で始まらないものは触らない） */
 export async function sweepStaleContractBranches(
   token: string,
@@ -117,8 +103,48 @@ export async function sweepStaleContractBranches(
 ): Promise<void> {
   const def = await getDefaultBranch(token, repo)
   for (const name of await listContractBranches(token, repo)) {
-    if (name === def || !name.startsWith('contract-')) continue
-    const at = branchCreatedAt(name)
-    if (at !== null && Date.now() - at > maxAgeMs) await deleteBranch(token, repo, name)
+    if (isStaleContractBranch(name, def, Date.now(), maxAgeMs)) {
+      await deleteBranch(token, repo, name)
+    }
   }
+}
+
+/**
+ * 使い捨てブランチの全ファイルを消すコミットを作り、ブランチをそこへ進める（T78 の前提づくり。アプリの経路ではない）。
+ * 今の tree の blob を全部 `sha: null`（削除）にした tree を作る。空の tree を作れるかは実機で未確認（#385）。
+ * 作ったコミットの SHA を返す
+ */
+export async function deleteAllFiles(token: string, repo: string, branch: string): Promise<string> {
+  const head = await getBranchHead(token, repo, branch)
+  if (!head) throw new Error(`ブランチ ${branch} がありません`)
+  const commitRes = await call(token, 'GET', `/repos/${repo}/git/commits/${head}`)
+  if (!commitRes.ok) throw new Error(`コミットを読めません（HTTP ${commitRes.status}）`)
+  const baseTree = ((await commitRes.json()) as { tree: { sha: string } }).tree.sha
+  const treeRes = await call(token, 'GET', `/repos/${repo}/git/trees/${baseTree}?recursive=1`)
+  if (!treeRes.ok) throw new Error(`tree を読めません（HTTP ${treeRes.status}）`)
+  const tree = (await treeRes.json()) as {
+    tree: { path: string; mode: string; type: string }[]
+    truncated?: boolean
+  }
+  if (tree.truncated) throw new Error('tree が大きすぎて一度に読めません')
+  const blobs = tree.tree.filter((e) => e.type === 'blob')
+  const newTreeRes = await call(token, 'POST', `/repos/${repo}/git/trees`, {
+    base_tree: baseTree,
+    tree: blobs.map((e) => ({ path: e.path, mode: e.mode, type: 'blob', sha: null })),
+  })
+  if (!newTreeRes.ok) throw new Error(`空の tree を作れません（HTTP ${newTreeRes.status}）`)
+  const newTree = ((await newTreeRes.json()) as { sha: string }).sha
+  const newCommitRes = await call(token, 'POST', `/repos/${repo}/git/commits`, {
+    message: 'contract: delete all files (T78)',
+    tree: newTree,
+    parents: [head],
+  })
+  if (!newCommitRes.ok) throw new Error(`コミットを作れません（HTTP ${newCommitRes.status}）`)
+  const sha = ((await newCommitRes.json()) as { sha: string }).sha
+  const refRes = await call(token, 'PATCH', `/repos/${repo}/git/refs/heads/${branch}`, {
+    sha,
+    force: false,
+  })
+  if (!refRes.ok) throw new Error(`ブランチを進められません（HTTP ${refRes.status}）`)
+  return sha
 }

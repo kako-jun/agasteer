@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { branchCreatedAt, makeBranchName, sweepStaleContractBranches } from './github-api'
+import { branchCreatedAt, makeBranchName } from './branch-name'
+import { sweepStaleContractBranches } from './github-api'
 
 // ネットワークには出ない（fetch をスタブ）。契約テストの後始末が消す対象の確認。
 const HOUR = 60 * 60 * 1000
