@@ -11,7 +11,7 @@
 Get started with Agasteer in 5 minutes.
 
 - Open the demo site
-- Set up sync with GitHub or GitLab
+- Set up sync with GitHub or GitLab™
 - Create your first note
 - Create your first leaf
 
@@ -87,3 +87,7 @@ Frequently asked questions and troubleshooting.
 
 - **Demo Site**: [https://agasteer.llll-ll.com](https://agasteer.llll-ll.com)
 - **Repository**: [https://github.com/kako-jun/agasteer](https://github.com/kako-jun/agasteer)
+
+---
+
+> GITLAB is a trademark of GitLab Inc. in the United States and other countries and regions.

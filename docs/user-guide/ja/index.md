@@ -11,7 +11,7 @@
 5分でAgasteerを使い始めましょう。
 
 - デモサイトを開く
-- 同期先（GitHub か GitLab）を設定する
+- 同期先（GitHub か GitLab™）を設定する
 - 最初のノートを作る
 - 最初のリーフを作る
 
@@ -87,3 +87,7 @@ Agasteerの見た目を自分好みに変えましょう。
 
 - **デモサイト**: [https://agasteer.llll-ll.com](https://agasteer.llll-ll.com)
 - **リポジトリ**: [https://github.com/kako-jun/agasteer](https://github.com/kako-jun/agasteer)
+
+---
+
+> GITLAB is a trademark of GitLab Inc. in the United States and other countries and regions.
