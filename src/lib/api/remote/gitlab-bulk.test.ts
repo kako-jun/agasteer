@@ -2,7 +2,13 @@
  * 429 の 1 回の待ち（`RateLimitRetry`）と待ちの部品（#382）。待ちは差し替えた sleep・偽のタイマーで進める
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { GITLAB_RATE_LIMIT_WAIT_MS, RateLimitRetry, defaultSleep, type Sleep } from './gitlab-bulk'
+import {
+  GITLAB_RATE_LIMIT_WAIT_MS,
+  RateLimitRetry,
+  defaultSleep,
+  fetchArchiveBlobs,
+  type Sleep,
+} from './gitlab-bulk'
 import type { ReadBlobResult } from './types'
 
 const OK: ReadBlobResult = { kind: 'ok', bytes: new Uint8Array([1]) }
@@ -212,6 +218,85 @@ describe('RateLimitRetry', () => {
     resolveSlow(LIMITED)
     expect(await pSlow).toBeInstanceOf(Error)
     expect(slow).toHaveBeenCalledTimes(1)
+  })
+
+  it('取得が例外を投げたら、そのまま伝える（待ちは使わない）', async () => {
+    const s = manualSleep()
+    const retry = new RateLimitRetry(s.sleep)
+    const boom = new TypeError('Failed to fetch')
+    await expect(
+      retry.run(async () => {
+        throw boom
+      })
+    ).rejects.toBe(boom)
+    expect(retry.used).toBe(false)
+    expect(s.calls).toEqual([])
+  })
+
+  it('待ちの時間を渡せば、その時間で待つ', async () => {
+    const s = manualSleep()
+    const retry = new RateLimitRetry(s.sleep, 1234)
+    const p = retry.run(sequence(LIMITED, OK))
+    await flush()
+    expect(s.calls).toEqual([1234])
+    s.release()
+    expect(await p).toBe(OK)
+  })
+})
+
+describe('fetchArchiveBlobs', () => {
+  const client = { projectUrl: 'https://gitlab.com/api/v4/projects/g%2Fp', token: 't' }
+  const request = {
+    commitSha: 'c'.repeat(40),
+    scope: 'notes' as const,
+    files: [{ path: '.agasteer/notes/a.md', sha: 'a'.repeat(40) }],
+  }
+
+  /** `signal` に従う fetch（応答は来ない）。打ち切られたら AbortError で reject する */
+  function hangingFetch() {
+    return vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), {
+            once: true,
+          })
+        })
+    )
+  }
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('zip の取得中に打ち切られたら、空の Map（1 件ずつに落とす）でなく reject する', async () => {
+    const fetchMock = hangingFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    const ctrl = new AbortController()
+    const p = fetchArchiveBlobs(client, request, { signal: ctrl.signal })
+    const caught = p.then(
+      (v) => ({ resolved: v }),
+      (e) => ({ rejected: e })
+    )
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    ctrl.abort()
+    const out = await caught
+    expect(out).toHaveProperty('rejected')
+    expect((out as { rejected: unknown }).rejected).toBeInstanceOf(Error)
+  })
+
+  it('打ち切りでない通信の例外は、空の Map（全部 1 件ずつ）にする', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      })
+    )
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const out = await fetchArchiveBlobs(client, request, { signal: new AbortController().signal })
+      expect(out.size).toBe(0)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 

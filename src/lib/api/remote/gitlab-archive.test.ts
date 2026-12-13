@@ -86,6 +86,34 @@ describe('extractArchive', () => {
   })
 })
 
+describe('extractArchive: 中身の壊れたエントリ', () => {
+  it('伸長できないエントリ（deflate のデータ部の破損）がある zip は null（例外を投げない）', async () => {
+    const body = 'x'.repeat(200)
+    const zip = new JSZip()
+    zip.file('r/.agasteer/notes/a.md', 'a')
+    zip.file('r/.agasteer/notes/b.md', body)
+    const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
+    // b.md のローカルヘッダを探し、データ部の先頭を予約のブロック型（BTYPE=11）にする
+    const name = enc('r/.agasteer/notes/b.md')
+    let at = -1
+    for (let i = 0; i + 30 + name.length <= bytes.length; i++) {
+      if (bytes[i] !== 0x50 || bytes[i + 1] !== 0x4b || bytes[i + 2] !== 3 || bytes[i + 3] !== 4)
+        continue
+      const nameLen = bytes[i + 26] | (bytes[i + 27] << 8)
+      const extraLen = bytes[i + 28] | (bytes[i + 29] << 8)
+      const got = bytes.slice(i + 30, i + 30 + nameLen)
+      if (nameLen === name.length && got.every((b, k) => b === name[k])) {
+        at = i + 30 + nameLen + extraLen
+        break
+      }
+    }
+    expect(at).toBeGreaterThan(0)
+    const broken = bytes.slice()
+    broken[at] = 0xff
+    expect(await extractArchive(broken, '.agasteer/notes')).toBeNull()
+  })
+})
+
 describe('matchArchiveBlobs', () => {
   it('path と blob SHA が一致したものだけを blob SHA で返す（加工されたもの・zip に無いものは含めない）', async () => {
     const a = enc('a')
