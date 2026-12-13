@@ -1437,12 +1437,15 @@ describe('analyzeConflictMerge: GitLab の本物のスナップショットで 4
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
+    // 本物の実装を後ろのテストへ持ち越さない（clearAllMocks は実装を戻さない。呼ばれずに残った Once も捨てる）
+    mocks.fetchCommitSnapshot.mockReset()
   })
 
   it('基準の本文の 429: 比較の 20 秒の上限に負けず、待たずに rateLimited（timeout にならない）', async () => {
     const actual =
       await vi.importActual<typeof import('../api/github/snapshot')>('../api/github/snapshot')
-    mocks.fetchCommitSnapshot.mockImplementation(actual.fetchCommitSnapshot)
+    // 呼ばれるのは基準側の 1 回だけ（下で toHaveBeenCalledTimes(1) を確かめる）
+    mocks.fetchCommitSnapshot.mockImplementationOnce(actual.fetchCommitSnapshot)
     setLocal(baseWorld())
     const fake = new FakeRemote({ now: () => Date.UTC(2026, 0, 1), tokens: [TOKEN] })
     const wire = createGitLabWire({ remote: fake, project: PROJECT })
