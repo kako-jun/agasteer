@@ -37,6 +37,8 @@ export type RemoteOp =
    * 「コミットは作られ、応答だけ失われる」（GitHub の `updateRef` の `dropResponse` と同じ状態）
    */
   | 'commitActions'
+  /** GitLab の `GET /repository/archive.zip`（本文のまとめ取り。#382）。GitHub 形式には無い */
+  | 'getArchive'
 
 export interface RemoteFile {
   mode: string
