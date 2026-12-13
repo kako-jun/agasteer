@@ -4,7 +4,7 @@
  * - GitLab の設定で外部のノートを取り込むと、添付の記法の URL は GitLab の形になる（`uploadMedia` の URL）
  * - ZIP の書き出しと取り込みは本文のメディア URL を走査しないので、GitLab の URL がそのまま残る
  *
- * GitLab はまだ画面から選べない（PR 12）ので、設定の同期先は `getSyncTarget` を差し替える。
+ * 設定の同期先は `getSyncTarget` を差し替える（URL の解析と切り離して、取り込み・書き出しだけを見る）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Settings } from '../types'

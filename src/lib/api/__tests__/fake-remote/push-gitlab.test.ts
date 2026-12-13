@@ -5,7 +5,7 @@
  * 偽リモートの Commits API が実測（C4・C10・C20・C22）どおりに振る舞うことを固定する（設計書 §1.2・§4.9）。
  * 両形式のパリティは `push-parity.test.ts`、共通部品は `push-kit.ts`。
  *
- * 同期先の判別（`getSyncTarget`・`validateSyncSettings`）だけを GitLab を認識する版に差し替える（PR 12 まで）。
+ * 同期先の判別（`getSyncTarget`・`validateSyncSettings`）だけを GitLab を認識する版に差し替える（PR 12a からは本物も認識する。差し替えは残している）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../../sync/sync-target', async (importOriginal) =>
   (await import('./push-kit-mocks')).gitlabAwareSyncTarget(importOriginal)
 )
-// ref 検証（記録専用・GitLab 版は PR 12）は通信を増やすので止め、呼ばれたかだけ見る
+// ref 検証（記録専用。GitLab 版は ref-verify.test.ts）は通信を増やすので止め、呼ばれたかだけ見る
 const refVerify = vi.hoisted(() => ({ fn: vi.fn(async () => {}) }))
 vi.mock('../../../diagnostics/ref-verify', () => ({ recordRefVerification: refVerify.fn }))
 const diag = vi.hoisted(() => ({ fn: vi.fn() }))

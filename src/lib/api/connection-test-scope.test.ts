@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * 接続テストの失敗の出し分け（#380）。権限不足の 403（GitLab の `insufficient_granular_scope`）は、
- * 権限名を出さず固定文言（マニュアルへ誘導）にする。GitLab が画面から認識されるのは PR 12 なので、
- * `SyncRemote` の結果を差し替えて、上の層の写像だけを固定する。
+ * 権限名を出さず固定文言（マニュアルへ誘導）にする。`SyncRemote` の結果を差し替えて、
+ * 上の層の写像だけを固定する。
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { CheckConnectionResult } from './remote'

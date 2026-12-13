@@ -85,13 +85,13 @@ const NEUTRAL_NEW_KEYS = ['settings.sync.title']
  * ここに無い GitHub 入りの文言が増えたら下のテストが落ちる。
  */
 const GITHUB_WORD_ALLOWED: Record<string, string> = {
-  'settings.sync.unrecognizedUrl': 'URL の例。GitLab が使える PR 12 で両方の例に差し替える',
-  'settings.sync.unsupportedHost': '対応ホストの案内。PR 12 で gitlab.com を足す',
+  'settings.sync.unrecognizedUrl': 'URL の例。GitLab が使える PR 12b で両方の例に差し替える',
+  'settings.sync.unsupportedHost': '対応ホストの案内。PR 12b で gitlab.com を足す',
   'settings.github.repoPlaceholder': 'URL の例（設計書 §3.4: 認識前は GitHub の例）',
   'settings.github.repoHelp.description':
-    '「GitHub か GitLab」の併記は PR 12（GitLab がまだ使えない間は書かない）',
-  'github.invalidRepoName': 'URL の例。GitLab の例は PR 12',
-  'welcome.message1': 'オンボーディング。設計書は「GitHub か GitLab」だが PR 12 へ送る（§4.7）',
+    '「GitHub か GitLab」の併記は PR 12b（GitLab がまだ使えない間は書かない）',
+  'github.invalidRepoName': 'URL の例。GitLab の例は PR 12b',
+  'welcome.message1': 'オンボーディング。設計書は「GitHub か GitLab」だが PR 12b へ送る（§4.7）',
   'guide.saveToGitHub': 'オンボーディング。同上（§4.7）',
 }
 

@@ -6,7 +6,7 @@
  * - GitLab の偽リモート（`GitLabWire` の `media`）を通したアップロード・一覧・削除の通信の順
  * - 失敗の形が上の層の errorKind・pending・キャッシュ・コンソールにどう出るか
  *
- * GitLab はまだ画面から選べない（PR 12）ので、設定の同期先は `getSyncTarget` を差し替えて作る。
+ * 設定の同期先は `getSyncTarget` を差し替えて作る（URL の解析と切り離して、メディアの層だけを見る）。
  * media.ts はモジュールの状態（uploadChain・確認済みのリポ・既定ブランチ）を持つので、毎回読み込み直す。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

@@ -47,7 +47,7 @@ function isValidSegment(seg: string): boolean {
 }
 
 /**
- * GitLab を認識するか。設計書 §4: GitLab の URL が認識されるのは PR 12（#384）から。
+ * GitLab を認識するか。設計書 §4: GitLab の URL が認識されるのは PR 12a（#384）から。
  * PR 11 までは false で、gitlab.com の URL を「未対応」として返していた（GitLab のコードは画面から到達できなかった）。
  * 単体テストは `parseSyncUrlWith` に true／false を渡して、解釈そのものを固定する。
  */
