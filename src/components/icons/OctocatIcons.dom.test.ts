@@ -333,3 +333,73 @@ describe('認識前の 2 つ並べが枠に収まる（#384 PR 12b・§3.5）', 
     }
   })
 })
+
+describe.each([
+  ['Push', OctocatPushIcon, 'translate(-100 0)', 'push', 'Push to GitLab', 'Push to GitHub'],
+  ['Pull', OctocatPullIcon, 'translate(100 0)', 'pull', 'Pull from GitLab', 'Pull from GitHub'],
+] as const)(
+  '%s のアイコンの遷移 null → gitlab → null → github（#384 PR 12b・§3.5）',
+  (name, Icon, arrowShift, key, gitlabLabel, githubLabel) => {
+    // 図面の値（sync-icon-layout.ts）。ここでは数字で固定する
+    const NEUTRAL_TANUKI = {
+      push: 'translate(588.9 112.6) scale(11.9)',
+      pull: 'translate(368.9 112.6) scale(11.9)',
+    }
+    const tanukiAt = {
+      push: 'translate(437 37) scale(18.25)',
+      pull: 'translate(37 37) scale(18.25)',
+    }[key]
+    const svg = () => target.querySelector('svg')!
+    const arrow = () => svg().querySelector('g[fill="none"]')!
+
+    it('矢印の g・tanuki の変換・読み上げが状態ごとに入れ替わる', async () => {
+      setI18nProvider(null)
+      render(Icon)
+      await tick()
+      const expectNeutral = () => {
+        expect(arrow().getAttribute('transform')).toBe(arrowShift)
+        expect(tanuki(svg())[0].getAttribute('transform')).toBe(NEUTRAL_TANUKI[key])
+        expect(svg().getAttribute('aria-label')).toBe(name)
+      }
+      expectNeutral()
+
+      setI18nProvider('gitlab')
+      await tick()
+      // GitLab では矢印を詰めない（12a のまま）
+      expect(arrow().hasAttribute('transform')).toBe(false)
+      expect(tanuki(svg())[0].getAttribute('transform')).toBe(tanukiAt)
+      expect(svg().getAttribute('aria-label')).toBe(gitlabLabel)
+
+      setI18nProvider(null)
+      await tick()
+      expectNeutral()
+
+      setI18nProvider('github')
+      await tick()
+      expect(svg().querySelectorAll('[transform]')).toHaveLength(0)
+      expect(tanuki(svg())).toHaveLength(0)
+      expect(svg().getAttribute('aria-label')).toBe(githubLabel)
+    })
+  }
+)
+
+describe('日本語の画面の認識前の読み上げ（#384 PR 12b）', () => {
+  afterEach(async () => {
+    const { locale } = await import('../../lib/i18n')
+    locale.set('en')
+    await tick()
+  })
+
+  it('認識前は「Push」「Pull」（同期先名を付けない）', async () => {
+    const { locale } = await import('../../lib/i18n')
+    const { waitLocale } = await import('svelte-i18n')
+    locale.set('ja')
+    await waitLocale('ja')
+    setI18nProvider(null)
+    expect(render(OctocatPushIcon).getAttribute('aria-label')).toBe('Push')
+    unmount(comp!)
+    comp = null
+    target.remove()
+    expect(render(OctocatPullIcon).getAttribute('aria-label')).toBe('Pull')
+  })
+})
