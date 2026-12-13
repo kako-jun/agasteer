@@ -14,7 +14,7 @@
 
 import type { MediaTreeEntry } from '../remote/media-types'
 import { getMediaExtension } from './naming'
-import { MEDIA_URL_FORMATS } from './media-url'
+import { GITLAB_MEDIA_URL_FORMAT, MEDIA_URL_FORMATS } from './media-url'
 import { ALLOWED_MEDIA_EXTENSIONS } from './validation'
 
 /**
@@ -116,6 +116,24 @@ export function collectMediaReferenceUrls(contents: readonly string[]): Set<stri
     }
   }
   return refs
+}
+
+/**
+ * 参照の照合に使うキー（#383 PR 11b）。GitLab のパスは大文字小文字を区別しない（`Group/Notes-media` と
+ * `group/notes-media` は同じプロジェクト）ので、GitLab の URL だけプロジェクトのパスの部分を小文字にする。
+ * ファイル名は今までどおり完全一致（小文字にしない）。GitHub の URL・どの形式でもない文字列はそのまま
+ */
+export function mediaReferenceKey(url: string): string {
+  const ref = GITLAB_MEDIA_URL_FORMAT.parse(url)
+  return ref ? GITLAB_MEDIA_URL_FORMAT.build(ref.repoPath.toLowerCase(), ref.path) : url
+}
+
+/**
+ * 本文群が参照しているメディアの照合キー（`mediaReferenceKey`）の集合（孤児検出の判定に使う）。
+ * アセットの rawUrl も `mediaReferenceKey` を通してから `has` で引くこと
+ */
+export function collectMediaReferenceKeys(contents: readonly string[]): Set<string> {
+  return new Set([...collectMediaReferenceUrls(contents)].map(mediaReferenceKey))
 }
 
 /**
