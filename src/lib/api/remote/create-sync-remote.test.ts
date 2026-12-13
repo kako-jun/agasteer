@@ -26,6 +26,15 @@ describe('createSyncRemote', () => {
     expect(createSyncRemote({ repoName: 'x', token: 't' })).toBeInstanceOf(GithubRemote)
   })
 
+  it('GitHub の窓口はトークンの有効期限を読む口を持たない（GitLab だけ。#384 PR 12b）', () => {
+    target.value = { provider: 'github', token: 't', repoName: 'o/r' }
+    expect(createSyncRemote({ repoName: 'o/r', token: 't' }).readTokenExpiry).toBeUndefined()
+    target.value = { provider: null, token: '', repoName: 'x' }
+    expect(createSyncRemote({ repoName: 'x', token: 't' }).readTokenExpiry).toBeUndefined()
+    target.value = { provider: 'gitlab', token: 'glpat-x', repoName: 'g/p' }
+    expect(createSyncRemote({ repoName: 'u', token: 't' }).readTokenExpiry).toBeTypeOf('function')
+  })
+
   afterEach(() => vi.unstubAllGlobals())
 
   /** GitLab 版が最初のリクエストに載せる URL とトークン */

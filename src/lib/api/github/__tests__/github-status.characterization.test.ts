@@ -276,6 +276,9 @@ describe('testGitHubConnection', () => {
     const userCall = mock.firstCall('GET', 'https://api.github.com/user')
     expect(userCall!.cache).toBe('no-store')
     expect(userCall!.headers.Authorization).toBe('Bearer test-token')
+    // GitHub はトークンの有効期限を読まない（GitLab だけの読み取りが GitHub の通信を増やさない。#384 PR 12b）
+    expect(mock.calls).toHaveLength(2)
+    expect(mock.calls.filter((c) => c.url.includes('personal_access_tokens'))).toHaveLength(0)
   })
 
   it('maps user 401 to invalidToken E-3002', async () => {
