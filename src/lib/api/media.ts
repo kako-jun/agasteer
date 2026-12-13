@@ -1,36 +1,27 @@
 /**
- * メディア同期層（副作用層: HTTP・pending キュー・キャッシュ）(#242)
+ * メディア同期層（副作用層: pending キュー・キャッシュ・直列化）(#242)
  *
  * メディア添付は notes リポとは別の `{owner}/{repo}-media` プライベートリポに保存する。
  * ワールド（WorldType）とは独立したサブシステムであり、Push/Pull フローには関与しない。
- * 純粋層（命名・検証・base64・LRU）は media/ 配下に分離している（github/ の分割パターン踏襲）。
+ * 純粋層（命名・検証・base64・LRU・URL の形式）は media/ 配下に分離している（github/ の分割パターン踏襲）。
+ * 同期先への通信は `api/remote` のメディアの操作（`MediaRemote`）だけを通す（#383 PR 11a）。
+ * GitHub のリクエストと応答の読み方は `api/remote/github-media.ts` にある。
  *
  * - アップロードは「enqueue → URL 即返し → 背景で直列アップロード → 失敗/オフラインは online 復帰でリトライ」
  * - raw URL は内容 SHA-256 から即時確定するため、呼び出し元はアップロード完了を待たずに URL を得る
- * - 取得は raw URL をパースし Contents API（Accept: application/vnd.github.raw）を認証付きで叩く。
- *   raw.githubusercontent.com への直接 fetch は private リポでは CORS/認証とも通らない（#190 実測）
+ * - 取得は URL を解析し（ホストで同期先を決める。`media/media-url.ts`）、その同期先の API を認証付きで叩く。
+ *   GitHub は Contents API（Accept: application/vnd.github.raw）。raw.githubusercontent.com への
+ *   直接 fetch は private リポでは CORS/認証とも通らない（#190 実測）
  */
 
 import type { Settings } from '../types'
 import { getSyncTarget } from '../sync/sync-target'
-import { encodeArrayBufferToBase64 } from './media/base64'
-import {
-  getMediaRepoFullName,
-  sha256Hex,
-  buildMediaFileName,
-  buildRawMediaUrl,
-  parseRawMediaUrl,
-} from './media/naming'
+import { sha256Hex, buildMediaFileName } from './media/naming'
+import { parseMediaUrl, type MediaProvider } from './media/media-url'
 import { validateMedia } from './media/validation'
 import { shouldCacheMediaSize, selectCacheEvictions } from './media/lru'
-import { MEDIA_API_TIMEOUT_MS, calcMediaPutTimeoutMs, boundIdb } from './media/timeouts'
-import { createHostingProvider } from './hosting'
-import { fetchWithTimeout, readJsonWithTimeout } from './media/http'
-import {
-  collapseMediaHistory,
-  extractMutationCommit,
-  recordMediaDefaultBranch,
-} from './media/history'
+import { boundIdb } from './media/timeouts'
+import { createMediaRemote } from './remote/media-remote'
 import {
   putPendingMedia,
   getPendingMedia,
@@ -91,8 +82,8 @@ export function isMediaConfigured(settings: Settings): boolean {
 // 分離モジュールの再公開（media-library.ts・テストの単一参照点）
 // ============================================
 
-// 閾値と算出は純粋層 media/timeouts.ts、HTTP ヘルパは media/http.ts、
-// 履歴を残さないコミット方式（#250）は media/history.ts に分離している
+// 閾値と算出は純粋層 media/timeouts.ts、HTTP ヘルパは media/http.ts に分離している。
+// 履歴を残さないコミット方式（#250）は GitHub の手順なので api/remote/github-media-history.ts（#383）
 export {
   MEDIA_API_TIMEOUT_MS,
   MEDIA_IDB_TIMEOUT_MS,
@@ -103,75 +94,37 @@ export {
   boundIdb,
 } from './media/timeouts'
 export { fetchWithTimeout, readJsonWithTimeout } from './media/http'
-export { collapseMediaHistory, extractMutationCommit } from './media/history'
 
 // ============================================
 // メディアリポの lazy 作成
 // ============================================
 
-/** セッション内で存在確認済みのメディアリポ（フルネーム）。重複 GET を避ける */
-const ensuredMediaRepos = new Set<string>()
-
 /**
- * メディアリポ `{owner}/{repo}-media` の存在を確認し、404 なら lazy 作成する。
- * private + auto_init（default branch と初期コミットを持たせ、Contents API を即使えるようにする）。
+ * メディアリポ `{owner}/{repo}-media` の存在を確認し、無ければ lazy 作成する
+ * （手順は同期先のメディアの操作 `ensureRepo`。GitHub は private + auto_init で作り、
+ * セッション内で確認済みのリポは通信しない）。
  *
- * mediaRepoFullName 省略時は settings.repoName から導出する。
- * uploadPendingItem は item.url 由来のフルネームを渡す
+ * target 省略時は設定の同期先と settings.repoName から導出する。
+ * uploadPendingItem は item.url 由来の同期先とフルネームを渡す
  * （リポ切替と重なっても URL・存在確認・アップロード先が構造的に一致する）。
- * メモ化 Set のキーも渡されたフルネーム基準。
  */
 export async function ensureMediaRepo(
   settings: Settings,
-  mediaRepoFullName?: string
+  target?: { provider: MediaProvider; repoPath: string }
 ): Promise<{ ok: boolean; errorKind?: MediaErrorKind; httpStatus?: number }> {
   if (!isMediaConfigured(settings)) {
     return { ok: false, errorKind: 'not_configured' }
   }
-  const mediaRepo = mediaRepoFullName ?? getMediaRepoFullName(getSyncTarget(settings).repoName)
-  if (ensuredMediaRepos.has(mediaRepo)) {
-    return { ok: true }
-  }
   try {
-    const provider = createHostingProvider(settings)
-    const repoReq = provider.getRepo(mediaRepo, { cache: 'no-store' })
-    const repoRes = await fetchWithTimeout(repoReq.url, repoReq.init, MEDIA_API_TIMEOUT_MS)
-    if (repoRes.ok) {
-      ensuredMediaRepos.add(mediaRepo)
-      // 本文読みは上限つき（チェーン経路で素の json() を待つと #252 の HOL 保証を破る）
-      const repoJson = (await readJsonWithTimeout(repoRes)) as { default_branch?: unknown } | null
-      if (typeof repoJson?.default_branch === 'string') {
-        recordMediaDefaultBranch(mediaRepo, repoJson.default_branch)
-      }
+    const remote = createMediaRemote(settings, target?.provider)
+    const ensured = await remote.ensureRepo(target?.repoPath ?? remote.repoPath)
+    if (ensured.kind === 'ok') {
       return { ok: true }
     }
-    if (repoRes.status !== 404) {
-      return { ok: false, errorKind: 'repo_unavailable', httpStatus: repoRes.status }
+    if (ensured.kind === 'unsupported') {
+      return { ok: false, errorKind: 'not_configured' }
     }
-    const createReq = provider.createUserRepo(
-      JSON.stringify({
-        // POST /user/repos の name は owner なしの短縮名
-        name: mediaRepo.slice(mediaRepo.indexOf('/') + 1),
-        private: true,
-        auto_init: true,
-        description: 'Agasteer media attachments',
-      })
-    )
-    const createRes = await fetchWithTimeout(createReq.url, createReq.init, MEDIA_API_TIMEOUT_MS)
-    // 422 = name already exists（並行タブとの作成 race）→ 存在するので成功扱い
-    if (createRes.ok || createRes.status === 422) {
-      ensuredMediaRepos.add(mediaRepo)
-      if (createRes.ok) {
-        const createJson = (await readJsonWithTimeout(createRes)) as {
-          default_branch?: unknown
-        } | null
-        if (typeof createJson?.default_branch === 'string') {
-          recordMediaDefaultBranch(mediaRepo, createJson.default_branch)
-        }
-      }
-      return { ok: true }
-    }
-    return { ok: false, errorKind: 'repo_unavailable', httpStatus: createRes.status }
+    return { ok: false, errorKind: 'repo_unavailable', httpStatus: ensured.httpStatus }
   } catch (error) {
     console.error('ensureMediaRepo failed:', error)
     return { ok: false, errorKind: 'repo_unavailable' }
@@ -183,7 +136,7 @@ export async function ensureMediaRepo(
 // ============================================
 
 // 実アップロードは URL 確定後に背景で直列実行する。
-// Contents API は default branch へ直接コミットするため、同一リポへの
+// GitHub の Contents API は default branch へ直接コミットするため、同一リポへの
 // 並行 PUT は 409 になりうる。グローバルに直列化して衝突を避ける。
 // チェーン経路の全 fetch にはタイムアウト（#252）、全 IndexedDB 操作にも
 // タイムアウト（#261: boundIdb）が入っており、1 件のストールで以後の
@@ -216,7 +169,7 @@ export async function uploadMedia(file: File, settings: Settings): Promise<Media
     const data = await file.arrayBuffer()
     const hash = await sha256Hex(data)
     const filename = buildMediaFileName(new Date(), hash, file.name)
-    const url = buildRawMediaUrl(getMediaRepoFullName(getSyncTarget(settings).repoName), filename)
+    const url = createMediaRemote(settings).buildUrl(filename)
     item = {
       filename,
       url,
@@ -263,108 +216,70 @@ export async function uploadMedia(file: File, settings: Settings): Promise<Media
 async function uploadPendingItem(item: MediaPendingItem, settings: Settings): Promise<boolean> {
   // アップロード先は実行時の settings.repoName ではなく item.url から導出する。
   // リポ切替とリトライが重なっても、埋め込んだ URL とアップロード先が構造的に一致する
-  const parsed = parseRawMediaUrl(item.url)
+  const parsed = parseMediaUrl(item.url)
   if (!parsed) {
-    // buildRawMediaUrl 由来の URL は必ずパースできる。到達したら pending の破損
+    // createMediaRemote().buildUrl 由来の URL は必ずパースできる。到達したら pending の破損
     console.warn('Media pending item has an unparseable URL (skipped):', item.url)
     return false
   }
-  // 存在確認・lazy 作成も item.url 由来のリポに対して行う
-  const ensured = await ensureMediaRepo(settings, parsed.repoFullName)
+  // 存在確認・lazy 作成も item.url 由来の同期先・リポに対して行う
+  const ensured = await ensureMediaRepo(settings, parsed)
   if (!ensured.ok) {
     return false
   }
-  const provider = createHostingProvider(settings)
-  const existsOptions = {
-    encodePath: true,
-    cacheBust: true,
-    accept: 'application/vnd.github.object+json',
-  }
+  const remote = createMediaRemote(settings, parsed.provider)
   try {
     // 内容アドレス dedup: ファイル名に内容ハッシュを含むため、同名が既にあれば同内容。
     // アップロード自体をスキップしてキューだけ掃除する。
-    // Accept は object メディアタイプを明示する: 既定の JSON 表現は 1MB 超の
+    // GitHub は object メディアタイプで確かめる: 既定の JSON 表現は 1MB 超の
     // 既存ファイルに 403（too_large）を返すため、1MB 超のアイテムが永遠に
     // dedup できず pending に残り続ける（object は 1〜100MB でも 200 + content 空で返る）。
     // タイムアウトで中断した PUT がサーバ側では完了していた場合の回収経路でもある（#252）
-    const existsReq = provider.getContents(parsed.repoFullName, parsed.path, existsOptions)
-    const existsRes = await fetchWithTimeout(existsReq.url, existsReq.init, MEDIA_API_TIMEOUT_MS)
-    if (!existsRes.ok && existsRes.status !== 404) {
+    const exists = await remote.exists(parsed)
+    if (exists.kind === 'failed' || exists.kind === 'unsupported') {
       return false
     }
-    if (existsRes.status === 404) {
-      const body = JSON.stringify({
-        message: `Agasteer media upload: ${item.filename}`,
-        content: encodeArrayBufferToBase64(item.data),
-        committer: {
-          name: 'agasteer',
-          email: 'agasteer@users.noreply.github.com',
-        },
-      })
-      // PUT はボディが大きい（base64 で元サイズの約 4/3）ため、
+    if (exists.kind === 'absent') {
+      // アップロードはボディが大きい（base64 で元サイズの約 4/3）ため、
       // サイズ比例のタイムアウトで正当な低速アップロードを誤中断しない。
       // 注: abort はクライアント側の待機を切るだけで、サーバ側では PUT の
       // コミットが完了していることがあり得る。その場合チェーンは前進済みなので
       // 次アイテムの PUT が同一リポで並行し 409 になり得るが、409 は
       // false（pending 残置）→ リトライで回収され、アイテム自身も次回の
       // 存在チェック 200 で dedup される。#247 の直列化不変条件は
-      // 「恒久ブロックしない」ためにこの限定的な劣化を受容する（#252）
-      const putReq = provider.putContents(parsed.repoFullName, parsed.path, body, {
-        encodePath: true,
-      })
-      const putRes = await fetchWithTimeout(
-        putReq.url,
-        putReq.init,
-        calcMediaPutTimeoutMs(body.length)
-      )
-      // 422 = 同名パスが並行作成された race。同名=同内容なので成功扱い
-      if (!putRes.ok && putRes.status !== 422) {
+      // 「恒久ブロックしない」ためにこの限定的な劣化を受容する（#252）。
+      // 同名パスの並行作成（GitHub の 422）は同名=同内容なので成功扱い（mutation は null）
+      const uploaded = await remote.upload(parsed, { fileName: item.filename, data: item.data })
+      if (uploaded.kind !== 'ok') {
         return false
       }
-      // 履歴を残さないコミット方式（#250）: PUT が作ったコミットを、同じ tree を
+      // 履歴を残さないコミット方式（#250）: アップロードが作ったコミットを、同じ tree を
       // 指す親なしコミットに即置き換え、リポを常に 1 コミットに保つ。
-      // PUT 応答から commit/tree が取れないケース（422 race・本文ストール等）は
+      // 応答からコミットが取れないケース（422 race・本文ストール等）は
       // スキップ（履歴が残るだけで、次回の変更時にまとめて畳まれる）
-      if (putRes.ok) {
-        const commit = extractMutationCommit(await readJsonWithTimeout(putRes))
-        if (commit) {
-          // バッチ最適化: 自分の後ろにまだ pending が残っているなら畳みを後続に
-          // 委ねる（中間の畳みは最後の 1 回に完全に包含されるため、複数添付で
-          // 3×(N-1) 回の無駄な API 呼び出しを避ける）。キューが失敗等で
-          // 途切れた場合も、次に成功した変更の畳みが履歴をまとめて回収する
-          const others = (await boundIdb(getAllPendingMedia(), 'getAllPendingMedia')).filter(
-            (pendingItem) => pendingItem.filename !== item.filename
-          )
-          if (others.length === 0) {
-            const collapsed = await collapseMediaHistory(
-              settings,
-              parsed.repoFullName,
-              commit.sha,
-              commit.treeSha
-            )
-            if (collapsed === 'skipped_head_moved') {
-              // 並行変更を検知した＝どこかのデバイスの force 差し替えと交錯した
-              // 可能性がある。自ファイルが HEAD から落とされていないか確認し、
-              // 見えなければ dequeue せず pending に残す（リトライが dedup 経由で
-              // 再アップロードして自己修復する）。ここで黙って dequeue すると、
-              // アップロード成功済みのファイルが誰にも再送されず消失し得る
-              const verifyReq = provider.getContents(
-                parsed.repoFullName,
-                parsed.path,
-                existsOptions
+      if (uploaded.mutation) {
+        // バッチ最適化: 自分の後ろにまだ pending が残っているなら畳みを後続に
+        // 委ねる（中間の畳みは最後の 1 回に完全に包含されるため、複数添付で
+        // 3×(N-1) 回の無駄な API 呼び出しを避ける）。キューが失敗等で
+        // 途切れた場合も、次に成功した変更の畳みが履歴をまとめて回収する
+        const others = (await boundIdb(getAllPendingMedia(), 'getAllPendingMedia')).filter(
+          (pendingItem) => pendingItem.filename !== item.filename
+        )
+        if (others.length === 0) {
+          const collapsed = await remote.collapseHistory(parsed.repoPath, uploaded.mutation)
+          if (collapsed === 'skipped_head_moved') {
+            // 並行変更を検知した＝どこかのデバイスの force 差し替えと交錯した
+            // 可能性がある。自ファイルが HEAD から落とされていないか確認し、
+            // 見えなければ dequeue せず pending に残す（リトライが dedup 経由で
+            // 再アップロードして自己修復する）。ここで黙って dequeue すると、
+            // アップロード成功済みのファイルが誰にも再送されず消失し得る
+            const verified = await remote.exists(parsed)
+            if (verified.kind === 'absent') {
+              console.warn(
+                'Media upload was clobbered by a concurrent history collapse; keeping it pending for retry:',
+                item.filename
               )
-              const verifyRes = await fetchWithTimeout(
-                verifyReq.url,
-                verifyReq.init,
-                MEDIA_API_TIMEOUT_MS
-              )
-              if (verifyRes.status === 404) {
-                console.warn(
-                  'Media upload was clobbered by a concurrent history collapse; keeping it pending for retry:',
-                  item.filename
-                )
-                return false
-              }
+              return false
             }
           }
         }
@@ -447,49 +362,46 @@ export function initMediaOnlineRetry(getSettings: () => Settings): () => void {
 // ============================================
 
 /**
- * raw URL のメディアを認証付きで取得する。
- * raw URL をパースして Contents API（Accept: application/vnd.github.raw）経由で取る。
+ * メディア URL のメディアを認証付きで取得する。
+ * URL を解析して（ホストで同期先を決める）、その同期先のメディアの操作 `fetchFile` で取る
+ * （GitHub は Contents API・Accept: application/vnd.github.raw）。
  * branch は指定せず default branch を使う（auto_init 作成直後でも default branch は
  * アカウント設定依存。詳細下記）。
  *
- * 構造的契約（#264）: `parseRawMediaUrl(url)` が返す `parsed.branch`（raw URL の
- * ブランチセグメント。常に `main`）は**意図的にこの fetch に使わない**（ref
- * パラメータを付けない・git ref としても渡さない）。このリクエストは常にリポの
+ * 構造的契約（#264）: raw URL のブランチセグメント（常に `main`）は**意図的にこの
+ * fetch に使わない**（ref パラメータを付けない・git ref としても渡さない）。
+ * `parseMediaUrl` の結果はブランチを持たない（型で守る）。このリクエストは常にリポの
  * default branch を対象にする。アップロード（PUT contents・branch 未指定）・
  * 一覧（git/trees/HEAD）も同じく default branch 追従なので、今はブランチが
- * 一致していて壊れていない（第三の経路として `collapseMediaHistory`
- * （`media/history.ts`）は `recordMediaDefaultBranch` で捕捉した実際の default
+ * 一致していて壊れていない（第三の経路として履歴の畳み込み
+ * （`api/remote/github-media-history.ts`）は `recordMediaDefaultBranch` で捕捉した実際の default
  * branch 名を明示的に git ref API へ渡す方式で、同じく追従している）。
  *
- * 警告: 将来 `parsed.branch` を ref パラメータや git ref としてこの fetch に
+ * 警告: 将来 URL のブランチセグメントを ref パラメータや git ref としてこの fetch に
  * 使うよう「修正」しないこと。メディアリポは `POST /user/repos` + auto_init で
  * 作られ、default branch はユーザーの GitHub 設定依存（古いアカウントは
- * master のままの場合がある）。`parsed.branch`（常に main）を渡すと、
+ * master のままの場合がある）。URL のブランチ（常に main）を渡すと、
  * default branch が master のアカウントで 404 になる。
  */
 export async function fetchMedia(url: string, settings: Settings): Promise<MediaFetchResult> {
   if (!isMediaConfigured(settings)) {
     return { ok: false, errorKind: 'not_configured' }
   }
-  const parsed = parseRawMediaUrl(url)
+  const parsed = parseMediaUrl(url)
   if (!parsed) {
     return { ok: false, errorKind: 'invalid_url' }
   }
   try {
-    // parseRawMediaUrl が安全文字に絞っているが、防御の二重化としてエンコードも掛ける
     // #262: ヘッダ到着までを 30 秒で有限化（失敗時はプレビューの「再試行」UI が受ける）。
-    // タイマーはヘッダ到着で解除されるため、100MB 級の本文ダウンロードは切られない
-    // #264: parsed.branch は下記 URL に使わない（ref 未指定 = default branch 追従の
-    // 構造的契約。詳細は上の関数 JSDoc）
-    const req = createHostingProvider(settings).getContents(parsed.repoFullName, parsed.path, {
-      encodePath: true,
-      raw: true,
-    })
-    const res = await fetchWithTimeout(req.url, req.init, MEDIA_API_TIMEOUT_MS)
-    if (!res.ok) {
-      return { ok: false, errorKind: 'fetch_failed', httpStatus: res.status }
+    // #264: URL のブランチは使わない（ref 未指定 = default branch 追従の構造的契約。詳細は上の関数 JSDoc）
+    const fetched = await createMediaRemote(settings, parsed.provider).fetchFile(parsed)
+    if (fetched.kind === 'unsupported') {
+      return { ok: false, errorKind: 'not_configured' }
     }
-    return { ok: true, data: await res.arrayBuffer() }
+    if (fetched.kind === 'failed') {
+      return { ok: false, errorKind: 'fetch_failed', httpStatus: fetched.httpStatus }
+    }
+    return { ok: true, data: fetched.data }
   } catch (error) {
     console.error('fetchMedia failed:', error)
     return { ok: false, errorKind: 'fetch_failed' }
@@ -503,7 +415,7 @@ export async function fetchMedia(url: string, settings: Settings): Promise<Media
  * cacheMedia は内部で全エラーを catch し reject しないため unhandledRejection にはならない）。
  */
 export async function resolveMedia(url: string, settings: Settings): Promise<MediaFetchResult> {
-  const parsed = parseRawMediaUrl(url)
+  const parsed = parseMediaUrl(url)
   if (!parsed) {
     return { ok: false, errorKind: 'invalid_url' }
   }

@@ -9,6 +9,8 @@ import { createGitLabRemote } from './gitlab-remote'
 import type { SyncRemote } from './types'
 
 export * from './types'
+export * from './media-types'
+export { createMediaRemote } from './media-remote'
 export { GithubRemote, EMPTY_TREE_SHA } from './github-remote'
 export { GitLabRemote } from './gitlab-remote'
 

@@ -1,9 +1,9 @@
 /**
- * import 制限の静的検査（#360 PR 5・#377。設計書 gitlab-design.md §1.1・§2.2）
+ * import 制限の静的検査（#360 PR 5・#377、メディアは #383 PR 11a。設計書 gitlab-design.md §1.1・§2.2）
  *
  * 同期先に依存する低水準の部品（リクエストの組み立て＝`api/hosting/`、tree 作成の再送＝`api/github/create-tree`）を
- * import してよいのは、`api/remote/`（GitHub 版 `SyncRemote`）と、PR 11 まで移し替えないメディアの 3 ファイルだけ。
- * 上の層（actions・stores・sync・diagnostics・api の同期）は `api/remote/` を通す。
+ * import してよいのは、`api/remote/`（GitHub 版 `SyncRemote` とそのメディアの操作）だけ。
+ * 上の層（actions・stores・sync・diagnostics・api の同期・メディア）は `api/remote/` を通す。
  * このリポには ESLint が無い（依存を足さない）ので、ソースを読んで検査する。
  */
 import { describe, expect, it } from 'vitest'
@@ -47,10 +47,6 @@ const RESTRICTED = [/^lib\/api\/hosting(\/|$)/, /^lib\/api\/github\/create-tree$
 const ALLOWED_IMPORTERS = [
   /^lib\/api\/remote\//,
   /^lib\/api\/hosting\//,
-  // PR 11（メディアの移し替え）まで残る
-  /^lib\/api\/media\.ts$/,
-  /^lib\/api\/media-library\.ts$/,
-  /^lib\/api\/media\/history\.ts$/,
   // create-tree 自身（hosting の型を使う）
   /^lib\/api\/github\/create-tree\.ts$/,
 ]
@@ -61,7 +57,46 @@ describe('同期先の低水準の部品は api/remote/ の外から import し�
   it('検査の対象に api/remote/ とメディアのファイルが含まれる（検査が空振りしていない）', () => {
     const rels = files.map(toRel)
     expect(rels).toContain('lib/api/remote/github-remote.ts')
+    expect(rels).toContain('lib/api/remote/github-media.ts')
     expect(rels).toContain('lib/api/media.ts')
+    expect(rels).toContain('lib/api/media-library.ts')
+  })
+
+  it('メディアの上の層は、同期先の低水準の部品と GitHub 版のメディアの手順を import しない（#383）', () => {
+    // メディアの通信は `api/remote` の窓口（`createMediaRemote`・`SyncRemote.media`）だけを通す。
+    // 同期の本体（tree・Push・まとめ取り）を読み込まないよう、上の層は `remote/media-remote` から取る
+    const mediaUpper = files
+      .map(toRel)
+      .filter((rel) => /^lib\/api\/media(\.ts|-library\.ts|\/)/.test(rel))
+    expect(mediaUpper).toContain('lib/api/media.ts')
+    const forbidden = [
+      /^lib\/api\/hosting(\/|$)/,
+      /^lib\/api\/github(\/|\.ts$|$)/,
+      /^lib\/api\/remote\/./,
+    ]
+    const violations: string[] = []
+    for (const rel of mediaUpper) {
+      for (const target of importTargets(join(SRC, rel))) {
+        // 窓口（`api/remote` の index と `media-remote`）は許す。個々の実装ファイルは許さない
+        if (target === 'lib/api/remote' || target === 'lib/api/remote/media-remote') continue
+        if (forbidden.some((re) => re.test(target))) violations.push(`${rel} -> ${target}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('GitHub 版のメディアの手順（github-media・github-media-history）は api/remote/ の外から import しない', () => {
+    const violations: string[] = []
+    for (const file of files) {
+      const rel = toRel(file)
+      if (/^lib\/api\/remote\//.test(rel)) continue
+      for (const target of importTargets(file)) {
+        if (/^lib\/api\/remote\/github-media(-history)?$/.test(target)) {
+          violations.push(`${rel} -> ${target}`)
+        }
+      }
+    }
+    expect(violations).toEqual([])
   })
 
   it('許可されたファイル以外は、低水準の部品を import していない', () => {
@@ -76,7 +111,7 @@ describe('同期先の低水準の部品は api/remote/ の外から import し�
     expect(violations).toEqual([])
   })
 
-  it('GitHub の応答の形は、api/remote/・メディア 3 ファイル・テスト基盤の外（src 全体）に無い', () => {
+  it('GitHub の応答の形は、api/remote/・テスト基盤の外（src 全体）に無い', () => {
     // コメントを除いて検査する（説明文での言及は許す）。応答のプロパティを読む書き方を広く拾う
     const patterns = [
       /\.object\??\.sha/,
@@ -92,9 +127,10 @@ describe('同期先の低水準の部品は api/remote/ の外から import し�
       text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
     const exempt = [
       /^lib\/api\/remote\//,
-      /^lib\/api\/media(\.ts|-library\.ts|\/history\.ts)$/,
       /^lib\/api\/github\/rate-limit\.ts$/, // レスポンスヘッダの解析（純粋層）。remote が呼ぶ
-      /^lib\/media\/library-controller\.svelte\.ts$/, // メディアライブラリ自身の `truncated`（PR 11）
+      // メディアライブラリ自身の `truncated`（`MediaListResult`・`MediaListRemoteResult` の項目。GitHub の応答ではない）
+      /^lib\/api\/media-library\.ts$/,
+      /^lib\/media\/library-controller\.svelte\.ts$/,
       /^components\/views\/MediaLibraryView\.svelte$/,
       /\/__tests__\//,
     ]

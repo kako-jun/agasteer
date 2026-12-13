@@ -22,6 +22,7 @@ import { parseRateLimitResponse } from '../github/rate-limit'
 import { postTreeWithRetry } from '../github/create-tree'
 import { getSyncBranch } from '../github/sync-target'
 import { decodeBase64ToBytes, decodeBase64ToString } from '../github/encoding'
+import { GithubMedia } from './github-media'
 import type {
   BlobBatch,
   BlobBatchRequest,
@@ -93,9 +94,12 @@ export class GithubRemote implements SyncRemote {
    * 続く Push の `readTree` が、コミットを読み直さずに tree を読む（従来の通信の順序のまま）
    */
   private readonly initTreeShas = new Map<string, string>()
+  /** メディアの操作（#383。同じリクエストの組み立てを使う。手順は `github-media.ts`） */
+  readonly media: GithubMedia
 
   constructor(private readonly settings: Pick<Settings, 'repoName' | 'token'>) {
     this.provider = createHostingProvider(settings)
+    this.media = new GithubMedia(this.provider, () => this.repo)
   }
 
   /**

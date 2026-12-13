@@ -6,25 +6,15 @@
  * errorKind を返す）に従う。純粋な変換（アイテム→MediaAsset・形式フィルタ）は
  * media/library.ts に分離している。
  *
- * media.ts が 400 行超のため、肥大を避けて一覧・削除はこの sibling モジュールに置く
- * （ハウスルール: 1 モジュール ≈400 行）。api/index.ts が両方を re-export する。
+ * 肥大を避けて一覧・削除は media.ts の sibling モジュールに置く
+ * （1 モジュール ≈400 行の目安）。api/index.ts が両方を re-export する。
  * この層は media.ts に依存するが、media.ts はこの層に依存しない（一方向）。
+ * 同期先への通信は `api/remote` のメディアの操作（`list`・`remove`・`collapseHistory`）だけを通す（#383 PR 11a）。
  */
 
 import type { Settings } from '../types'
-import { getSyncTarget } from '../sync/sync-target'
-import {
-  isMediaConfigured,
-  fetchWithTimeout,
-  readJsonWithTimeout,
-  collapseMediaHistory,
-  extractMutationCommit,
-  MEDIA_API_TIMEOUT_MS,
-  boundIdb,
-  type MediaErrorKind,
-} from './media'
-import { createHostingProvider } from './hosting'
-import { getMediaRepoFullName, buildRawMediaUrl } from './media/naming'
+import { isMediaConfigured, boundIdb, type MediaErrorKind } from './media'
+import { createMediaRemote } from './remote/media-remote'
 import { mapTreeToMediaAssets, type MediaAsset } from './media/library'
 import { deleteCachedMedia, deletePendingMedia } from '../data/media-storage'
 
@@ -48,9 +38,9 @@ export type MediaDeleteResult =
   | { ok: false; errorKind: MediaErrorKind; httpStatus?: number }
 
 /**
- * メディアリポ直下のアセット一覧を取得する。
+ * メディアリポ直下のアセット一覧を取得する（手順は同期先のメディアの操作 `list`）。
  *
- * #258: 取得は Git Trees API（`GET /git/trees/HEAD`、非 recursive）。
+ * #258: GitHub は Git Trees API（`GET /git/trees/HEAD`、非 recursive）。
  * Contents API のディレクトリ一覧は 1000 件で黙って切れる（silent cap）が、
  * Trees API は全件返り、上限超過は truncated フラグで検知できる。
  * - ref に HEAD を使うのは default branch 追従のため（Contents API の既定と同じ挙動）
@@ -59,8 +49,8 @@ export type MediaDeleteResult =
  *   ネストした大量エントリで応答が肥大したり truncated が誤発火したりしない
  *
  * - 未設定（token / `owner/repo` 形式でない）は not_configured。
- * - 409（空リポ = コミット 0 件で HEAD なし）は「まだ添付が 0 件」なので成功・空配列。
- * - 404 は「リポ未作成」と「ref/tree 解決失敗」を区別できない。黙って空を返すと
+ * - まだ添付が 0 件（GitHub の 409 = 空リポ、リポ未作成）は成功・空配列（`empty`）。
+ * - GitHub の 404 は「リポ未作成」と「ref/tree 解決失敗」を区別できない。黙って空を返すと
  *   実在する全アセットが見えない silent failure に化けるため、リポ自体の存在を
  *   確認して未作成のときだけ空として扱う（それ以外は fetch_failed → 再試行導線）。
  * - それ以外の HTTP エラー・ネットワークエラー・タイムアウト（#262）も fetch_failed。
@@ -69,38 +59,25 @@ export async function listMediaAssets(settings: Settings): Promise<MediaListResu
   if (!isMediaConfigured(settings)) {
     return { ok: false, errorKind: 'not_configured' }
   }
-  const mediaRepo = getMediaRepoFullName(getSyncTarget(settings).repoName)
   try {
-    const provider = createHostingProvider(settings)
-    const treeReq = provider.getTree(mediaRepo, 'HEAD', {}, { cache: 'no-store' })
-    const res = await fetchWithTimeout(treeReq.url, treeReq.init, MEDIA_API_TIMEOUT_MS)
-    if (res.status === 409) {
-      return { ok: true, assets: [], truncated: false }
-    }
-    if (res.status === 404) {
-      const repoReq = provider.getRepo(mediaRepo, { cache: 'no-store' })
-      const repoRes = await fetchWithTimeout(repoReq.url, repoReq.init, MEDIA_API_TIMEOUT_MS)
-      if (repoRes.status === 404) {
-        // リポ未作成 = まだ何も添付していない
+    const remote = createMediaRemote(settings)
+    const mediaRepo = remote.repoPath
+    const listed = await remote.list(mediaRepo)
+    switch (listed.kind) {
+      case 'empty':
         return { ok: true, assets: [], truncated: false }
-      }
-      // リポは在るのに tree が引けない（ref 解決失敗・レプリケーション遅延等）は
-      // 空一覧に見せかけず、エラー + 再試行に落とす
-      return { ok: false, errorKind: 'fetch_failed', httpStatus: res.status }
-    }
-    if (!res.ok) {
-      return { ok: false, errorKind: 'fetch_failed', httpStatus: res.status }
-    }
-    const json = await res.json()
-    const tree = json?.tree
-    // tree は配列で返る。非配列応答（想定外）は空扱いにして UI を壊さない
-    if (!Array.isArray(tree)) {
-      return { ok: true, assets: [], truncated: false }
-    }
-    return {
-      ok: true,
-      assets: mapTreeToMediaAssets(tree, mediaRepo),
-      truncated: json.truncated === true,
+      case 'unsupported':
+        return { ok: false, errorKind: 'not_configured' }
+      case 'failed':
+        return { ok: false, errorKind: 'fetch_failed', httpStatus: listed.httpStatus }
+      case 'ok':
+        return {
+          ok: true,
+          assets: mapTreeToMediaAssets(listed.entries, mediaRepo, (fileName) =>
+            remote.buildUrl(fileName)
+          ),
+          truncated: listed.truncated,
+        }
     }
   } catch (error) {
     console.error('listMediaAssets failed:', error)
@@ -109,7 +86,7 @@ export async function listMediaAssets(settings: Settings): Promise<MediaListResu
 }
 
 /**
- * メディアアセット 1 件を削除する（Contents API DELETE、sha 必須）。
+ * メディアアセット 1 件を削除する（同期先のメディアの操作 `remove`。GitHub は Contents API DELETE、sha 必須）。
  * 成功後、ローカルの mediaCache / mediaPending から該当エントリを evict する
  * （best-effort。リモート削除は既に成立しているため evict 失敗は無視する）。
  */
@@ -121,39 +98,29 @@ export async function deleteMediaAsset(
   if (!isMediaConfigured(settings)) {
     return { ok: false, errorKind: 'not_configured' }
   }
-  const mediaRepo = getMediaRepoFullName(getSyncTarget(settings).repoName)
   try {
+    const remote = createMediaRemote(settings)
+    const mediaRepo = remote.repoPath
     // #262: ユーザー起点の操作なのでチェーンは塞がないが、ストール時に
     // 削除ボタンが無期限にぶら下がらないよう同じ 30 秒で有限化する
-    const deleteReq = createHostingProvider(settings).deleteContents(
-      mediaRepo,
-      path,
-      JSON.stringify({
-        message: `Agasteer media delete: ${path}`,
-        sha,
-        committer: {
-          name: 'agasteer',
-          email: 'agasteer@users.noreply.github.com',
-        },
-      }),
-      { encodePath: true }
-    )
-    const res = await fetchWithTimeout(deleteReq.url, deleteReq.init, MEDIA_API_TIMEOUT_MS)
-    if (!res.ok) {
-      return { ok: false, errorKind: 'fetch_failed', httpStatus: res.status }
+    const removed = await remote.remove({ repoPath: mediaRepo, path }, sha)
+    if (removed.kind === 'unsupported') {
+      return { ok: false, errorKind: 'not_configured' }
+    }
+    if (removed.kind === 'failed') {
+      return { ok: false, errorKind: 'fetch_failed', httpStatus: removed.httpStatus }
     }
     // 履歴を残さないコミット方式（#250）: 削除コミットも親なしスナップショットに
     // 置き換える。これで削除したファイルの実体が履歴に残らず、容量が実際に減る。
-    // best-effort（失敗・並行変更検知はスキップしても削除自体は成立。次回の変更時に畳まれる）。
-    // 本文読みは上限つき（readJsonWithTimeout。ストールで削除 UI を無限に待たせない）
-    const commit = extractMutationCommit(await readJsonWithTimeout(res))
-    if (commit) {
-      await collapseMediaHistory(settings, mediaRepo, commit.sha, commit.treeSha)
+    // best-effort（失敗・並行変更検知・畳めない同期先はスキップしても削除自体は成立。次回の変更時に畳まれる）。
+    // 応答の本文読みは上限つき（ストールで削除 UI を無限に待たせない）
+    if (removed.mutation) {
+      await remote.collapseHistory(mediaRepo, removed.mutation)
     }
     // メディアはリポルート直下なので path = filename。cache は rawUrl、pending は filename がキー。
     // IDB 操作は有限化する（#261: allSettled は 1 件でも settle しない要素があると
     // 永遠に解決せず、削除ボタンがぶら下がったままになる）
-    const rawUrl = buildRawMediaUrl(mediaRepo, path)
+    const rawUrl = remote.buildUrl(path)
     await Promise.allSettled([
       boundIdb(deleteCachedMedia(rawUrl), 'deleteCachedMedia'),
       boundIdb(deletePendingMedia(path), 'deletePendingMedia'),

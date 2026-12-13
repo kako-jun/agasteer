@@ -32,7 +32,7 @@ export type MediaLibraryLoadState = 'loading' | 'loaded' | 'error'
  * コントローラの依存。IO・確認/通知・設定取得・翻訳を注入する
  * （テストはフェイクを渡し、View は本物の実装を渡す）。
  * 純粋な種別判定・MIME・拡張子（classifyPreviewMediaKind 等）は副作用がないため
- * 注入せず直接 import する（#244 が parseRawMediaUrl を直接使うのと同じ扱い）。
+ * 注入せず直接 import する（#244 が URL の解析（今は parseMediaUrl）を直接使うのと同じ扱い）。
  */
 export interface MediaLibraryControllerDeps {
   listMediaAssets: (settings: Settings) => Promise<MediaListResult>

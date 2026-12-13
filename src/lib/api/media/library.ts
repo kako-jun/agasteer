@@ -12,13 +12,12 @@
  * `api/media-library.ts`（副作用層）に置く。
  */
 
-import {
-  getMediaExtension,
-  buildRawMediaUrl,
-  parseRawMediaUrl,
-  RAW_MEDIA_URL_SCAN_PATTERN,
-} from './naming'
+import { getMediaExtension, buildRawMediaUrl } from './naming'
+import { MEDIA_URL_FORMATS } from './media-url'
 import { ALLOWED_MEDIA_EXTENSIONS } from './validation'
+
+/** ファイル名から表示・取得用の URL を作る（同期先の形式。省略時は GitHub の raw URL） */
+export type MediaUrlBuilder = (fileName: string) => string
 
 /**
  * メディアライブラリ画面が扱う 1 アセット（表示・削除に必要な最小情報）。
@@ -34,7 +33,7 @@ export interface MediaAsset {
   size: number
   /** blob SHA（Contents API DELETE に必須。Trees API のエントリからも取れる） */
   sha: string
-  /** 認証付き取得・種別判定に使う raw URL（buildRawMediaUrl で再構成） */
+  /** 認証付き取得・種別判定に使う URL（同期先の形式で再構成。GitHub は buildRawMediaUrl） */
   rawUrl: string
 }
 
@@ -61,7 +60,8 @@ export interface GitTreeItem {
  */
 export function treeItemToMediaAsset(
   item: GitTreeItem,
-  mediaRepoFullName: string
+  mediaRepoFullName: string,
+  buildUrl: MediaUrlBuilder = (fileName) => buildRawMediaUrl(mediaRepoFullName, fileName)
 ): MediaAsset | null {
   if (item.type !== 'blob') return null
   if (item.path.includes('/')) return null
@@ -71,7 +71,7 @@ export function treeItemToMediaAsset(
     path: item.path,
     size: item.size ?? 0,
     sha: item.sha,
-    rawUrl: buildRawMediaUrl(mediaRepoFullName, item.path),
+    rawUrl: buildUrl(item.path),
   }
 }
 
@@ -81,10 +81,11 @@ export function treeItemToMediaAsset(
  */
 export function mapTreeToMediaAssets(
   items: GitTreeItem[],
-  mediaRepoFullName: string
+  mediaRepoFullName: string,
+  buildUrl?: MediaUrlBuilder
 ): MediaAsset[] {
   return items
-    .map((item) => treeItemToMediaAsset(item, mediaRepoFullName))
+    .map((item) => treeItemToMediaAsset(item, mediaRepoFullName, buildUrl))
     .filter((asset): asset is MediaAsset => asset !== null)
     .sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0))
 }
@@ -92,11 +93,11 @@ export function mapTreeToMediaAssets(
 /**
  * リーフ本文（Markdown）群から、参照されている raw メディア URL の集合を作る（#250 孤児検出）。
  *
- * 抽出は naming.ts の RAW_MEDIA_URL_SCAN_PATTERN（parse と同じ安全文字クラスから
- * 組み立てた非アンカー版）で行い、散文中の素の URL 直後に句読点や日本語が続いても
+ * 抽出は認識する形式（media-url.ts の MEDIA_URL_FORMATS。GitHub は naming.ts の
+ * RAW_MEDIA_URL_SCAN_PATTERN＝parse と同じ安全文字クラスから組み立てた非アンカー版）ごとに行い、散文中の素の URL 直後に句読点や日本語が続いても
  * URL 部分だけを正しく切り出す。ASCII の文末ピリオド等（`.` `-` `_`）は文字クラス内で
  * 巻き込まれ得るが、確定ファイル名は必ず拡張子の英数字で終わるため、末尾の
- * `[._-]` を落としてから parseRawMediaUrl で構造検証する（正しい URL は不変・
+ * `[._-]` を落としてからその形式の parse で構造検証する（正しい URL は不変・
  * 巻き込みだけが除去される）。誤って「参照なし」に倒れると未参照バッジが
  * 参照中メディアの削除を誘発するため、取りこぼさない方向に設計している。
  *
@@ -107,10 +108,12 @@ export function mapTreeToMediaAssets(
 export function collectMediaReferenceUrls(contents: readonly string[]): Set<string> {
   const refs = new Set<string>()
   for (const content of contents) {
-    for (const matched of content.match(RAW_MEDIA_URL_SCAN_PATTERN) ?? []) {
-      const candidate = matched.replace(/[._-]+$/, '')
-      if (parseRawMediaUrl(candidate)) {
-        refs.add(candidate)
+    for (const format of MEDIA_URL_FORMATS) {
+      for (const matched of content.match(format.scanPattern) ?? []) {
+        const candidate = matched.replace(/[._-]+$/, '')
+        if (format.parse(candidate)) {
+          refs.add(candidate)
+        }
       }
     }
   }

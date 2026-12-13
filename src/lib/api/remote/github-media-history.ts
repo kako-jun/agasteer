@@ -1,5 +1,6 @@
 /**
- * メディアリポの「履歴を残さないコミット方式」（#250）
+ * メディアリポの「履歴を残さないコミット方式」（#250）。GitHub 版のメディアの操作（`github-media.ts`）の内側
+ * （#383 PR 11a で `api/media/history.ts` から移した。手順・リクエストは変えていない）
  *
  * メディアは世代管理が不要なのに、Contents API の変更はコミットを積み上げ、
  * 削除してもファイルが履歴に残ってリポが単調に肥大する。そこで変更のたびに
@@ -12,14 +13,13 @@
  * Contents の範囲内で、Fine-grained トークンでも追加権限は不要。
  */
 
-import type { Settings } from '../../types'
-import { createHostingProvider } from '../hosting'
-import { fetchWithTimeout, readJsonWithTimeout } from './http'
-import { MEDIA_API_TIMEOUT_MS } from './timeouts'
+import type { HostingProvider } from '../hosting'
+import { fetchWithTimeout, readJsonWithTimeout } from '../media/http'
+import { MEDIA_API_TIMEOUT_MS } from '../media/timeouts'
 
 /**
  * メディアリポの default branch（フルネーム → ブランチ名）。
- * ensureMediaRepo（media.ts）が存在確認/作成レスポンスから捕捉して登録し、
+ * ensureRepo（github-media.ts）が存在確認/作成レスポンスから捕捉して登録し、
  * collapseMediaHistory の ref 更新先に使う。未捕捉時は 'main' にフォールバック
  * （auto_init 作成リポの既定。外れても ref GET が 404 → 畳みをスキップするだけで無害）。
  */
@@ -59,7 +59,7 @@ export type CollapseResult =
  * 完全な CAS は GitHub API に無いため 2→3 の間の極小窓（〜1 往復）は残る。
  * その窓で他デバイスのコミットが挟まると、そのコミットは履歴から消え、
  * **そのコミットが足したファイルは HEAD の tree から落ちる**。呼び出し側
- * （uploadPendingItem）は skipped_head_moved を受けたとき自ファイルの存在を
+ * （media.ts の uploadPendingItem）は skipped_head_moved を受けたとき自ファイルの存在を
  * 再確認して pending 残置に倒す（media.ts 参照）ことで、自分側の取り込まれ
  * 損ねは自己修復する。相手側の窓（相手の check→PATCH に自分の変更が挟まる）
  * は相手の同じ機構が守る。同一クライアント内は uploadChain の直列化で
@@ -68,14 +68,13 @@ export type CollapseResult =
  * best-effort: どの段階で失敗しても呼び出し元の変更成功は覆さない。
  */
 export async function collapseMediaHistory(
-  settings: Settings,
+  provider: HostingProvider,
   repoFullName: string,
   expectedHeadSha: string,
   treeSha: string
 ): Promise<CollapseResult> {
   const branch = mediaDefaultBranches.get(repoFullName) ?? 'main'
   try {
-    const provider = createHostingProvider(settings)
     const commitReq = provider.createCommit(
       repoFullName,
       JSON.stringify({
