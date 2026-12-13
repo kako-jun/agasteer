@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import type { Settings, StaleCheckResult } from '../types'
 
 // stores: lastKnownCommitSha だけ参照される
@@ -26,9 +26,7 @@ vi.mock('../ui', () => ({
 
 vi.mock('../diagnostics/record', () => ({ recordDiag: diag.recordDiag }))
 
-vi.mock('../ui/icons', () => ({
-  syncIcons: () => ({ pull: 'PULL_ICON', push: 'PUSH_ICON' }),
-}))
+// ボタンの絵（ui/icons）と同期先（i18n/provider-name）は本物を使う（#384: 同期先に合わせた絵を確かめる）
 
 vi.mock('../i18n', () => ({
   _: {
@@ -49,6 +47,8 @@ vi.mock('../i18n', () => ({
 }))
 
 const { showConflictDialog, formatConflictDetail } = await import('./conflict-dialog')
+const { PULL_ICON, PUSH_ICON, GITLAB_PULL_ICON, GITLAB_PUSH_ICON } = await import('../ui/icons')
+const { setI18nProvider } = await import('../i18n/provider-name')
 
 const settings = {} as Settings
 
@@ -597,5 +597,39 @@ describe('#360 T27: 「Pull で上書き」の範囲の説明', () => {
     const body = await show('stale-push', { status: 'conflicts', conflicts: [] })
     expect(body).not.toContain('modal.pullKeepsRest')
     expect(body).not.toContain('modal.pullOverwritesAll')
+  })
+})
+
+describe('#384: ボタンの絵は同期先に合わせる（§3.5）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    lastKnownCommitSha.value = null
+    mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 7 })
+    mocks.choiceAsync.mockResolvedValue('cancel')
+  })
+  afterEach(() => setI18nProvider(null))
+
+  const staleResult: StaleCheckResult = {
+    status: 'stale',
+    localCommitSha: 'aaaaaaaabb',
+    remoteCommitSha: 'ccccccccdd',
+  }
+  const iconsOf = async () => {
+    await showConflictDialog({ kind: 'stale-push', staleResult, localPushCount: 3, settings })
+    const options = mocks.choiceAsync.mock.calls[0][1] as { value: string; icon?: string }[]
+    return {
+      pull: options.find((o) => o.value === 'pull')!.icon,
+      push: options.find((o) => o.value === 'push')!.icon,
+    }
+  }
+
+  it('同期先が GitLab なら tanuki の Pull/Push の絵', async () => {
+    setI18nProvider('gitlab')
+    expect(await iconsOf()).toEqual({ pull: GITLAB_PULL_ICON, push: GITLAB_PUSH_ICON })
+  })
+
+  it.each([null, 'github'] as const)('同期先が %s なら今と同じ Octocat の絵', async (provider) => {
+    setI18nProvider(provider)
+    expect(await iconsOf()).toEqual({ pull: PULL_ICON, push: PUSH_ICON })
   })
 })

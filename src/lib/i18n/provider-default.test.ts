@@ -46,3 +46,35 @@ describe('アイコンの出し分けに使う同期先（#384・§3.5）', () =
     expect(GITLAB_PUSH_ICON).toContain('viewBox="0 0 900 512"')
   })
 })
+
+describe('setI18nProvider の通知（#384）', () => {
+  it('null → github では同期先（syncProvider）だけ通知し、表示名（providerName）は通知しない', async () => {
+    vi.resetModules()
+    const { syncProvider, providerName, setI18nProvider } = await import('./provider-name')
+    const providers: (string | null)[] = []
+    const names: string[] = []
+    const stopP = syncProvider.subscribe((p) => providers.push(p))
+    const stopN = providerName.subscribe((n) => names.push(n))
+    setI18nProvider('github')
+    stopP()
+    stopN()
+    // 先頭は購読したときの今の値
+    expect(providers).toEqual([null, 'github'])
+    expect(names).toEqual(['GitHub'])
+  })
+
+  it('同じ値を 2 回入れても、2 回目は通知しない', async () => {
+    vi.resetModules()
+    const { syncProvider, providerName, setI18nProvider } = await import('./provider-name')
+    const providers: (string | null)[] = []
+    const names: string[] = []
+    const stopP = syncProvider.subscribe((p) => providers.push(p))
+    const stopN = providerName.subscribe((n) => names.push(n))
+    setI18nProvider('gitlab')
+    setI18nProvider('gitlab')
+    stopP()
+    stopN()
+    expect(providers).toEqual([null, 'gitlab'])
+    expect(names).toEqual(['GitHub', 'GitLab'])
+  })
+})
