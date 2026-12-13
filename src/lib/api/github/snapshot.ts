@@ -163,7 +163,9 @@ export async function fetchCommitSnapshot(
         metadata,
         idGenerator: markUntracked,
       })
-      // 本文を読む窓口（GitHub は今の `readBlob` のまま。GitLab は取る本文が多ければまとめ取り、429 は 1 回だけ待つ）
+      // 本文を読む窓口（GitHub は今の `readBlob` のまま。GitLab は取る本文が多ければまとめ取り）。
+      // 429 では待たない: 比較には 20 秒の時間上限（MERGE_COMPARE_TIMEOUT_MS）があり、60 秒の待ちは
+      // 必ず打ち切りに負けて `rateLimited` が `timeout` に変わるので、すぐ `rateLimited` にする（#382）
       const batch = await remote.openBlobBatch(
         {
           commitSha,
@@ -171,6 +173,7 @@ export async function fetchCommitSnapshot(
           files: leafTargets
             .filter((t) => !cache.has(t.entry.sha))
             .map((t) => ({ path: t.entry.path, sha: t.entry.sha })),
+          waitOnRateLimit: false,
         },
         extras
       )

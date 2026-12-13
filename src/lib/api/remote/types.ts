@@ -129,6 +129,13 @@ export interface BlobBatchRequest {
    * GitLab は件数でまとめ取りにするかを決める。GitHub は使わない
    */
   files: { path: string; sha: string }[]
+  /**
+   * 1 件ずつの取得の 429 で、1 回だけ 60 秒待って取り直すか（GitLab。省略は true）。
+   * 競合比較のスナップショットは false: 比較には 20 秒の時間上限（`MERGE_COMPARE_TIMEOUT_MS`）があり、
+   * 60 秒待つと必ず打ち切り（`timeout`）に負けるので、待たずにレート制限の失敗（`rateLimited`）を返す。
+   * まとめ取り（件数で決める）はこの値に関係なく行う。GitHub は待たないので使わない
+   */
+  waitOnRateLimit?: boolean
 }
 
 /**
@@ -136,6 +143,7 @@ export interface BlobBatchRequest {
  * - GitHub: `readText` は `readFileAtCommit`、`readBytes` は `readBlob` をそのまま呼ぶ（通信は今と同じ）
  * - GitLab: まとめ取りで読めて blob SHA が一致したものは通信せずに返し、残りは 1 件ずつ raw blob を読む。
  *   429 を受けたら、この窓口（1 つの `SyncRemote`）の中で 1 回だけ 60 秒待って取り直す
+ *   （`waitOnRateLimit: false` なら待たずに失敗を返す）
  */
 export interface BlobBatch {
   /** 本文をテキストで（Pull のリーフ・アーカイブ） */

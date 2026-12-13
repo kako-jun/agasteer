@@ -5,9 +5,11 @@
  *   1 回読み、展開した各ファイルの blob SHA が tree と一致したものだけを使う（純粋層は `gitlab-archive.ts`）。
  *   zip の失敗（GitLab.com は 1 分 5 回の別枠。429 を含む）・形の想定外・SHA の不一致は、1 件ずつの raw blob に落とす
  * - 429 の待ち: 本文の 1 件ずつの取得で 429 を受けたら、`GITLAB_RATE_LIMIT_WAIT_MS` 待って 1 回だけ取り直す。
- *   待ちは 1 つの `GitLabRemote`（1 回の Pull・1 つのスナップショット）につき 1 回まで。待ちのあとに送った取得の
- *   429 は、そのままレート制限の失敗にする（今と同じ「約 1 分」のエラー）。stale 判定・Push の単発の
- *   リクエストと、metadata.json の単発の読み取りは、この窓口を通らないので待たない
+ *   待ちは 1 つの `GitLabRemote`（1 回の Pull）につき 1 回まで。待ちのあとに送った取得の 429 は、そのまま
+ *   レート制限の失敗にする（今と同じ「約 1 分」のエラー）。待つのは Pull（リーフ・アーカイブ）だけで、
+ *   競合比較のスナップショット（`waitOnRateLimit: false`）は待たずにすぐ失敗を返す（比較には 20 秒の時間上限が
+ *   あり、60 秒待つと必ず打ち切りに負けるため）。stale 判定・Push の単発のリクエストと、metadata.json の
+ *   単発の読み取りは、この窓口を通らないので待たない
  */
 
 import {
@@ -173,8 +175,9 @@ function distinctCount(files: { sha: string }[]): number {
 }
 
 /**
- * GitLab 版の `BlobBatch`。まとめ取りで得た本文は通信せずに返し、残りは `readOne`（raw blob）を
- * `retry`（429 の 1 回の待ち）で包んで読む
+ * GitLab 版の `BlobBatch`。まとめ取りで得た本文は通信せずに返し、残りは `readOne`（raw blob）で読む。
+ * `request.waitOnRateLimit` が false でなければ（Pull）、`retry`（429 の 1 回の待ち）で包む。
+ * false（競合比較のスナップショット）なら包まず、429 はそのままレート制限の失敗として返す
  */
 export async function openGitLabBlobBatch(params: {
   client: GitLabClient
@@ -188,9 +191,11 @@ export async function openGitLabBlobBatch(params: {
     distinctCount(request.files) > GITLAB_ARCHIVE_THRESHOLD
       ? await fetchArchiveBlobs(client, request, options)
       : new Map<string, Uint8Array>()
+  const waitOnRateLimit = request.waitOnRateLimit !== false
   const readBytes = async (file: { sha: string }): Promise<ReadBlobResult> => {
     const hit = prefetched.get(file.sha)
     if (hit) return { kind: 'ok', bytes: hit }
+    if (!waitOnRateLimit) return readOne(file.sha)
     return retry.run(() => readOne(file.sha), options?.signal)
   }
   return {

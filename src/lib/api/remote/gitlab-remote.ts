@@ -11,7 +11,8 @@
  *   update・delete にだけ H0 での `last_commit_id` を付け、送る直前に先端を読み直し、H0 のままのときだけ
  *   `POST /repository/commits` を 1 回送る（`force`・`start_sha`・作者なし。再送しない。段階ごとの部品は `gitlab-commit.ts`）。
  *   空リポジトリは初期コミットを作らず（`deferred`）、最初のコミットが全部を作る
- * - 本文のまとめ取り（アーカイブ）と 429 の 1 回の待ちは PR 10（#382）。`openBlobBatch` だけが使う（`gitlab-bulk.ts`）
+ * - 本文のまとめ取り（アーカイブ）と 429 の 1 回の待ちは PR 10（#382）。`openBlobBatch` だけが使う（`gitlab-bulk.ts`）。
+ *   待つのは Pull だけで、競合比較のスナップショットは待たない（`waitOnRateLimit: false`）
  * - E コード・i18n キーは決めない（上の層が段階と失敗の種類から選ぶ）
  */
 
@@ -227,6 +228,7 @@ export class GitLabRemote implements SyncRemote {
   /**
    * 本文をまとめて読む窓口（#382・§1.6）。取る本文が多ければまとめ取り（アーカイブ）を 1 回読み、
    * 残りは 1 件ずつ raw blob を読む。1 件ずつの取得の 429 は、この窓口の中で 1 回だけ 60 秒待って取り直す
+   * （`request.waitOnRateLimit: false` のスナップショットは待たない）
    */
   openBlobBatch(request: BlobBatchRequest, options?: RemoteRequestOptions): Promise<BlobBatch> {
     return openGitLabBlobBatch({

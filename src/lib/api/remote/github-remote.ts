@@ -263,7 +263,7 @@ export class GithubRemote implements SyncRemote {
 
   /**
    * まとめ取りは無い（#382）。通信せずに、今の 1 件ずつの読み取り（`readFileAtCommit`・`readBlob`）を
-   * 同じ引数で呼ぶ窓口を返す。待ちも入れない（GitHub の通信と時間は変えない）
+   * 同じ引数で呼ぶ窓口を返す。待ちも入れない（GitHub の通信と時間は変えない。`request.waitOnRateLimit` は見ない）
    */
   async openBlobBatch(
     request: BlobBatchRequest,
