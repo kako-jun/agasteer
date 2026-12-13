@@ -21,7 +21,9 @@
   },
   "header": {
     "pullIconLabel": "Pull from {provider}",
+    "pullIconLabelNeutral": "Pull",
     "pushIconLabel": "Push to {provider}",
+    "pushIconLabelNeutral": "Push",
     "settings": "設定を開く",
     "help": "使い方を見る",
     "pull": "Pullする",

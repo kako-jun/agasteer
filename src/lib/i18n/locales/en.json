@@ -21,7 +21,9 @@
   },
   "header": {
     "pullIconLabel": "Pull from {provider}",
+    "pullIconLabelNeutral": "Pull",
     "pushIconLabel": "Push to {provider}",
+    "pushIconLabelNeutral": "Push",
     "settings": "Open settings",
     "help": "How to use",
     "pull": "Pull",
