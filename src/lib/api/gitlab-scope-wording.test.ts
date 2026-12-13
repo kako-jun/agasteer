@@ -240,7 +240,7 @@ describe('GitHub の 403 には権限不足の印を付けない（GitLab だけ
       message: 'insufficient_granular_scope',
     })
     const fn = vi.fn(
-      async () =>
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
         new Response(body, { status: 403, headers: { 'Content-Type': 'application/json' } })
     )
     vi.stubGlobal('fetch', fn)

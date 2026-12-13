@@ -16,7 +16,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const stores = vi.hoisted(() => {
   const createStore = <T>(value: T) => ({ value })
   return {
-    settings: createStore({ token: 'token', repoName: 'owner/repo', branch: 'main' }),
+    settings: createStore<{
+      token: string
+      repoName: string
+      branch: string
+      gitlabToken?: string
+    }>({ token: 'token', repoName: 'owner/repo', branch: 'main' }),
     isPulling: createStore(false),
     isPushing: createStore(false),
     isPushingBackground: createStore(false),
