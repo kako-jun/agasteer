@@ -33,7 +33,12 @@ const stop = (result: CommitTreeResult): CommitStep<never> => ({ kind: 'stop', r
 export async function prepareActions(plan: CommitTreePlan): Promise<CommitStep<GitLabAction[]>> {
   const notSent = (code: ActionsErrorCode): CommitStep<never> => {
     recordDiag('commit-failed', { reason: code })
-    return stop({ kind: 'failed', stage: 'commit', failure: { kind: 'malformed' } })
+    // パスの重なりだけは利用者が直せる（名前を変える）ので、印を付けて専用の文言にする（#384）
+    const failure =
+      code === 'duplicate-path'
+        ? { kind: 'malformed' as const, duplicatePath: true as const }
+        : { kind: 'malformed' as const }
+    return stop({ kind: 'failed', stage: 'commit', failure })
   }
   if (plan.baseCommitSha !== null && plan.baseEntries === undefined) return notSent('self-check')
   const baseEntries = plan.baseEntries ?? []
@@ -181,9 +186,13 @@ async function rejected(res: Response): Promise<CommitTreeResult> {
       raced: true,
     }
   }
-  // 保護ブランチで拒否された（E-1016。専用の文言は設定画面と一緒に PR 12）
+  // 保護ブランチで拒否された（E-1016。専用の文言 `github.protectedBranch`。#384）
   if (reason === 'protected') {
-    return { kind: 'failed', stage: 'ref', failure: { kind: 'http', httpStatus: res.status } }
+    return {
+      kind: 'failed',
+      stage: 'ref',
+      failure: { kind: 'http', httpStatus: res.status, protectedBranch: true },
+    }
   }
   return { kind: 'failed', stage: 'commit', failure: await gitlabFailure(res) }
 }

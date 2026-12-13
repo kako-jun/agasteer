@@ -60,13 +60,16 @@ const NEW_KEY_EXPECTED_GITHUB_OUTPUT: Record<string, string> = {
 }
 
 /**
- * GitLab のときだけ使う新しいキー（#380・#383。GitHub の画面には出ず、`{provider}` も持たない）。
- * `mediaHistoryNote*` は設定のメディアの項目の一言（設計書 E-1）
+ * GitLab のときだけ使う新しいキー（#380・#383・#384。GitHub の画面には出ず、`{provider}` も持たない）。
+ * `mediaHistoryNote*` は設定のメディアの項目の一言（設計書 E-1）。`github.protectedBranch`（保護ブランチ）・
+ * `github.duplicatePath`（名前の置き換えでパスが重なる）は、GitLab の Push だけが返す失敗の文言（#384）
  */
 const GITLAB_ONLY_NEW_KEYS = [
   'settings.gitlab.scopeMissing',
   'settings.gitlab.mediaHistoryNote',
   'settings.gitlab.mediaHistoryNoteNoSize',
+  'github.protectedBranch',
+  'github.duplicatePath',
 ]
 
 /**

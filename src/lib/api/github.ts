@@ -289,7 +289,11 @@ export interface PushOptions {
 /**
  * HTTP の失敗（`remote` が正規化したもの）を、Push の失敗結果にする。
  * レート制限なら rateLimited、そうでなければ message・errorCode。HTTP 以外の失敗
- * （応答の本文が壊れていて値を取り出せない）は、従来どおり例外として扱う（呼び出し側の catch が networkError にする）
+ * （応答の本文が壊れていて値を取り出せない）は、従来どおり例外として扱う（呼び出し側の catch が networkError にする）。
+ *
+ * GitLab だけの印（#384。GitHub の失敗には付かないので、GitHub の結果は変わらない）:
+ * - 権限不足の 403（`insufficientScope`）は、その段階の E コードのまま文言だけ `settings.gitlab.scopeMissing`
+ * - 送る前の検査で止めたパスの重なり（`duplicatePath`）は、例外の経路と同じ E-1017 で文言だけ `github.duplicatePath`
  */
 function pushFailure(
   failure: RemoteFailure,
@@ -297,7 +301,18 @@ function pushFailure(
   errorCode: string,
   rateLimitedCode: string
 ): SaveResult {
+  if (failure.kind === 'malformed' && failure.duplicatePath) {
+    return { success: false, message: 'github.duplicatePath', errorCode: 'E-1017' }
+  }
   if (failure.kind !== 'http') throw new Error(`Unexpected remote failure: ${failure.kind}`)
+  if (failure.insufficientScope) {
+    return {
+      success: false,
+      message: 'settings.gitlab.scopeMissing',
+      errorCode,
+      httpStatus: failure.httpStatus,
+    }
+  }
   if (isRateLimitedFailure(failure)) {
     return {
       success: false,
@@ -668,6 +683,15 @@ export async function pushAllWithTreeAPI(
       if (committed.stage === 'head') {
         return pushFailure(committed.failure, 'github.branchFetchFailed', 'E-1005', 'E-1003')
       }
+      // 保護ブランチで拒否された（GitLab だけ）。ブランチの更新の失敗と同じ E-1016 で、文言だけ専用（#384）
+      if (committed.failure.kind === 'http' && committed.failure.protectedBranch) {
+        return {
+          success: false,
+          message: 'github.protectedBranch',
+          errorCode: 'E-1016',
+          httpStatus: committed.failure.httpStatus,
+        }
+      }
       return pushFailure(committed.failure, 'github.branchUpdateFailed', 'E-1016', 'E-1015')
     }
     // できたコミットの親が Push の開始時の先端（H0）でなければ、成功扱いにしない（設計書 §1.2）。
@@ -749,6 +773,8 @@ export async function pullFromGitHub(
         errorCode,
         httpStatus: f.httpStatus,
       })
+      // 権限不足の 403（GitLab だけ）は、この段階の E コードのまま固定文言でマニュアルへ誘導する（#384）
+      if (f.insufficientScope) return fail('settings.gitlab.scopeMissing', 'E-2004')
       if (f.httpStatus === 404) return fail('github.repoNotFound', 'E-2001')
       // レート制限チェック
       if (isRateLimitedFailure(f)) {
@@ -997,7 +1023,10 @@ function headShaFailure(failure: RemoteFailure, stage: HeadShaStage): FetchHeadS
   }
   if (failure.rateLimitInfo) extra.rateLimitInfo = failure.rateLimitInfo
   if (failure.httpStatus === 401 || failure.httpStatus === 403) {
-    return { status: 'auth_error', ...extra }
+    // 権限不足の 403（GitLab だけ）は印を添える（中止の文言を固定文言にする。#384）
+    return failure.insufficientScope
+      ? { status: 'auth_error', ...extra, insufficientScope: true }
+      : { status: 'auth_error', ...extra }
   }
   return { status: 'network_error', ...extra }
 }
@@ -1219,6 +1248,8 @@ export async function pullArchive(
         errorCode,
         httpStatus: f.httpStatus,
       })
+      // 権限不足の 403（GitLab だけ）は、この段階の E コードのまま固定文言（#384）
+      if (f.insufficientScope) return fail('settings.gitlab.scopeMissing', 'E-4004')
       if (f.httpStatus === 404) return fail('github.repoNotFound', 'E-4002')
       if (isRateLimitedFailure(f)) {
         return { ...fail('github.rateLimited', 'E-4003'), rateLimitInfo: f.rateLimitInfo }

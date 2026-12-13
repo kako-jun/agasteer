@@ -488,6 +488,8 @@
     "metadataFetchFailed": "メタデータ取得に失敗しました（再試行してください）",
     "metadataUnreadable": "metadata.json を正しく読み取れませんでした。再試行しても直らない場合は、リポジトリの .agasteer/ 内の metadata.json の内容を確認してください",
     "networkError": "ネットワークエラー",
+    "protectedBranch": "ブランチが保護されていて書き込めません。GitLab のプロジェクトの「保護ブランチ」の設定を確認してください。",
+    "duplicatePath": "名前の記号の置き換えで、同じ保存先になるノートかリーフがあるため Push できません。記号（\\ / : * ? \" < > | #）や長い名前を含むものを、ほかと重ならない名前に変えてください。",
     "connectionOk": "接続OK（認証・リポジトリ参照に成功）",
     "pullOk": "Pullしました",
     "pullMetadataRepaired": "リモートの metadata.json が壊れていました。手元に並び順・バッジがあればそれを残しました。次の Push で修復されます",

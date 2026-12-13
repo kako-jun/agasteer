@@ -57,13 +57,24 @@ function failed(failure: PullFailure): PullBase {
   return { kind: 'failed', failure }
 }
 
-/** レート制限なら rateLimited、そうでなければ message・errorCode で、HTTP ステータスを添えた失敗にする */
+/**
+ * レート制限なら rateLimited、そうでなければ message・errorCode で、HTTP ステータスを添えた失敗にする。
+ * 権限不足の 403（GitLab だけ）は、その段階の E コードのまま固定文言 `settings.gitlab.scopeMissing`（#384）
+ */
 function httpPullFailure(
   failure: Extract<RemoteFailure, { kind: 'http' }>,
   message: string,
   errorCode: string,
   rateLimitedCode: string
 ): PullFailure {
+  if (failure.insufficientScope) {
+    return {
+      success: false,
+      message: 'settings.gitlab.scopeMissing',
+      errorCode,
+      httpStatus: failure.httpStatus,
+    }
+  }
   if (isRateLimitedFailure(failure)) {
     return {
       success: false,

@@ -163,6 +163,8 @@ export type FetchHeadShaResult =
       httpStatus?: number
       rateLimitInfo?: RateLimitInfo
       stage?: HeadShaStage
+      /** 権限不足の 403（GitLab の `insufficient_granular_scope`）。中止の文言を固定文言にする（#384） */
+      insufficientScope?: true
     }
   | {
       status: 'network_error'

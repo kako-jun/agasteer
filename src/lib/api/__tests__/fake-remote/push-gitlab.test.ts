@@ -197,14 +197,14 @@ describe('GitLab の Push だけの規則', () => {
       403,
       'You are not allowed to push into this branch',
       'E-1016',
-      'github.branchUpdateFailed',
+      'github.protectedBranch',
     ],
     [
       '保護ブランチ（400）',
       400,
       'You are not allowed to force push code to a protected branch on this project.',
       'E-1016',
-      'github.branchUpdateFailed',
+      'github.protectedBranch',
     ],
     ['500', 500, 'Internal Server Error', 'E-1014', 'github.commitCreateFailed'],
     [
@@ -659,13 +659,13 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
     expect(diag.fn).toHaveBeenCalledWith('commit-failed', { httpStatus: 400, reason: 'ref-moved' })
   })
 
-  it('送信が 403 insufficient_granular_scope → E-1014（commitCreateFailed）・httpStatus 403', async () => {
+  it('送信が 403 insufficient_granular_scope → E-1014・権限不足の固定文言（scopeMissing）・httpStatus 403', async () => {
     await push(env, base)
     env.fake.failNext('commitActions', 403, 'insufficient_granular_scope')
     const r = await push(env, edited)
     expect(r).toMatchObject({
       success: false,
-      message: 'github.commitCreateFailed',
+      message: 'settings.gitlab.scopeMissing',
       errorCode: 'E-1014',
       httpStatus: 403,
     })
@@ -684,7 +684,7 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
     })
   })
 
-  it('同じノートに「a/b」と「a:b」のリーフ（同じパスが 2 つ）→ 送らずに E-1017。診断 duplicate-path、リモートは変わらない', async () => {
+  it('同じノートに「a/b」と「a:b」のリーフ（同じパスが 2 つ）→ 送らずに E-1017・専用の文言（duplicatePath）。診断 duplicate-path、リモートは変わらない', async () => {
     await push(env, base)
     const before = fileSet(env.fake)
     const head = env.fake.headOf()
@@ -697,7 +697,7 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
       })
       expect(r).toMatchObject({
         success: false,
-        message: 'github.networkError',
+        message: 'github.duplicatePath',
         errorCode: 'E-1017',
       })
     } finally {
@@ -710,7 +710,7 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
     expect(fileSet(env.fake)).toEqual(before)
   })
 
-  it('同じパスが 2 つで送らずに止めたとき console.error が呼ばれ、console.warn・console.error にノートの本文が入らない', async () => {
+  it('同じパスが 2 つで送らずに止めたとき console.warn が呼ばれ、console.warn・console.error にノートの本文が入らない', async () => {
     await push(env, base)
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -724,7 +724,8 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
           leaf('22', '1', 'a:b', `${SECRET_B}\n`, 1),
         ],
       })
-      expect(errSpy).toHaveBeenCalled()
+      // 専用の文言で返す（#384）ので例外の経路（console.error）は通らない。送る前の検査の warn だけが出る
+      expect(warnSpy).toHaveBeenCalled()
       const text = [...errSpy.mock.calls, ...warnSpy.mock.calls]
         .flat()
         .map((a) =>
