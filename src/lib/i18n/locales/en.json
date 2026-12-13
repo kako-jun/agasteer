@@ -122,7 +122,9 @@
       "credentialsInUrl": "Do not include credentials in the URL. Enter the token in the token field."
     },
     "gitlab": {
-      "scopeMissing": "The token does not have enough permissions. See \"Token permissions\" in the manual."
+      "scopeMissing": "The token does not have enough permissions. See \"Token permissions\" in the manual.",
+      "mediaHistoryNote": "GitLab keeps deleted media in the repository history, so deleting media does not free space (current size, approx.: {size}).",
+      "mediaHistoryNoteNoSize": "GitLab keeps deleted media in the repository history, so deleting media does not free space."
     },
     "github": {
       "title": "{provider} Integration",
