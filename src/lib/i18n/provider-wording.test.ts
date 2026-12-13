@@ -73,6 +73,9 @@ const GITLAB_ONLY_NEW_KEYS = [
   'settings.gitlab.tokenPlaceholder',
   'settings.gitlab.repoPlaceholder',
   'settings.gitlab.tokenNote',
+  'settings.gitlab.tokenExpires',
+  'settings.gitlab.invalidToken',
+  'github.repoNotFoundOrNoAccess',
   'github.protectedBranch',
   'github.duplicatePath',
 ]

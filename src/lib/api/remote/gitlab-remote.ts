@@ -21,6 +21,7 @@ import { getSyncTarget } from '../../sync/sync-target'
 import { getSyncBranch } from '../github/sync-target'
 import { attachLastCommitId, prepareActions, rereadResult, sendCommit } from './gitlab-commit'
 import {
+  GITLAB_API,
   gitlabFailure,
   gitlabGet,
   gitlabProjectUrl,
@@ -360,6 +361,24 @@ export class GitLabRemote implements SyncRemote {
     )
     if (!res.ok) return { kind: 'failed', stage: 'repo', failure: await gitlabFailure(res) }
     return { kind: 'ok' }
+  }
+
+  /**
+   * `GET /personal_access_tokens/self` の `expires_at`（C9 で形を確認済み）。細粒度のトークンでは
+   * `Personal Access Token: Read` が要り、無ければ 403 になるので、そのときは出さないだけ（§1.9）
+   */
+  async readTokenExpiry(options?: RemoteRequestOptions): Promise<string | null> {
+    try {
+      const res = await this.get(`${GITLAB_API}/personal_access_tokens/self`, options)
+      if (!res.ok) return null
+      const data: unknown = await res.json()
+      const expiresAt = (data as { expires_at?: unknown } | null)?.expires_at
+      return typeof expiresAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(expiresAt)
+        ? expiresAt
+        : null
+    } catch {
+      return null
+    }
   }
 }
 

@@ -127,6 +127,8 @@
       "tokenPlaceholder": "glpat-...",
       "repoPlaceholder": "https://gitlab.com/group/project",
       "tokenNote": "Fine-grained token（細粒度のトークン）を作ってください。対象にするプロジェクトと必要な権限は、マニュアルの「トークンの権限」を見てください。有効期限は最長 1 年です。",
+      "tokenExpires": "トークンの有効期限: {date}",
+      "invalidToken": "トークンが無効か、有効期限が切れています。",
       "scopeMissing": "トークンの権限が足りません。マニュアルの「トークンの権限」を確認してください。",
       "mediaHistoryNote": "GitLab ではメディアの履歴を整理できないため、削除したメディアも容量に残ります（現在の目安: {size}）。",
       "mediaHistoryNoteNoSize": "GitLab ではメディアの履歴を整理できないため、削除したメディアも容量に残ります。"
@@ -482,6 +484,7 @@
     "invalidToken": "トークンが無効です",
     "userFetchFailed": "ユーザー情報取得に失敗しました",
     "repoNotFound": "リポジトリが見つかりません",
+    "repoNotFoundOrNoAccess": "リポジトリが見つからないか、アクセス権がありません。",
     "noPermission": "リポジトリへの権限がありません",
     "repoFetchFailed": "リポジトリ確認に失敗しました",
     "treeFetchFailed": "ツリー取得に失敗しました",

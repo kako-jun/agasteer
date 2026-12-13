@@ -288,4 +288,10 @@ export interface SyncRemote {
   verifyHead(branch: string): Promise<VerifyHeadResult>
   /** 接続テスト（認証 → リポジトリ参照） */
   checkConnection(options?: RemoteRequestOptions): Promise<CheckConnectionResult>
+  /**
+   * トークン自身の有効期限（`YYYY-MM-DD`）。GitLab だけが持つ（GitHub 版には無い）。接続テストが成功したあとに
+   * 1 回だけ呼び、読めたときだけ画面に出す（設計書 §1.9・§3.3。#384 PR 12b）。読めない・期限が無い・
+   * 失敗・例外はすべて null（接続テストの結果を変えない）
+   */
+  readTokenExpiry?(options?: RemoteRequestOptions): Promise<string | null>
 }

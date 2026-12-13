@@ -21,6 +21,20 @@ describe('repoInfoPullFailure', () => {
     })
   })
 
+  it('GitLab の 404 は repoNotFoundOrNoAccess（コードは同じ。#384 PR 12b）', () => {
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 404 }, ARCHIVE, 'gitlab')).toStrictEqual(
+      {
+        success: false,
+        message: 'github.repoNotFoundOrNoAccess',
+        errorCode: 'E-4002',
+        httpStatus: 404,
+      }
+    )
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 404 }, HOME, 'github')).toMatchObject({
+      message: 'github.repoNotFound',
+    })
+  })
+
   it('レート制限は rateLimited で、制限の情報を添える', () => {
     expect(
       repoInfoPullFailure({ kind: 'http', httpStatus: 403, rateLimitInfo }, HOME)

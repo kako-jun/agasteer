@@ -64,20 +64,20 @@ describe('testGitHubConnection × GitLabRemote（実物）', () => {
     })
   })
 
-  it('プロジェクトが無ければ repoNotFound / E-3005', async () => {
+  it('プロジェクトが無ければ repoNotFoundOrNoAccess / E-3005（GitLab は見えないプロジェクトも 404）', async () => {
     const { fake } = setup()
     fake.setRepoExists(false)
     expect(await testGitHubConnection(settingsWith())).toMatchObject({
-      message: 'github.repoNotFound',
+      message: 'github.repoNotFoundOrNoAccess',
       errorCode: 'E-3005',
       httpStatus: 404,
     })
   })
 
-  it('無効なトークンは invalidToken / E-3002', async () => {
+  it('無効なトークンは GitLab の invalidToken（期限切れも添える）/ E-3002', async () => {
     setup()
     expect(await testGitHubConnection(settingsWith('bad'))).toMatchObject({
-      message: 'github.invalidToken',
+      message: 'settings.gitlab.invalidToken',
       errorCode: 'E-3002',
     })
   })
@@ -97,6 +97,55 @@ describe('testGitHubConnection × GitLabRemote（実物）', () => {
     expect(await testGitHubConnection(settingsWith())).toEqual({
       success: true,
       message: 'github.connectionOk',
+    })
+  })
+
+  describe('トークンの有効期限（§1.9・§3.3。#384 PR 12b）', () => {
+    const SELF = 'https://gitlab.com/api/v4/personal_access_tokens/self'
+    /** 偽の GitLab の前に `/personal_access_tokens/self` の応答だけを差し込む */
+    function withSelf(respond: () => Response) {
+      const { wire } = setup()
+      const selfCalls: Record<string, string>[] = []
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === SELF) {
+          selfCalls.push({ ...(init?.headers as Record<string, string>) })
+          return respond()
+        }
+        return wire.fetch(input, init)
+      })
+      return selfCalls
+    }
+
+    it('読めたら成功の結果に添える（PRIVATE-TOKEN だけを送る）', async () => {
+      const selfCalls = withSelf(() => Response.json({ expires_at: '2027-03-01', active: true }))
+      expect(await testGitHubConnection(settingsWith())).toEqual({
+        success: true,
+        message: 'github.connectionOk',
+        tokenExpiresAt: '2027-03-01',
+      })
+      expect(selfCalls).toEqual([{ 'PRIVATE-TOKEN': SECRET }])
+    })
+
+    it.each([
+      [
+        '権限が無い 403',
+        () => Response.json({ error: 'insufficient_granular_scope' }, { status: 403 }),
+      ],
+      ['期限なし（expires_at が null）', () => Response.json({ expires_at: null })],
+      ['日付の形でない', () => Response.json({ expires_at: '2027-03-01T00:00:00Z' })],
+      ['JSON でない', () => new Response('x', { status: 200 })],
+    ])('%s なら添えない（接続テストは成功のまま）', async (_label, respond) => {
+      withSelf(respond)
+      expect(await testGitHubConnection(settingsWith())).toEqual({
+        success: true,
+        message: 'github.connectionOk',
+      })
+    })
+
+    it('接続テストが失敗したら読まない', async () => {
+      const selfCalls = withSelf(() => Response.json({ expires_at: '2027-03-01' }))
+      expect(await testGitHubConnection(settingsWith('bad'))).toMatchObject({ success: false })
+      expect(selfCalls).toEqual([])
     })
   })
 
