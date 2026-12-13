@@ -755,7 +755,7 @@ describe('attachMediaFiles', () => {
 })
 
 describe('i18n キー整合（media / footer / settings）', () => {
-  // MediaErrorKind（src/lib/api/media.ts）の全値。型は実行時に消えるため
+  // MediaErrorKind（src/lib/api/media/config.ts）の全値。型は実行時に消えるため
   // ここで列挙し、satisfies + Exclude で型との網羅一致を compile 時に縛る
   const ALL_MEDIA_ERROR_KINDS = [
     'not_configured',

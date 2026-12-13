@@ -7,7 +7,8 @@
  * 記録もしないことを固定する。
  * 窓口は、各操作の結果を設定できる偽の `MediaRemote` に差し替える（`buildUrl` は GitHub の raw URL）。
  *
- * media.ts はモジュールの状態（uploadChain・retryInFlight・確認済みリポ・既定ブランチ）を持つので、
+ * `media/upload.ts`（uploadChain・retryInFlight）と `remote/` のメディアの操作（確認済みリポ・既定ブランチ）は
+ * モジュールの状態を持つので、
  * 既存のメディアのテストと同じく vi.resetModules() + 動的 import で毎回素から始める。
  */
 

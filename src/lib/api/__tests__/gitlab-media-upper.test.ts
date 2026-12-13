@@ -7,7 +7,8 @@
  * - 失敗の形が上の層の errorKind・pending・キャッシュ・コンソールにどう出るか
  *
  * 設定の同期先は `getSyncTarget` を差し替えて作る（URL の解析と切り離して、メディアの層だけを見る）。
- * media.ts はモジュールの状態（uploadChain・確認済みのリポ・既定ブランチ）を持つので、毎回読み込み直す。
+ * `media/upload.ts`（uploadChain）と `remote/` のメディアの操作（確認済みのリポ・既定ブランチ）はモジュールの状態を
+ * 持つので、毎回読み込み直す。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeSettings } from '../github/__tests__/fetch-mock'

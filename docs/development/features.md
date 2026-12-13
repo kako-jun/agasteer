@@ -109,7 +109,7 @@ Vimコマンドライン（`:` 入力部分）は`.cm-vim-panel`クラスでス�
 
 ### メディア添付（#243）
 
-画像・動画・音声・zip をリーフに添付し、専用プライベートリポ `{owner}/{repo}-media` に保存する機能（同期層は #242 の `api/media.ts`）。GitLab では同じ namespace の `{project}-media` プロジェクトに保存する（#383 PR 11b。GitLab を画面から選べるのは PR 12。違いは `gitlab-design.md` §4.12）。
+画像・動画・音声・zip をリーフに添付し、専用プライベートリポ `{owner}/{repo}-media` に保存する機能（同期層は #242 の `api/media.ts`。#417 で本体を `api/media/` の `config.ts`・`upload.ts`・`fetch-cache.ts` に分け、`api/media.ts` は入口として再公開する）。GitLab では同じ namespace の `{project}-media` プロジェクトに保存する（#383 PR 11b。GitLab を画面から選べるのは PR 12。違いは `gitlab-design.md` §4.12）。
 
 #### 入口は3つ
 

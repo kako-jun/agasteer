@@ -1,7 +1,7 @@
 /**
  * メディアの操作の抽象（#383 PR 11a・11b。設計書 gitlab-design.md §1.1 の表の最後の行・§1.7 E-1・E-2・§4.12）
  *
- * メディア添付は、ノートのリポとは別の `{ノートのリポ}-media` に置く。上の層（`api/media.ts`・
+ * メディア添付は、ノートのリポとは別の `{ノートのリポ}-media` に置く。上の層（`api/media.ts` と本体の `api/media/`・
  * `api/media-library.ts`）は、pending キュー・キャッシュ・直列化・errorKind を持ち、
  * 同期先への通信はこの `MediaRemote` だけを通す（`SyncRemote.media`・`createMediaRemote`）。
  * GitHub の応答の形（`default_branch`・`commit.sha`・`tree.sha`・`truncated`）と 409・422 の意味は

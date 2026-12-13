@@ -3,7 +3,7 @@
  *
  * #247 のグローバル直列化（uploadChain）は、チェーン内のどれか 1 つの fetch が
  * 永久 pending になると以後の背景アップロードが全て止まる（head-of-line blocking）。
- * media.ts はチェーン経路の全 fetch にこの閾値でタイムアウトを掛ける。
+ * `media/upload.ts` はチェーン経路の全 fetch にこの閾値でタイムアウトを掛ける。
  *
  * 配置: media サブシステム専用の閾値なので sync/constants.ts（Push/Pull/stale の
  * 同期フロー用）ではなく media/ の純粋層に置く（naming/validation/lru と同列）。
@@ -86,7 +86,7 @@ export function raceWithTimeout<T>(
 
 /**
  * IndexedDB 操作を MEDIA_IDB_TIMEOUT_MS で有限化する省略形（#261）。
- * メディア同期層（media.ts / media-library.ts）の全 IDB 呼び出しはこれを通す。
+ * メディア同期層（media/upload.ts・media/fetch-cache.ts・media-library.ts）の全 IDB 呼び出しはこれを通す。
  * 根拠と orphan 継続の無害性は raceWithTimeout / MEDIA_IDB_TIMEOUT_MS の
  * docstring と docs/development/storage.md の mediaPending 節を参照。
  */

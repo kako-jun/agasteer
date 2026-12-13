@@ -5,7 +5,7 @@
  * 形式ごとの期待値として並べて書く（設計書 §4.12）。
  *
  * 操作は `MediaFileRemote`（URL から読んだ置き場に効く版）と `MediaRemote`（設定に結びついた版）を直接呼ぶ。
- * 上の層（`api/media.ts` の保留キュー・表示）を通した GitHub の通信は、既存の特性化テストが固定している。
+ * 上の層（`api/media` の保留キュー＝`media/upload.ts`・表示＝`media/fetch-cache.ts`）を通した GitHub の通信は、既存の特性化テストが固定している。
  * 確認済みのリポ・既定ブランチはモジュールの状態なので、毎回読み込み直す。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

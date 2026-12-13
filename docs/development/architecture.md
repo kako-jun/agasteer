@@ -222,13 +222,16 @@ agasteer/
 │   │   │   │   ├── github-media-history.ts # 履歴を残さないコミット方式（#250。旧 api/media/history.ts）
 │   │   │   │   ├── gitlab-media.ts      # GitLab 版のメディアの操作（-media プロジェクト・Commits API・files/raw・容量。#383 PR 11b）
 │   │   │   │   ├── gitlab-url.ts        # GitLab の API の URL の部品（import なし。メディアの境界から読める）
-│   │   │   │   └── import-boundary.test.ts # api/hosting・create-tree を remote/ の外から import しない静的検査
+│   │   │   │   └── import-boundary.test.ts # api/hosting・create-tree を remote/ の外から import しない静的検査（メディアの本体の import の向きも。#417）
 │   │   │   ├── hosting/                  # #360 ホスティング層（URL・認証ヘッダの組み立てを集約）
 │   │   │   │   ├── types.ts             # HostingProvider インターフェース（fetch は実行せず { url, init } を返す）
 │   │   │   │   ├── github-provider.ts   # GitHub REST API 実装（従来の URL・ヘッダをそのまま移したもの）
 │   │   │   │   └── index.ts             # createHostingProvider（現状は常に GitHub）
-│   │   │   ├── media.ts                 # メディア同期層（副作用層: lazy作成/アップロード/キュー/キャッシュ、#242）
-│   │   │   ├── media/                    # メディア純粋層+低レベル副作用層（github/ の分割パターン踏襲）
+│   │   │   ├── media.ts                 # メディア同期層の入口（本体は media/ の config・upload・fetch-cache。再公開だけ、#242・#417）
+│   │   │   ├── media/                    # メディア純粋層+低レベル副作用層＋同期層の本体（github/ の分割パターン踏襲、#417）
+│   │   │   │   ├── config.ts            # メディア同期層: 結果の型・設定とトークンの判定（#417）
+│   │   │   │   ├── upload.ts            # メディア同期層: 確保・アップロード・保留キューの再送（副作用層、#417）
+│   │   │   │   ├── fetch-cache.ts       # メディア同期層: 認証付き取得・LRU キャッシュ（副作用層、#417）
 │   │   │   │   ├── base64.ts            # バイナリ安全な ArrayBuffer↔Base64（純粋）
 │   │   │   │   ├── naming.ts            # SHA-256・ファイル名・raw URL 生成/パース（純粋）
 │   │   │   │   ├── media-url.ts         # メディア URL の形式の振り分け（ホストで同期先を決める。純粋、#383）
@@ -495,9 +498,9 @@ agasteer/
 - `api/remote/`（#360 PR 5・#377）: 同期の上の層が呼ぶ唯一の窓口 `SyncRemote` と GitHub 版 `GithubRemote`。リクエストの組み立て・fetch・応答の解釈（`object.sha`・`tree.sha`・`truncated`・レート制限ヘッダ）を閉じ込め、上の層には共通の型（コミット SHA・tree のエントリ・blob のバイト列・`RemoteFailure`）だけを返す。E コードの割り当ては上の層（`api/github.ts`・`github/pull-base.ts`）に残る。メディアの通信も `SyncRemote.media`（`MediaRemote`。上の層は `createMediaRemote`）を通す（#383）。詳細は [sync/github-api.md](./sync/github-api.md)
 - `api/sync.ts`: Push/Pull処理の結果整形（`api/github.ts` のオーケストレーションをラップし、`PushResult`/`StaleCheckResult` 等アプリ向けの型に整える）
 - `api/sync-handlers.ts`: GitHub同期メッセージキーの i18n 変換（レート制限残り時間・変更件数・エラーコード付与）
-- `api/media.ts`: メディア同期層（#242）。別リポ `{owner}/{repo}-media` の lazy 作成・アップロード（pending キュー + online リトライ）・認証付き取得・LRU キャッシュ。`uploadMedia` は enqueue で即返し、実アップロードは背景の**グローバル直列チェーン**で流す（#247。同一リポへの並行 PUT が 409 になるのを直列化で回避。戻り値 `uploadDone: Promise<boolean>`。チェーン経路の fetch はタイムアウト付きで head-of-line blocking を防ぐ #252）。`resolveMedia` は fetch 成功後のキャッシュ書き込み完了を待たず即座に結果を返す fire-and-forget（#269。IDB ハングが読み取りパスを塞がないようにするため）。一方 `uploadPendingItem` のチェーン経路のキャッシュ書込みは現状通り await する。Push/Pull フロー・WorldType とは独立。純粋層は `api/media/` 配下（base64/naming/validation/lru/insert-phase/library/markdown/timeouts/media-url）
+- `api/media.ts`: メディア同期層（#242）。別リポ `{owner}/{repo}-media` の lazy 作成・アップロード（pending キュー + online リトライ）・認証付き取得・LRU キャッシュ。`uploadMedia` は enqueue で即返し、実アップロードは背景の**グローバル直列チェーン**で流す（#247。同一リポへの並行 PUT が 409 になるのを直列化で回避。戻り値 `uploadDone: Promise<boolean>`。チェーン経路の fetch はタイムアウト付きで head-of-line blocking を防ぐ #252）。`resolveMedia` は fetch 成功後のキャッシュ書き込み完了を待たず即座に結果を返す fire-and-forget（#269。IDB ハングが読み取りパスを塞がないようにするため）。一方 `uploadPendingItem` のチェーン経路のキャッシュ書込みは現状通り await する。Push/Pull フロー・WorldType とは独立。純粋層は `api/media/` 配下（base64/naming/validation/lru/insert-phase/library/markdown/timeouts/media-url）。#417 で同期層の本体も役割ごとに `api/media/` 配下へ分けた: 結果の型と設定・トークンの判定は `config.ts`、確保・アップロード・保留キューの再送は `upload.ts`、取得・キャッシュは `fetch-cache.ts`。`api/media.ts` はそれらを再公開する入口で、外からはこれまでどおり `api/media` から読み込む
 - `api/media-library.ts`: メディアライブラリの一覧取得・削除（#250）。`api/media.ts` と同じ結果オブジェクト契約（throwしない・errorKindを返す）に従う sibling モジュール。`api/media.ts` に依存する一方向で、逆方向の依存はない
-- メディアの同期先への通信（#383）: `api/media.ts`・`api/media-library.ts` は pending キュー・キャッシュ・直列化・errorKind だけを持ち、通信は `api/remote/` の `MediaRemote`（`createMediaRemote`）を通す。GitHub のリクエストと応答の読み方は `api/remote/github-media.ts`・`github-media-history.ts`、GitLab は `api/remote/gitlab-media.ts`（#383 PR 11b）。URL から始まる操作は `MediaFileRemote`（置き場を URL から受け、設定のリポを持たない）、設定に結びついた操作（アップロードの URL の組み立て・一覧・容量）は `MediaRemote`。メディア URL の解析は純粋層 `api/media/media-url.ts` の `parseMediaUrl`（URL のホストで同期先を決める。GitHub の raw URL と GitLab の `/-/raw/` の URL）
+- メディアの同期先への通信（#383）: `api/media.ts`（本体は `api/media/` の upload・fetch-cache）・`api/media-library.ts` は pending キュー・キャッシュ・直列化・errorKind だけを持ち、通信は `api/remote/` の `MediaRemote`（`createMediaRemote`）を通す。GitHub のリクエストと応答の読み方は `api/remote/github-media.ts`・`github-media-history.ts`、GitLab は `api/remote/gitlab-media.ts`（#383 PR 11b）。URL から始まる操作は `MediaFileRemote`（置き場を URL から受け、設定のリポを持たない）、設定に結びついた操作（アップロードの URL の組み立て・一覧・容量）は `MediaRemote`。メディア URL の解析は純粋層 `api/media/media-url.ts` の `parseMediaUrl`（URL のホストで同期先を決める。GitHub の raw URL と GitLab の `/-/raw/` の URL）
 
 **メディアライブラリUI状態（`media/` — `api/media/` とは別物）:**
 

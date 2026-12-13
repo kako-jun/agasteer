@@ -59,8 +59,8 @@ export type CollapseResult =
  * 完全な CAS は GitHub API に無いため 2→3 の間の極小窓（〜1 往復）は残る。
  * その窓で他デバイスのコミットが挟まると、そのコミットは履歴から消え、
  * **そのコミットが足したファイルは HEAD の tree から落ちる**。呼び出し側
- * （media.ts の uploadPendingItem）は skipped_head_moved を受けたとき自ファイルの存在を
- * 再確認して pending 残置に倒す（media.ts 参照）ことで、自分側の取り込まれ
+ * （`media/upload.ts` の uploadPendingItem）は skipped_head_moved を受けたとき自ファイルの存在を
+ * 再確認して pending 残置に倒す（`media/upload.ts` 参照）ことで、自分側の取り込まれ
  * 損ねは自己修復する。相手側の窓（相手の check→PATCH に自分の変更が挟まる）
  * は相手の同じ機構が守る。同一クライアント内は uploadChain の直列化で
  * この窓自体が生じない。
