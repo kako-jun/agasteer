@@ -489,3 +489,52 @@ describe('console クリーン', () => {
     expect(warnSpy).not.toHaveBeenCalled()
   })
 })
+
+describe('孤児判定: GitHub と GitLab の URL が混ざったノート（#383 PR 11b）', () => {
+  const GITLAB_BASE = 'https://gitlab.com/group/notes-media/-/raw/main'
+  const F = '20261201-aaaa1111-f.png'
+  const G = '20261201-bbbb2222-g.png'
+  const gitlabAsset = (name: string) => makeAsset(name, { rawUrl: `${GITLAB_BASE}/${name}` })
+
+  async function controllerWith(contents: string[], assets: MediaAsset[]) {
+    listMediaAssetsMock.mockResolvedValue({ ok: true, assets, truncated: false })
+    const c = makeController({ getReferenceContents: () => ({ contents, complete: true }) })
+    await c.load()
+    return c
+  }
+
+  it('GitLab の一覧の F と G。ノートに F の GitHub の URL（同名）と G の GitLab の URL → F は未参照、G は参照中', async () => {
+    const f = gitlabAsset(F)
+    const g = gitlabAsset(G)
+    const c = await controllerWith(
+      [`![f](${MEDIA_BASE}/${F})`, `![g](${GITLAB_BASE}/${G})`],
+      [f, g]
+    )
+    expect(c.isOrphan(f)).toBe(true)
+    expect(c.isOrphan(g)).toBe(false)
+  })
+
+  it('GitLab の URL はプロジェクトのパスの大文字小文字が違っても参照中（参照中のメディアを未参照にしない）', async () => {
+    const g = gitlabAsset(G)
+    const c = await controllerWith(
+      [`![g](https://gitlab.com/Group/Notes-media/-/raw/main/${G})`],
+      [g]
+    )
+    expect(c.isOrphan(g)).toBe(false)
+  })
+
+  it('GitLab の URL でもファイル名は完全一致（大文字小文字が違えば未参照）', async () => {
+    const g = gitlabAsset(G)
+    const c = await controllerWith([`![g](${GITLAB_BASE}/${G.toUpperCase()})`], [g])
+    expect(c.isOrphan(g)).toBe(true)
+  })
+
+  it('GitHub の URL の照合は今までどおり完全一致（オーナーの大文字小文字が違えば未参照）', async () => {
+    const a = makeAsset(PNG)
+    const c = await controllerWith(
+      [`![a](https://raw.githubusercontent.com/Owner/repo-media/main/${PNG})`],
+      [a]
+    )
+    expect(c.isOrphan(a)).toBe(true)
+  })
+})

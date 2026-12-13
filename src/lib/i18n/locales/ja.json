@@ -122,7 +122,9 @@
       "credentialsInUrl": "URL に認証情報を含めないでください。トークンはトークン欄に入れてください。"
     },
     "gitlab": {
-      "scopeMissing": "トークンの権限が足りません。マニュアルの「トークンの権限」を確認してください。"
+      "scopeMissing": "トークンの権限が足りません。マニュアルの「トークンの権限」を確認してください。",
+      "mediaHistoryNote": "GitLab ではメディアの履歴を整理できないため、削除したメディアも容量に残ります（現在の目安: {size}）。",
+      "mediaHistoryNoteNoSize": "GitLab ではメディアの履歴を整理できないため、削除したメディアも容量に残ります。"
     },
     "github": {
       "title": "{provider}連携",

@@ -468,7 +468,7 @@ IndexedDBは**リポジトリ単位のDB**、**共有DB**、**metadata DB**の3�
 
 ### メディアリポジトリ（#242）
 
-メディア添付は notes リポとは**別のプライベートリポ** `{owner}/{repoName}-media` に保存する（`src/lib/api/media.ts`。同期先への通信は `src/lib/api/remote/` の `MediaRemote` 経由。#383）。Push/Pull フローとは独立したサブシステム。
+メディア添付は notes リポとは**別のプライベートリポ** `{owner}/{repoName}-media` に保存する（`src/lib/api/media.ts`。同期先への通信は `src/lib/api/remote/` の `MediaRemote` 経由。#383）。Push/Pull フローとは独立したサブシステム。GitLab は同じ namespace の private プロジェクト `{project}-media` に保存する（下の「GitLab」。#383 PR 11b）。
 
 - **lazy 作成**: 初回アップロード時に `ensureMediaRepo()` が存在確認し、404 なら `POST /user/repos`（`private: true`, `auto_init: true`）で作成
 - **ファイル名**: `{YYYYMMDD}-{hash8}-{sanitized名}.{ext}`（リポルート直下）。hash8 は内容 SHA-256 の先頭8桁で、同名＝同内容として dedup する
@@ -476,6 +476,7 @@ IndexedDBは**リポジトリ単位のDB**、**共有DB**、**metadata DB**の3�
 - **取得**: raw URL への直接 fetch は private リポでは通らないため、URL をパースして Contents API（`Accept: application/vnd.github.raw`）を認証付きで叩く（`fetchMedia()`/`resolveMedia()`）
 - **raw URL パースの厳格化**: `parseRawMediaUrl()` は repo の `-media` サフィックス必須・branch `main` 固定・path はルート直下の安全文字 1 セグメントのみを受ける（本機能が生成する URL の構造的不変条件。パストラバーサル・任意リポへの認証付き fetch を構造的に封じる）
 - **検証**: 形式ホワイトリスト（png/jpg/jpeg/gif/webp/svg/mp4/webm/mp3/m4a/ogg/wav/zip）と 100MB 上限をこの層で強制
+- **GitLab**（#383 PR 11b。詳細は `gitlab-design.md` §4.12）: lazy 作成は `POST /projects`（ノートのプロジェクトの `namespace.id`・`visibility: private`・`initialize_with_readme: true`。失敗したら `GET /projects/:id` で存在を確かめ直す）。アップロード・削除は Commits API の `create`・`delete` 1 件。本文に埋め込む URL は `https://gitlab.com/{ns…}/{project}-media/-/raw/main/{filename}` で、取得は `files/:file/raw?ref=<既定ブランチ>` に読み替える。URL のホストで同期先を決め、その同期先のトークン（GitHub は `token`、GitLab は `gitlabToken`）があるときだけ取りに行く。履歴は畳まない（削除したメディアも容量に残る。設定のメディアの項目に一言と容量の目安）。一覧の大きさは GitLab の tree が返さないので表示しない
 
 ---
 

@@ -1,9 +1,10 @@
 /**
- * メディアの上の層と「未対応」の同期先（#383 PR 11a）
+ * メディアの上の層と「未対応」の同期先・トークンの無い同期先（#383 PR 11a・11b）
  *
  * 上の層（`api/media.ts`・`api/media-library.ts`）は、窓口 `createMediaRemote` が返すメディアの操作の
- * 結果だけで動く。11a では GitLab のメディアはどの操作も `unsupported` を返すので、上の層からは
- * 常に not_configured に見え、通信もコンソールの記録もしないことを固定する。
+ * 結果だけで動く。操作が `unsupported` を返す同期先（11a の GitLab。11b のあとは GitLab の畳み込みだけ）と、
+ * URL の同期先のトークンが無い場合（11b。E-2）は、上の層からは not_configured に見え、通信もコンソールの
+ * 記録もしないことを固定する。
  * 窓口は、各操作の結果を設定できる偽の `MediaRemote` に差し替える（`buildUrl` は GitHub の raw URL）。
  *
  * media.ts はモジュールの状態（uploadChain・retryInFlight・確認済みリポ・既定ブランチ）を持つので、
@@ -152,13 +153,27 @@ function expectSilent() {
 // ============================================
 
 describe('ensureMediaRepo（本物の窓口）', () => {
-  it('GitHub の設定でも、URL から読んだ同期先が gitlab なら not_configured（通信しない）', async () => {
+  it('GitHub の設定で gitlabToken が無ければ、URL から読んだ同期先が gitlab のとき not_configured（通信しない）', async () => {
     const media = await import('../media')
     const res = await media.ensureMediaRepo(makeSettings(), {
       provider: 'gitlab',
       repoPath: 'g/p-media',
     })
     expect(res).toEqual({ ok: false, errorKind: 'not_configured' })
+    expect(fetchFn).not.toHaveBeenCalled()
+    expectSilent()
+  })
+})
+
+describe('ensureMediaRepo と、HTTP では表せない確保の失敗（unexpected。#383 PR 11b）', () => {
+  it('確保が unexpected なら repo_unavailable で、httpStatus を持たない（200 などを付けない）', async () => {
+    const remote = makeFakeRemote({
+      ensureRepo: vi.fn(async () => ({ kind: 'unexpected' as const })),
+    })
+    const { media } = await loadWithRemote(remote)
+    const res = await media.ensureMediaRepo(makeSettings())
+    expect(res).toEqual({ ok: false, errorKind: 'repo_unavailable' })
+    expect('httpStatus' in res).toBe(false)
     expect(fetchFn).not.toHaveBeenCalled()
     expectSilent()
   })
@@ -261,30 +276,20 @@ describe('uploadMedia と未対応の操作', () => {
     expect(console.error).toHaveBeenCalledTimes(1)
   })
 
-  it('本物の GitLab 版（11a）が窓口から返っても、アップロード・一覧・削除はどれも not_configured', async () => {
+  it('GitLab 版が窓口から返ると URL は GitLab の形式。gitlabToken が無ければ背景のアップロードは通信せず pending に残る', async () => {
     const { GitLabMedia } = await import('../remote/gitlab-media')
-    const gitlab = new GitLabMedia('g/p')
+    const gitlab = new GitLabMedia('g/p', '')
     vi.doMock('../remote/media-remote', () => ({ createMediaRemote: () => gitlab }))
     const media = await import('../media')
-    const library = await import('../media-library')
-    const settings = makeSettings()
-    expect(await media.uploadMedia(makeFile('x.png', 'data'), settings)).toEqual({
-      ok: false,
-      errorKind: 'not_configured',
-    })
-    expect(await library.listMediaAssets(settings)).toEqual({
-      ok: false,
-      errorKind: 'not_configured',
-    })
-    expect(await library.deleteMediaAsset(settings, FILE_NAME, 'sha')).toEqual({
-      ok: false,
-      errorKind: 'not_configured',
-    })
-    expect(mediaStore.fns.putPendingMedia).not.toHaveBeenCalled()
+    const res = await media.uploadMedia(makeFile('x.png', 'data'), makeSettings())
+    if (!res.ok) throw new Error('expected ok')
+    expect(res.url).toMatch(
+      /^https:\/\/gitlab\.com\/g\/p-media\/-\/raw\/main\/\d{8}-[0-9a-f]{8}-x\.png$/
+    )
+    expect(await res.uploadDone).toBe(false)
+    expect(mediaStore.pending.size).toBe(1)
     expect(fetchFn).not.toHaveBeenCalled()
-    // warn はアップロードの buildUrl の例外の 1 回だけ（一覧・削除は「未対応」で黙って返る）
-    expect(console.error).not.toHaveBeenCalled()
-    expect(console.warn).toHaveBeenCalledTimes(1)
+    expectSilent()
   })
 })
 
@@ -409,7 +414,7 @@ describe('URL のホストで同期先を選ぶ（本物の窓口）', () => {
     })
   }
 
-  it('GitHub の設定で fetchMedia しても、URL が gitlab なら not_configured（通信しない）', async () => {
+  it('GitHub の設定（gitlabToken なし）で fetchMedia しても、URL が gitlab なら not_configured（通信しない）', async () => {
     mockParseAsGitLab()
     const media = await import('../media')
     expect(await media.fetchMedia(RAW_URL, makeSettings())).toEqual({
@@ -420,7 +425,7 @@ describe('URL のホストで同期先を選ぶ（本物の窓口）', () => {
     expectSilent()
   })
 
-  it('URL が gitlab の pending は retryPendingUploads で失敗 1 件として残る（通信しない）', async () => {
+  it('URL が gitlab の pending は、gitlabToken が無ければ retryPendingUploads で失敗 1 件として残る（通信しない）', async () => {
     mockParseAsGitLab()
     seedPending(FILE_NAME, RAW_URL)
     const media = await import('../media')
@@ -432,14 +437,14 @@ describe('URL のホストで同期先を選ぶ（本物の窓口）', () => {
 })
 
 // ============================================
-// 設定の同期先が GitLab（PR 12 まで画面からは来ない）
+// 設定の同期先が GitLab でトークンが無い（PR 12 まで画面からは来ない）
 // ============================================
 
-describe('設定の同期先が GitLab なら、メディアは全部 not_configured（通信しない）', () => {
+describe('設定の同期先が GitLab で gitlabToken が無ければ、メディアは全部 not_configured（通信しない）', () => {
   it('アップロード・一覧・削除・取得・確保は not_configured、リトライは {0, 0}', async () => {
     vi.doMock('../../sync/sync-target', async (importOriginal) => ({
       ...(await importOriginal<typeof import('../../sync/sync-target')>()),
-      getSyncTarget: () => ({ provider: 'gitlab', token: 'glpat-x', repoName: 'g/p' }),
+      getSyncTarget: () => ({ provider: 'gitlab', token: '', repoName: 'g/p' }),
     }))
     seedPending(FILE_NAME, RAW_URL)
     const media = await import('../media')

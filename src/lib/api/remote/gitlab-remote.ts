@@ -20,7 +20,14 @@ import type { Settings } from '../../types'
 import { getSyncTarget } from '../../sync/sync-target'
 import { getSyncBranch } from '../github/sync-target'
 import { attachLastCommitId, prepareActions, rereadResult, sendCommit } from './gitlab-commit'
-import { GITLAB_API, gitlabFailure, gitlabGet, type GitLabClient } from './gitlab-http'
+import {
+  gitlabFailure,
+  gitlabGet,
+  gitlabProjectUrl,
+  isGitLabApiUrl,
+  nextLink,
+  type GitLabClient,
+} from './gitlab-http'
 import { RateLimitRetry, defaultSleep, openGitLabBlobBatch, type Sleep } from './gitlab-bulk'
 import { GitLabMedia } from './gitlab-media'
 import type { MediaRemote } from './media-types'
@@ -63,7 +70,7 @@ export class GitLabRemote implements SyncRemote {
   private project: ProjectInfo | null = null
   /** 本文の取得の 429 の待ち（この窓口＝1 回の Pull・1 つのスナップショットにつき 1 回まで。#382） */
   private readonly bodyRetry: RateLimitRetry
-  /** メディアの操作（#383。PR 11a は「未対応」を返すだけ。11b で埋める） */
+  /** メディアの操作（#383。同じプロジェクトの namespace の `{project}-media`。手順は `gitlab-media.ts`） */
   readonly media: MediaRemote
 
   constructor(
@@ -71,11 +78,11 @@ export class GitLabRemote implements SyncRemote {
     deps: { sleep?: Sleep } = {}
   ) {
     this.bodyRetry = new RateLimitRetry(deps.sleep ?? defaultSleep)
-    this.media = new GitLabMedia(settings.projectPath)
+    this.media = new GitLabMedia(settings.projectPath, settings.token)
   }
 
   private get projectUrl(): string {
-    return `${GITLAB_API}/projects/${encodeURIComponent(this.settings.projectPath)}`
+    return gitlabProjectUrl(this.settings.projectPath)
   }
 
   private get client(): GitLabClient {
@@ -346,31 +353,6 @@ async function commitIdOf(res: Response): Promise<string | null> {
     return typeof id === 'string' && id ? id : null
   } catch {
     return null
-  }
-}
-
-/** `Link: <url>; rel="next"` の次ページ URL。無ければ null（最後のページには `Link` が無い。C15） */
-function nextLink(res: Response): string | null {
-  const link = res.headers.get('Link')
-  if (!link) return null
-  for (const part of link.split(',')) {
-    const m = /<([^>]+)>\s*;\s*rel="?next"?/.exec(part)
-    if (m) return m[1]
-  }
-  return null
-}
-
-/** `https://gitlab.com/api/v4/` 配下の絶対 URL か（相対・他ホスト・http・`..` で抜けるものは false） */
-function isGitLabApiUrl(raw: string): boolean {
-  try {
-    const u = new URL(raw)
-    return (
-      u.protocol === 'https:' &&
-      u.origin === new URL(GITLAB_API).origin &&
-      u.pathname.startsWith(new URL(GITLAB_API).pathname + '/')
-    )
-  } catch {
-    return false
   }
 }
 

@@ -2,14 +2,24 @@
  * GitLab の REST の共通部品（#360）。読み取り（`gitlab-remote.ts`）と Push の送信（`gitlab-commit.ts`）が共有する
  *
  * - リクエストは `PRIVATE-TOKEN` だけを付ける（preflight の許可を実測済み）。GET に Content-Type は付けない
+ * - リダイレクトは追わない（`redirect: 'error'`。`PRIVATE-TOKEN` を別ホストへ送らない。#383 PR 11b）
  * - レート制限は 429 のみ。待ち時間（`Retry-After`）はブラウザから読めないので 60 秒固定（C5）
  * - 403 `insufficient_granular_scope` は `insufficientScope` で印を付ける（権限名は取り出さない）
+ * - URL の部品（API の根・プロジェクトの URL・keyset の次ページ）は `gitlab-url.ts`（メディアの窓口が同期の本体の型を
+ *   読み込まずに使えるよう、import の無いファイルに分けた。#383 PR 11b）
  */
 
 import type { RateLimitInfo } from '../github/rate-limit'
 import type { RemoteFailure, RemoteRequestOptions } from './types'
+import { GITLAB_REDIRECT } from './gitlab-url'
 
-export const GITLAB_API = 'https://gitlab.com/api/v4'
+export {
+  GITLAB_API,
+  GITLAB_REDIRECT,
+  gitlabProjectUrl,
+  isGitLabApiUrl,
+  nextLink,
+} from './gitlab-url'
 
 /**
  * 429 のときの待ち秒数（`Retry-After` はブラウザから読めない。C5）。レート制限のエラーの「約 60 秒」と、
@@ -33,6 +43,7 @@ export function gitlabGet(
   return fetch(url, {
     method: 'GET',
     headers: { 'PRIVATE-TOKEN': client.token },
+    redirect: GITLAB_REDIRECT,
     ...(options?.cache ? { cache: options.cache } : {}),
     ...(options?.signal ? { signal: options.signal } : {}),
   })

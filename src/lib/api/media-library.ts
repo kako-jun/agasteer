@@ -40,7 +40,8 @@ export type MediaDeleteResult =
 /**
  * メディアリポ直下のアセット一覧を取得する（手順は同期先のメディアの操作 `list`）。
  *
- * #258: GitHub は Git Trees API（`GET /git/trees/HEAD`、非 recursive）。
+ * #258: GitHub は Git Trees API（`GET /git/trees/HEAD`、非 recursive）。GitLab は非 recursive の
+ * `repository/tree` を keyset で最後まで（大きさは返らないので、アセットの size は null。#383 PR 11b）。
  * Contents API のディレクトリ一覧は 1000 件で黙って切れる（silent cap）が、
  * Trees API は全件返り、上限超過は truncated フラグで検知できる。
  * - ref に HEAD を使うのは default branch 追従のため（Contents API の既定と同じ挙動）
@@ -73,9 +74,7 @@ export async function listMediaAssets(settings: Settings): Promise<MediaListResu
       case 'ok':
         return {
           ok: true,
-          assets: mapTreeToMediaAssets(listed.entries, mediaRepo, (fileName) =>
-            remote.buildUrl(fileName)
-          ),
+          assets: mapTreeToMediaAssets(listed.entries, (fileName) => remote.buildUrl(fileName)),
           truncated: listed.truncated,
         }
     }
@@ -129,5 +128,20 @@ export async function deleteMediaAsset(
   } catch (error) {
     console.error('deleteMediaAsset failed:', error)
     return { ok: false, errorKind: 'fetch_failed' }
+  }
+}
+
+/**
+ * メディアリポの容量の目安（バイト）を読む（設定画面の説明。設計書 E-1）。
+ * GitLab だけが値を返す（`statistics.repository_size`。遅れて更新される）。GitHub は履歴を畳むので
+ * 通信せずに null。未設定・読めない・通信の例外も null（説明は数字なしの文になる）。例外を投げない
+ */
+export async function readMediaRepositorySize(settings: Settings): Promise<number | null> {
+  if (!isMediaConfigured(settings)) return null
+  try {
+    return await createMediaRemote(settings).readRepositorySize()
+  } catch (error) {
+    console.warn('readMediaRepositorySize failed:', error)
+    return null
   }
 }

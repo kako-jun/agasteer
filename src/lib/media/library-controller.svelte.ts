@@ -23,7 +23,7 @@ import {
   previewMediaMimeType,
   type PreviewMediaKind,
 } from '../preview/media-resolve'
-import { collectMediaReferenceUrls } from '../api/media/library'
+import { collectMediaReferenceKeys, mediaReferenceKey } from '../api/media/library'
 import { getMediaExtension } from '../api/media/naming'
 
 export type MediaLibraryLoadState = 'loading' | 'loaded' | 'error'
@@ -87,7 +87,7 @@ export function createMediaLibraryController(
   let assets = $state<MediaAsset[]>([])
   let truncated = $state<boolean>(false)
   /**
-   * 孤児判定の参照集合（#250）。null = 判定保留（Archive 未ロード）。
+   * 孤児判定の参照集合（#250。照合キー `mediaReferenceKey` の集合。#383 PR 11b）。null = 判定保留（Archive 未ロード）。
    *
    * load 時のスナップショットでなく $derived にする: メディア画面を開いたまま
    * 反対ペインで編集され参照が増減しても、バッジが陳腐化して「未参照（削除
@@ -98,7 +98,7 @@ export function createMediaLibraryController(
    */
   const referencedUrls = $derived.by<Set<string> | null>(() => {
     const { contents, complete } = deps.getReferenceContents()
-    return complete ? collectMediaReferenceUrls(contents) : null
+    return complete ? collectMediaReferenceKeys(contents) : null
   })
   let errorKind = $state<string | null>(null)
   /** 削除中のアセット path（ボタン二度押し防止） */
@@ -136,7 +136,8 @@ export function createMediaLibraryController(
   }
 
   function isOrphan(asset: MediaAsset): boolean {
-    return referencedUrls !== null && !referencedUrls.has(asset.rawUrl)
+    // GitLab の URL はプロジェクトのパスの大文字小文字を区別せずに照合する（`mediaReferenceKey`。#383 PR 11b）
+    return referencedUrls !== null && !referencedUrls.has(mediaReferenceKey(asset.rawUrl))
   }
 
   /** 表示領域に入った画像アセットを 1 回だけ解決して Blob URL を作る */

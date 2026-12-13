@@ -1,14 +1,15 @@
 /**
- * メディアの操作の境界（#383 PR 11a）。GitHub の通信そのものは `api/__tests__/media*.test.ts`（無変更）が固定する。
- * ここでは、窓口の振り分け・URL の組み立てと解析の入口・GitLab の「未対応」を固定する。
+ * メディアの操作の境界（#383 PR 11a・11b）。GitHub の通信そのものは `api/__tests__/media*.test.ts`（無変更）が固定する。
+ * ここでは、窓口の振り分け・URL の組み立てと解析の入口・GitLab の窓口の形を固定する
+ * （GitLab の通信は `gitlab-media.test.ts` と偽リモートの `media-parity.test.ts`）。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeSettings } from '../github/__tests__/fetch-mock'
 import { buildRawMediaUrl } from '../media/naming'
 import { MEDIA_URL_FORMATS, parseMediaUrl } from '../media/media-url'
 import { createMediaRemote } from './media-remote'
-import { GithubMedia } from './github-media'
-import { GitLabMedia } from './gitlab-media'
+import { GithubMedia, GithubMediaFiles } from './github-media'
+import { GitLabMedia, GitLabMediaFiles } from './gitlab-media'
 import { GithubRemote } from './github-remote'
 import { GitLabRemote } from './gitlab-remote'
 
@@ -36,42 +37,38 @@ describe('createMediaRemote', () => {
     expect(viaSync.buildUrl('x.png')).toBe(direct.buildUrl('x.png'))
   })
 
-  it('URL から読んだ同期先を渡すと、その同期先の版を作る（GitLab は 11a では未対応の版）', () => {
-    expect(createMediaRemote(makeSettings(), 'github')).toBeInstanceOf(GithubMedia)
-    expect(createMediaRemote(makeSettings(), 'gitlab')).toBeInstanceOf(GitLabMedia)
+  it('URL から読んだ同期先を渡すと、その同期先の版を作る（設定のリポを持たない窓口。§4.12 の (j)）', () => {
+    expect(createMediaRemote(makeSettings(), 'github')).toBeInstanceOf(GithubMediaFiles)
+    expect(createMediaRemote(makeSettings(), 'gitlab')).toBeInstanceOf(GitLabMediaFiles)
+  })
+
+  it('GitHub 版は容量を読まない（null・通信しない。E-1 の説明は GitLab だけ）', async () => {
+    const fetchFn = vi.fn()
+    vi.stubGlobal('fetch', fetchFn)
+    expect(await createMediaRemote(makeSettings()).readRepositorySize()).toBeNull()
+    expect(fetchFn).not.toHaveBeenCalled()
   })
 })
 
-describe('GitLab 版（PR 11a）は通信せずに「未対応」を返す', () => {
+describe('GitLab 版（SyncRemote.media）', () => {
   const media = new GitLabRemote({ projectPath: 'group/sub/notes', token: 'glpat-x' }).media
-  const file = { repoPath: 'group/sub/notes-media', path: 'a.png' }
 
-  it('メディアリポは同じ namespace の `{project}-media`', () => {
+  it('メディアリポは同じ namespace の `{project}-media`、URL は GitLab の raw の形', () => {
     expect(media).toBeInstanceOf(GitLabMedia)
     expect(media.provider).toBe('gitlab')
     expect(media.repoPath).toBe('group/sub/notes-media')
+    expect(media.buildUrl('a.png')).toBe(
+      'https://gitlab.com/group/sub/notes-media/-/raw/main/a.png'
+    )
   })
 
-  it('全部の操作が unsupported、畳み込みは "unsupported"。fetch は呼ばない', async () => {
+  it('畳み込みはいつも "unsupported"（E-1）。fetch は呼ばない', async () => {
     const fetchFn = vi.fn()
     vi.stubGlobal('fetch', fetchFn)
-    const unsupported = { kind: 'unsupported' }
-    expect(await media.ensureRepo(file.repoPath)).toEqual(unsupported)
-    expect(await media.exists(file)).toEqual(unsupported)
-    expect(await media.upload(file, { fileName: 'a.png', data: new ArrayBuffer(1) })).toEqual(
-      unsupported
-    )
-    expect(await media.remove(file, 'sha')).toEqual(unsupported)
-    expect(await media.list(file.repoPath)).toEqual(unsupported)
-    expect(await media.fetchFile(file)).toEqual(unsupported)
-    expect(await media.collapseHistory(file.repoPath, { commitSha: 'c', treeSha: null })).toBe(
+    expect(await media.collapseHistory(media.repoPath, { commitSha: 'c', treeSha: null })).toBe(
       'unsupported'
     )
     expect(fetchFn).not.toHaveBeenCalled()
-  })
-
-  it('URL は作らない（GitHub の形で黙って返さない）', () => {
-    expect(() => media.buildUrl('a.png')).toThrow()
   })
 })
 
@@ -85,9 +82,13 @@ describe('parseMediaUrl（URL の解析の入口。ホストで同期先を決�
     })
   })
 
-  it('11a で認識する形式は GitHub だけ（GitLab の raw URL はまだメディアとみなさない）', () => {
-    expect(MEDIA_URL_FORMATS.map((f) => f.provider)).toEqual(['github'])
-    expect(parseMediaUrl('https://gitlab.com/group/notes-media/-/raw/main/a.png')).toBeNull()
+  it('認識する形式は GitHub と GitLab（11b）。それ以外のホストはメディアとみなさない', () => {
+    expect(MEDIA_URL_FORMATS.map((f) => f.provider)).toEqual(['github', 'gitlab'])
+    expect(parseMediaUrl('https://gitlab.com/group/notes-media/-/raw/main/a.png')).toEqual({
+      provider: 'gitlab',
+      repoPath: 'group/notes-media',
+      path: 'a.png',
+    })
     expect(parseMediaUrl('https://example.com/a.png')).toBeNull()
   })
 })

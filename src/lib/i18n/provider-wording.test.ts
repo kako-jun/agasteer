@@ -59,8 +59,15 @@ const NEW_KEY_EXPECTED_GITHUB_OUTPUT: Record<string, string> = {
   'settings.github.openRepoTitle': 'Open repository on GitHub',
 }
 
-/** GitLab のときだけ使う新しいキー（#380。GitHub の画面には出ず、`{provider}` も持たない） */
-const GITLAB_ONLY_NEW_KEYS = ['settings.gitlab.scopeMissing']
+/**
+ * GitLab のときだけ使う新しいキー（#380・#383。GitHub の画面には出ず、`{provider}` も持たない）。
+ * `mediaHistoryNote*` は設定のメディアの項目の一言（設計書 E-1）
+ */
+const GITLAB_ONLY_NEW_KEYS = [
+  'settings.gitlab.scopeMissing',
+  'settings.gitlab.mediaHistoryNote',
+  'settings.gitlab.mediaHistoryNoteNoSize',
+]
 
 /**
  * 「GitHub」「github.com」を含むが `{provider}` にしないキー。理由つき。

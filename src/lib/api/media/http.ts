@@ -1,7 +1,8 @@
 /**
  * メディア同期層の HTTP ヘルパ（タイムアウト付き fetch・本文読み）
  *
- * GitHub 版のメディアの通信（`remote/github-media.ts`・`remote/github-media-history.ts`）が使う。
+ * メディアの通信（GitHub 版の `remote/github-media.ts`・`remote/github-media-history.ts`、GitLab 版の
+ * `remote/gitlab-media.ts`。#383 PR 11b）が使う。
  * `media.ts` は `readJsonWithTimeout` などを再公開するだけ（#383 PR 11a）。
  * 閾値は timeouts.ts（純粋層）に集約している。
  */

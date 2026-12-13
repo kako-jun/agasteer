@@ -186,3 +186,28 @@ describe('メディアライブラリの配線 (#358 N4)', () => {
     expect(lightboxState.value.show).toBe(true)
   })
 })
+
+describe('大きさの分からないアセット（GitLab の一覧。#383 PR 11b）', () => {
+  it('size が null のアセットは大きさのセルが空（0 B と出さない）', async () => {
+    listMediaAssetsMock.mockResolvedValue({
+      ok: true,
+      assets: [{ ...ASSET, size: null }],
+      truncated: false,
+    })
+    render()
+    await tick()
+    await flush()
+    await tick()
+    const cell = target.querySelector('.media-size')
+    expect(cell).not.toBeNull()
+    expect(cell!.textContent!.trim()).toBe('')
+  })
+
+  it('比べのため: size が 1000 なら数字が出る', async () => {
+    render()
+    await tick()
+    await flush()
+    await tick()
+    expect(target.querySelector('.media-size')!.textContent!.trim()).toBe('1000 B')
+  })
+})

@@ -220,7 +220,8 @@ agasteer/
 │   │   │   │   ├── media-remote.ts      # createMediaRemote（メディアの上の層の窓口。URL のホストで決めた同期先を受ける）
 │   │   │   │   ├── github-media.ts      # GitHub 版のメディアの操作（確保・存在確認・PUT・DELETE・一覧・取得）
 │   │   │   │   ├── github-media-history.ts # 履歴を残さないコミット方式（#250。旧 api/media/history.ts）
-│   │   │   │   ├── gitlab-media.ts      # GitLab 版のメディアの操作（PR 11a は「未対応」を返すだけ）
+│   │   │   │   ├── gitlab-media.ts      # GitLab 版のメディアの操作（-media プロジェクト・Commits API・files/raw・容量。#383 PR 11b）
+│   │   │   │   ├── gitlab-url.ts        # GitLab の API の URL の部品（import なし。メディアの境界から読める）
 │   │   │   │   └── import-boundary.test.ts # api/hosting・create-tree を remote/ の外から import しない静的検査
 │   │   │   ├── hosting/                  # #360 ホスティング層（URL・認証ヘッダの組み立てを集約）
 │   │   │   │   ├── types.ts             # HostingProvider インターフェース（fetch は実行せず { url, init } を返す）
@@ -496,7 +497,7 @@ agasteer/
 - `api/sync-handlers.ts`: GitHub同期メッセージキーの i18n 変換（レート制限残り時間・変更件数・エラーコード付与）
 - `api/media.ts`: メディア同期層（#242）。別リポ `{owner}/{repo}-media` の lazy 作成・アップロード（pending キュー + online リトライ）・認証付き取得・LRU キャッシュ。`uploadMedia` は enqueue で即返し、実アップロードは背景の**グローバル直列チェーン**で流す（#247。同一リポへの並行 PUT が 409 になるのを直列化で回避。戻り値 `uploadDone: Promise<boolean>`。チェーン経路の fetch はタイムアウト付きで head-of-line blocking を防ぐ #252）。`resolveMedia` は fetch 成功後のキャッシュ書き込み完了を待たず即座に結果を返す fire-and-forget（#269。IDB ハングが読み取りパスを塞がないようにするため）。一方 `uploadPendingItem` のチェーン経路のキャッシュ書込みは現状通り await する。Push/Pull フロー・WorldType とは独立。純粋層は `api/media/` 配下（base64/naming/validation/lru/insert-phase/library/markdown/timeouts/media-url）
 - `api/media-library.ts`: メディアライブラリの一覧取得・削除（#250）。`api/media.ts` と同じ結果オブジェクト契約（throwしない・errorKindを返す）に従う sibling モジュール。`api/media.ts` に依存する一方向で、逆方向の依存はない
-- メディアの同期先への通信（#383）: `api/media.ts`・`api/media-library.ts` は pending キュー・キャッシュ・直列化・errorKind だけを持ち、通信は `api/remote/` の `MediaRemote`（`createMediaRemote`）を通す。GitHub のリクエストと応答の読み方は `api/remote/github-media.ts`・`github-media-history.ts`。メディア URL の解析は純粋層 `api/media/media-url.ts` の `parseMediaUrl`（URL のホストで同期先を決める）
+- メディアの同期先への通信（#383）: `api/media.ts`・`api/media-library.ts` は pending キュー・キャッシュ・直列化・errorKind だけを持ち、通信は `api/remote/` の `MediaRemote`（`createMediaRemote`）を通す。GitHub のリクエストと応答の読み方は `api/remote/github-media.ts`・`github-media-history.ts`、GitLab は `api/remote/gitlab-media.ts`（#383 PR 11b）。URL から始まる操作は `MediaFileRemote`（置き場を URL から受け、設定のリポを持たない）、設定に結びついた操作（アップロードの URL の組み立て・一覧・容量）は `MediaRemote`。メディア URL の解析は純粋層 `api/media/media-url.ts` の `parseMediaUrl`（URL のホストで同期先を決める。GitHub の raw URL と GitLab の `/-/raw/` の URL）
 
 **メディアライブラリUI状態（`media/` — `api/media/` とは別物）:**
 
@@ -508,7 +509,7 @@ agasteer/
 - `editor/media-attach.ts`: エディタ添付の共通ロジック。ファイル取り出し（paste/drop/ファイル選択）・挿入記法の組み立て（画像=`![]()`/他=`[]()`）・CodeMirror `domEventHandlers` の生成・添付編成（最適化 → uploadMedia[enqueue で即返る] → **背景アップロードを待つ前に挿入** → 終端トーストは `uploadDone` 解決後、#247）。挿入が背景待ちの前に走るため、直後の editorView 破棄でも挿入が消えない。Svelte 側（MarkdownEditor/EditorFooter）は insert/notify コールバックの薄い配線のみ
 - `utils/image-optimize.ts`: 添付画像の自動最適化（最大辺2048px縮小 + WebP再エンコード。設定 `mediaOptimizeImages` 既定ON）。gif/svg/非画像は無変換。uploadMedia に渡す前に適用するため、ハッシュ・raw URL は最適化後の内容で確定する。寸法計算・対象判定は純粋関数として分離
 - `preview/click-resolve.ts`: プレビュー画像クリック/Enter/Space の拡大対象判定（#358。リンク内画像・空 src は null）
-- `preview/media-resolve.ts`: プレビューでの添付メディア表示解決（#244）。sanitize 済み DOM から `parseRawMediaUrl` 受理の URL だけを検出し、`resolveMedia`（pending → cache → 認証 fetch）の実体を Blob URL 化して `<img>`/`<video>`/`<audio>`/`<a download>` に差し替え。URL→Blob URL の Map で重複排除し、破棄時に revoke。純粋関数（種別判定・MIME・ファイル名）と副作用（解決・DOM 差し替え）を分離
+- `preview/media-resolve.ts`: プレビューでの添付メディア表示解決（#244）。sanitize 済み DOM から `parseMediaUrl` 受理の URL（GitHub・GitLab）だけを検出し、`resolveMedia`（pending → cache → 認証 fetch）の実体を Blob URL 化して `<img>`/`<video>`/`<audio>`/`<a download>` に差し替え。URL→Blob URL の Map で重複排除し、破棄時に revoke。純粋関数（種別判定・MIME・ファイル名）と副作用（解決・DOM 差し替え）を分離
 
 **エディタ拡張（editor/）:**
 

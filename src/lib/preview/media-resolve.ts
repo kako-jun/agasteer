@@ -1,7 +1,7 @@
 /**
  * プレビューでのメディア表示解決（#244）
  *
- * sanitize 済みプレビュー DOM から本機能のメディア URL（parseMediaUrl 受理。今は GitHub の raw URL）を
+ * sanitize 済みプレビュー DOM から本機能のメディア URL（parseMediaUrl 受理。GitHub の raw URL と GitLab の `/-/raw/` の URL。#383）を
  * 検出し、同期層の resolveMedia（pending → cache → 認証 fetch）で得た実体を
  * Blob URL に変換して `<img>` / `<video>` / `<audio>` / ダウンロードリンクに差し替える。
  *
