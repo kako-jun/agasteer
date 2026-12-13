@@ -273,7 +273,11 @@
           id={tokenInputId}
           type={tokenVisible && !tokenDisabled ? 'text' : 'password'}
           disabled={tokenDisabled}
-          aria-describedby={tokenDisabled ? 'token-hint' : undefined}
+          aria-describedby={tokenDisabled
+            ? 'token-hint'
+            : provider === 'gitlab'
+              ? 'gitlab-token-note'
+              : undefined}
           autocomplete="off"
           spellcheck="false"
           autocapitalize="off"
@@ -341,6 +345,9 @@
       {#if tokenDisabled}
         <!-- 認識前は、何を先にすればよいかを 1 行で出す（§3.3。欄を隠さない） -->
         <div class="field-note" id="token-hint">{$_('settings.sync.enterUrlFirst')}</div>
+      {:else if provider === 'gitlab'}
+        <!-- GitLab のときだけ: トークンの種類・対象・期限の 1 行（§3.3 の 4・§3.4 の tokenNote） -->
+        <div class="field-note" id="gitlab-token-note">{$_('settings.gitlab.tokenNote')}</div>
       {/if}
     </div>
 
@@ -384,7 +391,9 @@
             onblur={commitRepo}
             onkeydown={handleRepoKeydown}
             aria-describedby={repoHint ? 'repo-hint' : undefined}
-            placeholder={$_('settings.github.repoPlaceholder')}
+            placeholder={provider === 'gitlab'
+              ? $_('settings.gitlab.repoPlaceholder')
+              : $_('settings.github.repoPlaceholder')}
           />
           {#if repoHistory.length > 0}
             <button

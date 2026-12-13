@@ -206,6 +206,9 @@ describe('同期先ごとの見出しとトークン欄（#384・設計書 §3.3
     expect(heading()).toBe('settings.github.title')
     expect(input().value).toBe('ghp_x')
     expect(input().placeholder).toBe('settings.github.tokenPlaceholder')
+    expect(target.querySelector<HTMLInputElement>('#repo-name')!.placeholder).toBe(
+      'settings.github.repoPlaceholder'
+    )
   })
 
   it('GitLab の URL なら gitlabToken の欄。打った値は gitlabToken に書く', async () => {
@@ -220,6 +223,10 @@ describe('同期先ごとの見出しとトークン欄（#384・設計書 §3.3
     expect(target.querySelector('#github-token')).toBeNull()
     expect(gl.value).toBe('glpat-y')
     expect(gl.placeholder).toBe('settings.gitlab.tokenPlaceholder')
+    // リポジトリ欄の例も GitLab の形（§3.4。#384 PR 12b）
+    expect(target.querySelector<HTMLInputElement>('#repo-name')!.placeholder).toBe(
+      'settings.gitlab.repoPlaceholder'
+    )
     expect(target.querySelector(`label[for="gitlab-token"]`)).not.toBeNull()
     gl.value = 'glpat-z'
     gl.dispatchEvent(new Event('input', { bubbles: true }))
@@ -253,8 +260,17 @@ describe('認識前のトークン欄（#384・設計書 §3.3）', () => {
       await tick()
       const el = target.querySelector<HTMLInputElement>('#github-token, #gitlab-token')!
       expect(el.disabled).toBe(false)
-      expect(el.hasAttribute('aria-describedby')).toBe(false)
       expect(target.querySelector('#token-hint')).toBeNull()
+      if (repoName.startsWith('https://gitlab.com/')) {
+        // GitLab のときだけ、トークンの説明の 1 行を出して欄から参照する（§3.3 の 4。#384 PR 12b）
+        expect(el.getAttribute('aria-describedby')).toBe('gitlab-token-note')
+        expect(target.querySelector('#gitlab-token-note')?.textContent).toBe(
+          'settings.gitlab.tokenNote'
+        )
+      } else {
+        expect(el.hasAttribute('aria-describedby')).toBe(false)
+        expect(target.querySelector('#gitlab-token-note')).toBeNull()
+      }
       unmount(comp)
     }
   })

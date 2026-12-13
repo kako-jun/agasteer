@@ -119,12 +119,14 @@
     "sync": {
       "title": "Sync",
       "enterUrlFirst": "Enter the repository URL first.",
-      "unrecognizedUrl": "Enter a URL like https://github.com/owner/repo.",
-      "unsupportedHost": "The supported host is github.com.",
+      "unrecognizedUrl": "Enter a URL like https://github.com/owner/repo or https://gitlab.com/group/project.",
+      "unsupportedHost": "Supported hosts are github.com and gitlab.com.",
       "credentialsInUrl": "Do not include credentials in the URL. Enter the token in the token field."
     },
     "gitlab": {
       "tokenPlaceholder": "glpat-...",
+      "repoPlaceholder": "https://gitlab.com/group/project",
+      "tokenNote": "Create a fine-grained token. See \"Token permissions\" in the manual for which projects to include and which permissions it needs. Tokens expire after at most one year.",
       "scopeMissing": "The token does not have enough permissions. See \"Token permissions\" in the manual.",
       "mediaHistoryNote": "GitLab keeps deleted media in the repository history, so deleting media does not free space (current size, approx.: {size}).",
       "mediaHistoryNoteNoSize": "GitLab keeps deleted media in the repository history, so deleting media does not free space."
@@ -137,7 +139,7 @@
       "repoPlaceholder": "https://github.com/owner/repo",
       "repoHelp": {
         "title": "How to Find the Repository URL",
-        "description": "Open your repository on GitHub and paste the URL from the browser's address bar."
+        "description": "Open your repository on GitHub or GitLab and paste the URL from the browser's address bar."
       },
       "token": "{provider} Token",
       "tokenPlaceholder": "ghp_...",
@@ -461,7 +463,7 @@
   },
   "github": {
     "tokenNotSet": "Token not set",
-    "invalidRepoName": "Invalid repository URL (use a URL like https://github.com/owner/repo)",
+    "invalidRepoName": "Invalid repository URL (use a URL like https://github.com/owner/repo or https://gitlab.com/group/project)",
     "rateLimited": "LIMIT BREAK! Please retry in ~{minutes} min",
     "rateLimitedNoTime": "LIMIT BREAK! Please wait and try again later",
     "invalidToken": "Invalid token",

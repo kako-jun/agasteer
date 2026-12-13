@@ -7,6 +7,7 @@
  * 一致、差し込みのあるキーは `{provider}` を `GitHub` に置いた結果と、実際に `_` を通した結果が一致）。
  *
  * 文言を足す・変えたときは、この基準を黙って書き換えず、PR の本文と設計書 §4.7 に差を書く。
+ * 基準から意図して変えたキーは `CHANGED_FROM_BASELINE` に理由つきで列挙する（#384 PR 12b・設計書 §4.14）。
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { get } from 'svelte/store'
@@ -70,6 +71,8 @@ const GITLAB_ONLY_NEW_KEYS = [
   'settings.gitlab.mediaHistoryNote',
   'settings.gitlab.mediaHistoryNoteNoSize',
   'settings.gitlab.tokenPlaceholder',
+  'settings.gitlab.repoPlaceholder',
+  'settings.gitlab.tokenNote',
   'github.protectedBranch',
   'github.duplicatePath',
 ]
@@ -82,18 +85,31 @@ const GITLAB_ONLY_NEW_KEYS = [
 const NEUTRAL_NEW_KEYS = ['settings.sync.title', 'settings.sync.enterUrlFirst']
 
 /**
- * 「GitHub」「github.com」を含むが `{provider}` にしないキー。理由つき。
- * ここに無い GitHub 入りの文言が増えたら下のテストが落ちる。
+ * 基準（GitHub だけの時代の文言）から意図して変えたキー。理由つき（#384 PR 12b・設計書 §3.4・§4.14）。
+ * GitHub の利用者にも変わって見える。ここに無いキーの文字列が基準と違えば下のテストが落ちる
+ */
+const CHANGED_FROM_BASELINE: Record<string, string> = {
+  'settings.sync.unrecognizedUrl': 'URL の例を GitHub と GitLab の両方にした（§3.4）',
+  'settings.sync.unsupportedHost': '対応する同期先に gitlab.com を足した（§3.4）',
+  'settings.github.repoHelp.description': '「GitHub か GitLab」の併記（§3.4）',
+  'github.invalidRepoName': 'URL の例を GitHub と GitLab の両方にした（§3.4）',
+}
+
+/**
+ * GitHub と GitLab の両方を名指す文言（同期先が決まる前でも出る案内・URL の例）。
+ * 「GitHub」「github.com」と「GitLab」「gitlab.com」の両方を含むことを確かめる
+ */
+const BOTH_PROVIDERS_KEYS = Object.keys(CHANGED_FROM_BASELINE)
+
+/**
+ * 「GitHub」「github.com」を含み、GitLab を併記せず `{provider}` にもしないキー。理由つき。
+ * ここにも `BOTH_PROVIDERS_KEYS` にも無い GitHub 入りの文言が増えたら下のテストが落ちる。
  */
 const GITHUB_WORD_ALLOWED: Record<string, string> = {
-  'settings.sync.unrecognizedUrl': 'URL の例。GitLab が使える PR 12b で両方の例に差し替える',
-  'settings.sync.unsupportedHost': '対応ホストの案内。PR 12b で gitlab.com を足す',
-  'settings.github.repoPlaceholder': 'URL の例（設計書 §3.4: 認識前は GitHub の例）',
-  'settings.github.repoHelp.description':
-    '「GitHub か GitLab」の併記は PR 12b（GitLab がまだ使えない間は書かない）',
-  'github.invalidRepoName': 'URL の例。GitLab の例は PR 12b',
-  'welcome.message1': 'オンボーディング。設計書は「GitHub か GitLab」だが PR 12b へ送る（§4.7）',
-  'guide.saveToGitHub': 'オンボーディング。同上（§4.7）',
+  'settings.github.repoPlaceholder':
+    'URL の例（設計書 §3.4: 認識前と GitHub は GitHub の例。GitLab は settings.gitlab.repoPlaceholder）',
+  'welcome.message1': 'オンボーディング。「GitHub か GitLab」への差し替えは次のコミット（§4.14）',
+  'guide.saveToGitHub': 'オンボーディング。同上（§4.14）',
 }
 
 const PLACEHOLDER = /\{(\w+)\}/g
@@ -125,11 +141,18 @@ describe.each(['ja', 'en'] as const)('文言の差し込み（%s）', (lang) => 
     expect(withProvider.sort()).toEqual([...PROVIDER_KEYS].sort())
   })
 
-  it('差し込みのないキーは、生の文字列が基準と 1 文字も違わない', () => {
+  it('差し込みのないキーは、生の文字列が基準と 1 文字も違わない（意図して変えたキーを除く）', () => {
     const diffs = Object.keys(base)
       .filter((k) => !PROVIDER_KEYS.includes(k))
       .filter((k) => now[k] !== base[k])
-    expect(diffs).toEqual([])
+    expect(diffs.sort()).toEqual(Object.keys(CHANGED_FROM_BASELINE).sort())
+  })
+
+  it('両方を名指す文言は、GitHub と GitLab の両方を含む', () => {
+    for (const k of BOTH_PROVIDERS_KEYS) {
+      expect(now[k], k).toMatch(/github/i)
+      expect(now[k], k).toMatch(/gitlab/i)
+    }
   })
 
   it('差し込みのあるキー: `{provider}` を GitHub に置くと基準と 1 文字も違わない', () => {
@@ -156,7 +179,8 @@ describe.each(['ja', 'en'] as const)('文言の差し込み（%s）', (lang) => 
 
   it('「GitHub」を含む文言は、`{provider}` にしたか、理由つきの許可一覧にある', () => {
     const unexplained = Object.keys(now).filter(
-      (k) => /github/i.test(now[k]) && !(k in GITHUB_WORD_ALLOWED)
+      (k) =>
+        /github/i.test(now[k]) && !(k in GITHUB_WORD_ALLOWED) && !BOTH_PROVIDERS_KEYS.includes(k)
     )
     // 差し込みにしたキーは置換後の文字列に GitHub を含まない（元の GitHub は {provider} になった）
     expect(unexplained).toEqual([])
@@ -193,7 +217,12 @@ describe('`_` を通した描画（実際の svelte-i18n）', () => {
       const diffs: string[] = []
       const compared = new Set<string>()
       for (const k of Object.keys(now)) {
-        const expected = NEW_KEY_EXPECTED_GITHUB_OUTPUT[k] ?? base[k] ?? now[k]
+        // 意図して変えたキーは今の文言（基準とは違う）で比べる
+        const expected =
+          NEW_KEY_EXPECTED_GITHUB_OUTPUT[k] ??
+          (k in CHANGED_FROM_BASELINE ? now[k] : undefined) ??
+          base[k] ??
+          now[k]
         // 他の差し込み記号（{count} など）を持つキーは値を渡して描画する
         const others = placeholders(now[k]).filter((p) => p !== 'provider')
         const values = Object.fromEntries(others.map((p) => [p, `<${p}>`]))
