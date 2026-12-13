@@ -31,6 +31,7 @@ import type {
   MediaEnsureRepoResult,
   MediaExistsResult,
   MediaFileRef,
+  MediaFileRemote,
   MediaFileResult,
   MediaListRemoteResult,
   MediaMutation,
@@ -58,25 +59,15 @@ async function readMutation(res: Response): Promise<MediaMutation | null> {
   return commit ? { commitSha: commit.sha, treeSha: commit.treeSha } : null
 }
 
-export class GithubMedia implements MediaRemote {
+/**
+ * URL から読んだ置き場（メディアリポのフルネーム）に対する操作。設定のノートのリポを持たない
+ * （設定の同期先と URL の同期先が食い違っても、置き場を取り違えない。設計書 §4.12 の (j)）
+ */
+export class GithubMediaFiles implements MediaFileRemote {
   readonly provider = 'github' as const
 
-  /**
-   * @param hosting GitHub のリクエストの組み立て（`GithubRemote` と同じもの）
-   * @param notesRepo API に渡すノートのリポの `owner/repo`（保存値が URL でも `owner/repo`）
-   */
-  constructor(
-    private readonly hosting: HostingProvider,
-    private readonly notesRepo: () => string
-  ) {}
-
-  get repoPath(): string {
-    return getMediaRepoFullName(this.notesRepo())
-  }
-
-  buildUrl(fileName: string): string {
-    return GITHUB_MEDIA_URL_FORMAT.build(this.repoPath, fileName)
-  }
+  /** @param hosting GitHub のリクエストの組み立て（`GithubRemote` と同じもの） */
+  constructor(private readonly hosting: HostingProvider) {}
 
   /**
    * メディアリポの存在を確認し、404 なら lazy 作成する。
@@ -221,5 +212,32 @@ export class GithubMedia implements MediaRemote {
     // GitHub の変更応答は必ず tree SHA を持つ（読めなければ mutation 自体が null）
     if (mutation.treeSha === null) return 'failed'
     return collapseMediaHistory(this.hosting, repoPath, mutation.commitSha, mutation.treeSha)
+  }
+}
+
+/** 設定のノートのリポに対応するメディアリポ（`{owner/repo}-media`）を持つ窓口（`SyncRemote.media`） */
+export class GithubMedia extends GithubMediaFiles implements MediaRemote {
+  /**
+   * @param hosting GitHub のリクエストの組み立て（`GithubRemote` と同じもの）
+   * @param notesRepo API に渡すノートのリポの `owner/repo`（保存値が URL でも `owner/repo`）
+   */
+  constructor(
+    hosting: HostingProvider,
+    private readonly notesRepo: () => string
+  ) {
+    super(hosting)
+  }
+
+  get repoPath(): string {
+    return getMediaRepoFullName(this.notesRepo())
+  }
+
+  buildUrl(fileName: string): string {
+    return GITHUB_MEDIA_URL_FORMAT.build(this.repoPath, fileName)
+  }
+
+  /** GitHub は履歴を畳むので容量の説明を出さない（E-1）。通信しない */
+  async readRepositorySize(): Promise<number | null> {
+    return null
   }
 }

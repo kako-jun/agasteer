@@ -13,12 +13,15 @@ import {
   formatMediaSize,
   type GitTreeItem,
 } from './library'
+import { buildRawMediaUrl } from './naming'
 // 型のみの import は実行時に消えるが、コンパイル時（svelte-check）に型設計を縛る
 import type { WorldType, View } from '../../types'
 import ja from '../../i18n/locales/ja.json'
 import en from '../../i18n/locales/en.json'
 
 const REPO = 'owner/repo-media'
+/** 一覧の URL の組み立て（#383 PR 11b で必須の引数にした。GitHub の raw URL で、期待値は今までと同じ） */
+const URL_OF = (fileName: string) => buildRawMediaUrl(REPO, fileName)
 
 function item(overrides: Partial<GitTreeItem> = {}): GitTreeItem {
   return {
@@ -32,7 +35,7 @@ function item(overrides: Partial<GitTreeItem> = {}): GitTreeItem {
 
 describe('treeItemToMediaAsset', () => {
   it('対応形式の blob を MediaAsset に変換し raw URL を再構成する', () => {
-    const asset = treeItemToMediaAsset(item(), REPO)
+    const asset = treeItemToMediaAsset(item(), URL_OF)
     expect(asset).toEqual({
       name: '20260101-abcd1234-photo.png',
       path: '20260101-abcd1234-photo.png',
@@ -43,35 +46,35 @@ describe('treeItemToMediaAsset', () => {
   })
 
   it('blob 以外（tree=ディレクトリ・commit=submodule）は除外する（null）', () => {
-    expect(treeItemToMediaAsset(item({ type: 'tree' }), REPO)).toBeNull()
-    expect(treeItemToMediaAsset(item({ type: 'commit' }), REPO)).toBeNull()
+    expect(treeItemToMediaAsset(item({ type: 'tree' }), URL_OF)).toBeNull()
+    expect(treeItemToMediaAsset(item({ type: 'commit' }), URL_OF)).toBeNull()
   })
 
   it('ネストしたパス（recursive で返る sub/dir 配下）は除外する（raw URL の1セグメント不変条件）', () => {
-    expect(treeItemToMediaAsset(item({ path: 'sub/photo.png' }), REPO)).toBeNull()
+    expect(treeItemToMediaAsset(item({ path: 'sub/photo.png' }), URL_OF)).toBeNull()
   })
 
   it('size が無い blob は 0 とする（Trees API は稀に size を省く想定外応答への防御）', () => {
-    expect(treeItemToMediaAsset(item({ size: undefined }), REPO)?.size).toBe(0)
+    expect(treeItemToMediaAsset(item({ size: undefined }), URL_OF)?.size).toBe(0)
   })
 
   it('.gitkeep（拡張子なし）は除外する（null）', () => {
-    expect(treeItemToMediaAsset(item({ path: '.gitkeep' }), REPO)).toBeNull()
+    expect(treeItemToMediaAsset(item({ path: '.gitkeep' }), URL_OF)).toBeNull()
   })
 
   it('対応形式外（例: txt）は除外する（null）', () => {
-    expect(treeItemToMediaAsset(item({ path: 'note.txt' }), REPO)).toBeNull()
+    expect(treeItemToMediaAsset(item({ path: 'note.txt' }), URL_OF)).toBeNull()
   })
 
   it('動画・音声・zip は対応形式として通す', () => {
     for (const path of ['a.mp4', 'b.mp3', 'c.zip']) {
-      expect(treeItemToMediaAsset(item({ path }), REPO)).not.toBeNull()
+      expect(treeItemToMediaAsset(item({ path }), URL_OF)).not.toBeNull()
     }
   })
 
   it('大文字拡張子（.PNG / .MP4 / .ZIP）も通す（getMediaExtension が小文字化する）', () => {
     for (const path of ['X.PNG', 'V.MP4', 'A.ZIP']) {
-      expect(treeItemToMediaAsset(item({ path }), REPO)).not.toBeNull()
+      expect(treeItemToMediaAsset(item({ path }), URL_OF)).not.toBeNull()
     }
   })
 })
@@ -86,12 +89,12 @@ describe('mapTreeToMediaAssets', () => {
       item({ path: '20260305-b-y.png' }),
       item({ path: 'readme.md' }),
     ]
-    const assets = mapTreeToMediaAssets(items, REPO)
+    const assets = mapTreeToMediaAssets(items, URL_OF)
     expect(assets.map((a) => a.name)).toEqual(['20260305-b-y.png', '20260101-a-x.png'])
   })
 
   it('空配列は空配列を返す', () => {
-    expect(mapTreeToMediaAssets([], REPO)).toEqual([])
+    expect(mapTreeToMediaAssets([], URL_OF)).toEqual([])
   })
 })
 

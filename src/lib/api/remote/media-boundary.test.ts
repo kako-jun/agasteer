@@ -1,5 +1,5 @@
 /**
- * メディアの境界の静的検査（#383 PR 11a。設計書 gitlab-design.md §4.11）
+ * メディアの境界の静的検査（#383 PR 11a・11b。設計書 gitlab-design.md §4.11・§4.12）
  *
  * - GitHub の raw URL の部品（`parseRawMediaUrl`・`RAW_MEDIA_URL_SCAN_PATTERN`・`buildRawMediaUrl`）は、
  *   形式の振り分け（`media/media-url.ts`）の外で使わない。URL の同期先は URL のホストで決めるので、
@@ -56,11 +56,11 @@ describe('GitHub の raw URL の部品は、形式の振り分けの外で使わ
     }
   )
 
-  it('buildRawMediaUrl は、形式の定義・一覧の省略時の組み立て（media/library.ts）・GitHub 版の外で使わない', () => {
+  // #383 PR 11b: 一覧の URL の組み立てを必須の引数にし、media/library.ts の省略時の GitHub の raw URL をやめた
+  it('buildRawMediaUrl は、形式の定義・GitHub 版の外で使わない', () => {
     const allowed = [
       'lib/api/media/naming.ts',
       'lib/api/media/media-url.ts',
-      'lib/api/media/library.ts',
       'lib/api/remote/github-media.ts',
     ]
     expect(usersOf('buildRawMediaUrl').filter((rel) => !allowed.includes(rel))).toEqual([])

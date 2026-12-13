@@ -128,8 +128,11 @@ const REPO_NAME_PATTERN = '[A-Za-z0-9._-]+'
  * - branch は `main` 固定（生成側が MEDIA_BRANCH 固定のため）
  * - path はリポルート直下の 1 セグメントのみ（スラッシュ・クエリ・フラグメント不可）
  */
-/** ファイル名（リポルート直下 1 セグメント）の安全文字クラス。parse / scan で共有 */
-const MEDIA_FILE_NAME_PATTERN = '[A-Za-z0-9._-]+'
+/**
+ * ファイル名（リポルート直下 1 セグメント）の安全文字クラス。parse / scan で共有する。
+ * GitLab の形式（`media-url.ts`。#383 PR 11b）も同じクラスを使う
+ */
+export const MEDIA_FILE_NAME_PATTERN = '[A-Za-z0-9._-]+'
 
 const RAW_MEDIA_URL_PATTERN = new RegExp(
   `^https://raw\\.githubusercontent\\.com/(${OWNER_NAME_PATTERN})/(${REPO_NAME_PATTERN}${MEDIA_REPO_SUFFIX})/${MEDIA_BRANCH}/(${MEDIA_FILE_NAME_PATTERN})$`

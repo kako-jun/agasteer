@@ -1,28 +1,32 @@
 /**
  * メディア同期層（副作用層: pending キュー・キャッシュ・直列化）(#242)
  *
- * メディア添付は notes リポとは別の `{owner}/{repo}-media` プライベートリポに保存する。
+ * メディア添付は notes リポとは別の `{owner}/{repo}-media` プライベートリポ（GitLab は同じ namespace の
+ * `{project}-media` プロジェクト。#383 PR 11b）に保存する。
  * ワールド（WorldType）とは独立したサブシステムであり、Push/Pull フローには関与しない。
  * 純粋層（命名・検証・base64・LRU・URL の形式）は media/ 配下に分離している（github/ の分割パターン踏襲）。
  * 同期先への通信は `api/remote` のメディアの操作（`MediaRemote`）だけを通す（#383 PR 11a）。
- * GitHub のリクエストと応答の読み方は `api/remote/github-media.ts` にある。
+ * リクエストと応答の読み方は `api/remote/github-media.ts`（GitHub）・`api/remote/gitlab-media.ts`（GitLab）にある。
  *
  * - アップロードは「enqueue → URL 即返し → 背景で直列アップロード → 失敗/オフラインは online 復帰でリトライ」
  * - raw URL は内容 SHA-256 から即時確定するため、呼び出し元はアップロード完了を待たずに URL を得る
  * - 取得は URL を解析し（ホストで同期先を決める。`media/media-url.ts`）、その同期先の API を認証付きで叩く。
  *   GitHub は Contents API（Accept: application/vnd.github.raw）。raw.githubusercontent.com への
- *   直接 fetch は private リポでは CORS/認証とも通らない（#190 実測）
+ *   直接 fetch は private リポでは CORS/認証とも通らない（#190 実測）。GitLab は
+ *   `files/:file/raw?ref=<既定ブランチ>`（Web の raw URL は叩かない。#383 PR 11b）
+ * - URL から始まる操作（アップロードの続き・取得）は、その URL の同期先のトークンがあるときだけ通信する
+ *   （トークンを別のホストへ送らない。設計書 E-2）
  */
 
 import type { Settings } from '../types'
 import { getSyncTarget } from '../sync/sync-target'
 import { sha256Hex, buildMediaFileName } from './media/naming'
-import { parseMediaUrl, type MediaProvider } from './media/media-url'
+import { parseMediaUrl, type MediaLocation, type MediaProvider } from './media/media-url'
 import { validateMedia } from './media/validation'
 import { shouldCacheMediaSize, selectCacheEvictions } from './media/lru'
 import { boundIdb } from './media/timeouts'
 import { createMediaRemote } from './remote/media-remote'
-import type { MediaRemote } from './remote/media-types'
+import type { MediaFileRemote, MediaRemote } from './remote/media-types'
 import {
   putPendingMedia,
   getPendingMedia,
@@ -68,15 +72,23 @@ export type MediaFetchResult =
   | { ok: false; errorKind: MediaErrorKind; httpStatus?: number }
 
 /**
- * メディア機能が使える設定（GitHub と認識できる同期先 + token）かを判定する。
+ * メディア機能が使える設定（認識できる同期先 + その同期先のトークン）かを判定する。
  * UI 側（添付フロー）が事前判定に使えるよう export する（#243 レビュー nit-3）。
- * GitLab のメディアは PR 11 以降。それまで GitLab と認識された設定は未設定扱い（#378）
+ * GitHub は `owner/repo`（URL 形式でも可）と `settings.token`。先頭スラッシュ（"/repo"）・末尾スラッシュ
+ * （"owner/"）・3 段以上は弾く。GitLab は `settings.gitlabToken`（#383 PR 11b。`parseSyncUrl` が
+ * gitlab.com を認識するのは PR 12 なので、それまで GitLab の設定は未設定のまま）
  */
 export function isMediaConfigured(settings: Settings): boolean {
-  // GitHub の `owner/repo`（URL 形式でも可）だけを設定済みとみなす。
-  // 先頭スラッシュ（"/repo"）・末尾スラッシュ（"owner/"）・3 段以上は弾く
   const target = getSyncTarget(settings)
-  return target.provider === 'github' && Boolean(settings.token)
+  return target.provider !== null && target.token !== ''
+}
+
+/**
+ * URL の同期先のトークンがあるか（設計書 E-2: 解析した URL は、その同期先のトークンがあるときだけ
+ * 認証付きで取りに行く）。設定の同期先が GitHub でも、ノートに残った GitLab の URL は `gitlabToken` で読む
+ */
+export function hasMediaToken(settings: Settings, provider: MediaProvider): boolean {
+  return Boolean(provider === 'gitlab' ? settings.gitlabToken : settings.token)
 }
 
 // ============================================
@@ -102,23 +114,33 @@ export { fetchWithTimeout, readJsonWithTimeout } from './media/http'
 
 /**
  * メディアリポ `{owner}/{repo}-media` の存在を確認し、無ければ lazy 作成する
- * （手順は同期先のメディアの操作 `ensureRepo`。GitHub は private + auto_init で作り、
- * セッション内で確認済みのリポは通信しない）。
+ * （手順は同期先のメディアの操作 `ensureRepo`。GitHub は private + auto_init、GitLab は同じ namespace に
+ * private + README 付きで作り、セッション内で確認済みのリポは通信しない）。
  *
  * target 省略時は設定の同期先と settings.repoName から導出する。
  * uploadPendingItem は item.url 由来の同期先とフルネームを渡す
  * （リポ切替と重なっても URL・存在確認・アップロード先が構造的に一致する）。
+ * その同期先のトークンが無ければ通信せず not_configured（E-2）。
  */
 export async function ensureMediaRepo(
   settings: Settings,
   target?: { provider: MediaProvider; repoPath: string }
 ): Promise<{ ok: boolean; errorKind?: MediaErrorKind; httpStatus?: number }> {
-  if (!isMediaConfigured(settings)) {
+  if (!isMediaConfigured(settings) || (target && !hasMediaToken(settings, target.provider))) {
     return { ok: false, errorKind: 'not_configured' }
   }
   try {
-    const remote = createMediaRemote(settings, target?.provider)
-    const ensured = await remote.ensureRepo(target?.repoPath ?? remote.repoPath)
+    let remote: MediaFileRemote
+    let repoPath: string
+    if (target) {
+      remote = createMediaRemote(settings, target.provider)
+      repoPath = target.repoPath
+    } else {
+      const bound = createMediaRemote(settings)
+      remote = bound
+      repoPath = bound.repoPath
+    }
+    const ensured = await remote.ensureRepo(repoPath)
     if (ensured.kind === 'ok') {
       return { ok: true }
     }
@@ -180,9 +202,9 @@ export async function uploadMedia(file: File, settings: Settings): Promise<Media
     return { ok: false, errorKind: 'file_unreadable' }
   }
 
-  // `buildUrl` の呼び出しだけを分ける。URL を作れない同期先（GitLab は PR 11b まで。
-  // `GitLabMedia.buildUrl` は例外を投げる）は、他の操作の「未対応」と同じく not_configured にする
-  // （file_unreadable に化けさせない）。GitHub の組み立ては文字列の連結だけで投げない
+  // `buildUrl` の呼び出しだけを分ける。URL を作れない同期先（今は無い。GitHub・GitLab の組み立ては
+  // 文字列の連結だけで投げない）が足されても、他の操作の「未対応」と同じく not_configured にする
+  // （file_unreadable に化けさせない）
   let url: string
   try {
     url = remote.buildUrl(filename)
@@ -238,12 +260,21 @@ async function uploadPendingItem(item: MediaPendingItem, settings: Settings): Pr
     console.warn('Media pending item has an unparseable URL (skipped):', item.url)
     return false
   }
-  // 存在確認・lazy 作成も item.url 由来の同期先・リポに対して行う
+  // 存在確認・lazy 作成も item.url 由来の同期先・リポに対して行う（その同期先のトークンが無ければ pending に残す）
   const ensured = await ensureMediaRepo(settings, parsed)
   if (!ensured.ok) {
     return false
   }
   const remote = createMediaRemote(settings, parsed.provider)
+  return uploadToRemote(remote, parsed, item)
+}
+
+/** 確保済みのメディアリポへ 1 件を置き、キューから除去してキャッシュに載せる（uploadPendingItem の続き） */
+async function uploadToRemote(
+  remote: MediaFileRemote,
+  parsed: MediaLocation,
+  item: MediaPendingItem
+): Promise<boolean> {
   try {
     // 内容アドレス dedup: ファイル名に内容ハッシュを含むため、同名が既にあれば同内容。
     // アップロード自体をスキップしてキューだけ掃除する。
@@ -406,6 +437,10 @@ export async function fetchMedia(url: string, settings: Settings): Promise<Media
   const parsed = parseMediaUrl(url)
   if (!parsed) {
     return { ok: false, errorKind: 'invalid_url' }
+  }
+  // その URL の同期先のトークンが無ければ通信しない（トークンを別のホストへ送らない。E-2）
+  if (!hasMediaToken(settings, parsed.provider)) {
+    return { ok: false, errorKind: 'not_configured' }
   }
   try {
     // #262: ヘッダ到着までを 30 秒で有限化（失敗時はプレビューの「再試行」UI が受ける）。

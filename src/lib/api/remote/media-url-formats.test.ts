@@ -85,7 +85,6 @@ describe('mapTreeToMediaAssets', () => {
         { path: '20260101-abcdef12-a.png', type: 'blob', sha: 's1', size: 1 },
         { path: 'dir', type: 'tree', sha: 's2' },
       ],
-      'owner/repo-media',
       (fileName) => `custom://${fileName}`
     )
     expect(assets.map((a) => a.rawUrl)).toEqual(['custom://20260101-abcdef12-a.png'])
