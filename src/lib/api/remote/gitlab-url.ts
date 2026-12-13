@@ -8,6 +8,13 @@
 
 export const GITLAB_API = 'https://gitlab.com/api/v4'
 
+/**
+ * GitLab へのリクエストはリダイレクトを追わない（#383 PR 11b）。fetch はオリジンをまたぐリダイレクトで
+ * `Authorization` は外すが、`PRIVATE-TOKEN` のような独自ヘッダはそのまま送るので、追うとトークンが別ホストへ渡りうる。
+ * GitLab の REST はリダイレクトを返さない前提なので、来たら失敗（fetch が TypeError で reject）にする
+ */
+export const GITLAB_REDIRECT: RequestRedirect = 'error'
+
 /** プロジェクトの API の URL（`namespace/…/project` 全体を 1 段にエンコードする。§1.9） */
 export function gitlabProjectUrl(projectPath: string): string {
   return `${GITLAB_API}/projects/${encodeURIComponent(projectPath)}`

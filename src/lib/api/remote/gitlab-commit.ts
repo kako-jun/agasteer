@@ -14,7 +14,7 @@ import {
   type ActionsErrorCode,
   type GitLabAction,
 } from './gitlab-actions'
-import { gitlabFailure, gitlabGet, type GitLabClient } from './gitlab-http'
+import { GITLAB_REDIRECT, gitlabFailure, gitlabGet, type GitLabClient } from './gitlab-http'
 import type { CommitTreePlan, CommitTreeResult, HeadResult } from './types'
 
 /** コミットメッセージ（GitHub と同じ文言。履歴上の見分けはこれでつく。§1.2） */
@@ -153,6 +153,7 @@ export async function sendCommit(
   const res = await fetch(`${client.projectUrl}/repository/commits`, {
     method: 'POST',
     headers: { 'PRIVATE-TOKEN': client.token, 'Content-Type': 'application/json' },
+    redirect: GITLAB_REDIRECT,
     body: JSON.stringify({ branch, commit_message: COMMIT_MESSAGE, actions }),
   })
   return res.ok ? accepted(res, baseCommitSha) : rejected(res)

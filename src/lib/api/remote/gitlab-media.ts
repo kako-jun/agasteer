@@ -27,7 +27,13 @@ import { fetchWithTimeout, readJsonWithTimeout } from '../media/http'
 import { GITLAB_MEDIA_URL_FORMAT } from '../media/media-url'
 import { getMediaRepoFullName, MEDIA_REPO_SUFFIX } from '../media/naming'
 import { MEDIA_API_TIMEOUT_MS, calcMediaPutTimeoutMs } from '../media/timeouts'
-import { GITLAB_API, gitlabProjectUrl, isGitLabApiUrl, nextLink } from './gitlab-url'
+import {
+  GITLAB_API,
+  GITLAB_REDIRECT,
+  gitlabProjectUrl,
+  isGitLabApiUrl,
+  nextLink,
+} from './gitlab-url'
 import type {
   MediaCollapseResult,
   MediaEnsureRepoResult,
@@ -113,6 +119,8 @@ export class GitLabMediaFiles implements MediaFileRemote {
       {
         method: init.method ?? 'GET',
         headers,
+        // リダイレクトを追わない（`PRIVATE-TOKEN` を別ホストへ送らない）
+        redirect: GITLAB_REDIRECT,
         ...(init.body !== undefined ? { body: init.body } : {}),
         ...(init.cache ? { cache: init.cache } : {}),
       },
