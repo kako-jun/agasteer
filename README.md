@@ -17,8 +17,8 @@
 </p>
 
 <p align="center">
-  <strong>The Simplest Markdown App with GitHub Sync</strong><br>
-  <em>A markdown note app that connects directly to GitHub</em>
+  <strong>The Simplest Markdown App with GitHub / GitLab™ Sync</strong><br>
+  <em>A markdown note app that connects directly to GitHub or GitLab</em>
 </p>
 
 <p align="center">
@@ -30,7 +30,11 @@
 </p>
 
 <p align="center">
-  <sub>No installation required - Just open in browser (GitHub account needed)</sub>
+  <sub>No installation required - Just open in browser (GitHub or GitLab account needed)</sub>
+</p>
+
+<p align="center">
+  <sub>GITLAB is a trademark of GitLab Inc. in the United States and other countries and regions.</sub>
 </p>
 
 <!-- TODO: Demo GIF (5-10 sec, showing 2-pane view and Push/Pull) -->
@@ -42,12 +46,12 @@
 
 ## Features
 
-| Feature                | Description                                                                      |
-| ---------------------- | -------------------------------------------------------------------------------- |
-| **No Conflicts**       | Always Pull on startup - the remote Git repository is the single source of truth |
-| **Direct GitHub Sync** | No intermediate server - saves directly to your repository                       |
-| **Mobile & Desktop**   | Vim mode for fast editing on PC, touch-friendly on mobile                        |
-| **Customizable**       | Themes, ruled-line mode, custom fonts, background images                         |
+| Feature                         | Description                                                                      |
+| ------------------------------- | -------------------------------------------------------------------------------- |
+| **No Conflicts**                | Always Pull on startup - the remote Git repository is the single source of truth |
+| **Direct GitHub / GitLab Sync** | No intermediate server - saves directly to your repository                       |
+| **Mobile & Desktop**            | Vim mode for fast editing on PC, touch-friendly on mobile                        |
+| **Customizable**                | Themes, ruled-line mode, custom fonts, background images                         |
 
 → See [User Guide](./docs/user-guide/en/index.md) for details
 
@@ -84,10 +88,10 @@ Start your simple, transparent note-taking experience with Agasteer.
 
 ## Why Agasteer?
 
-- **Direct GitHub Sync** - No intermediate server, saves directly to your repository
+- **Direct GitHub / GitLab Sync** - No intermediate server, saves directly to your repository
 - **Standard Markdown** - No proprietary format, opens in VSCode or any AI tool
 - **No Installation** - Just open in browser, add to home screen as PWA
-- **Completely Free** - No feature restrictions, the free plan of your remote Git repository is enough
+- **Completely Free** - No feature restrictions; the free plan on GitHub or GitLab is enough
 - **Import Support** - Migration from other services being added
 
 > **Why no comparison table?**: There are no competitors with the concept of "browser-based note app that saves directly to the remote Git repository."
@@ -104,9 +108,9 @@ Start your simple, transparent note-taking experience with Agasteer.
 ## Getting Started
 
 The only hassle is getting your token the first time.
-If you've been thinking "I should make a GitHub account someday," this is your chance.
+If you've been thinking "I should make a GitHub or GitLab account someday," this is your chance.
 
-In the AI era, having a GitHub account opens up many possibilities.
+In the AI era, having a GitHub or GitLab account opens up many possibilities.
 
 → [Quick Start](./docs/user-guide/en/quick-start.md)
 
