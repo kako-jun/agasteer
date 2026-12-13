@@ -124,6 +124,11 @@ afterEach(() => {
  * - GitHub の tree の `truncated`（GitLab はページで最後まで読む）: T40-pull・T40-push
  *
  * 外したもののうち、同時 Push・応答の消失・orphan・レート制限は、GitLab の期待値で `sync-gitlab-only.test.ts` に書いた。
+ * T13・T20・T22-ok には GitLab の代わりのテストを足していない（単体で足りる）。並び順のマージ（T13）と、比較の
+ * やり直しとその回数（T20・T22-ok）は同期先に依存しない処理で、`three-way-merge.test`・`conflict-merge.test`
+ * （並べ替えだけの違いと isStructureDirty・比較後にリモートが進んだら changed）・`conflict-resolve.test`
+ * （やり直して反映・やり直しも回数に数える）が守る。GitLab で反映前の確認がリモートの進みを見つける経路は、
+ * GitLab でも流す T22-limit が通る。
  */
 const GITLAB_SCENARIO_IDS = [
   'T01',
