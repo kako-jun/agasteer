@@ -207,6 +207,35 @@ describe.each(['ja', 'en'] as const)('文言の差し込み（%s）', (lang) => 
   })
 })
 
+/** PR 12b で足したキー（設計書 §3.4・§4.14）。日英の両方にあり、差し込み記号の集合が同じこと */
+const PR12B_NEW_KEYS = [
+  'header.pullIconLabelNeutral',
+  'header.pushIconLabelNeutral',
+  'settings.gitlab.repoPlaceholder',
+  'settings.gitlab.tokenNote',
+  'settings.gitlab.tokenExpires',
+  'settings.gitlab.invalidToken',
+  'github.repoNotFoundOrNoAccess',
+]
+
+describe('PR 12b で足したキーは日英で揃う（#384）', () => {
+  it.each(PR12B_NEW_KEYS)('%s が日英の両方にあり、空でない', (k) => {
+    expect(LOCALES.ja.now[k], `ja ${k}`).toBeTruthy()
+    expect(LOCALES.en.now[k], `en ${k}`).toBeTruthy()
+  })
+
+  it.each(PR12B_NEW_KEYS)('%s の差し込み記号の集合が日英で同じ', (k) => {
+    expect(placeholders(LOCALES.ja.now[k])).toEqual(placeholders(LOCALES.en.now[k]))
+  })
+
+  it('有効期限のキーは成功の文言と日付の両方を差し込む（区切りは翻訳の側。§4.14 の直し 5）', () => {
+    expect(placeholders(LOCALES.ja.now['settings.gitlab.tokenExpires'])).toEqual([
+      'date',
+      'message',
+    ])
+  })
+})
+
 describe('`_` を通した描画（実際の svelte-i18n）', () => {
   beforeAll(async () => {
     await initI18n('ja')
