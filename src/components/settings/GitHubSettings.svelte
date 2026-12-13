@@ -64,7 +64,7 @@
    */
   let tokenDisabled = $derived(provider === null)
 
-  /** 手順書（GitLab の手順書は gitlab-setup.md。見出しのアンカーは手順書を書くときに合わせる） */
+  /** 手順書（GitLab の手順書は gitlab-setup.md。トークンのリンクのアンカーは手順書の「2.」の見出しに合わせる） */
   let guideFile = $derived(provider === 'gitlab' ? 'gitlab-setup.md' : 'github-setup.md')
 
   let setupGuideUrl = $derived(
@@ -77,9 +77,14 @@
   let tokenGuideUrl = $derived(
     (() => {
       const lang = $locale?.startsWith('ja') ? 'ja' : 'en'
-      if (provider === 'gitlab') return `${SETUP_GUIDE_BASE}/${lang}/${guideFile}`
       const anchor =
-        lang === 'ja' ? '#2-personal-access-tokenを取得する' : '#2-obtain-a-personal-access-token'
+        provider === 'gitlab'
+          ? lang === 'ja'
+            ? '#2-personal-access-token-を作る'
+            : '#2-create-a-personal-access-token'
+          : lang === 'ja'
+            ? '#2-personal-access-tokenを取得する'
+            : '#2-obtain-a-personal-access-token'
       return `${SETUP_GUIDE_BASE}/${lang}/${guideFile}${anchor}`
     })()
   )

@@ -343,9 +343,9 @@ describe('手順書のリンク（#384）', () => {
     return Array.from(target.querySelectorAll<HTMLAnchorElement>('.help-icon')).map((a) => a.href)
   }
 
-  it('GitLab ならトークン・リポの 2 つとも gitlab-setup.md（アンカーなし）', async () => {
+  it('GitLab ならトークン・リポの 2 つとも gitlab-setup.md（トークンは「2.」の節のアンカー）', async () => {
     const [token, repo] = links('https://gitlab.com/g/p')
-    expect(token).toBe(`${BASE}/en/gitlab-setup.md`)
+    expect(token).toBe(`${BASE}/en/gitlab-setup.md#2-create-a-personal-access-token`)
     expect(repo).toBe(`${BASE}/en/gitlab-setup.md`)
   })
 
