@@ -23,6 +23,8 @@ import { postTreeWithRetry } from '../github/create-tree'
 import { getSyncBranch } from '../github/sync-target'
 import { decodeBase64ToBytes, decodeBase64ToString } from '../github/encoding'
 import type {
+  BlobBatch,
+  BlobBatchRequest,
   CheckConnectionResult,
   CommitInfoResult,
   CommitTreePlan,
@@ -257,6 +259,20 @@ export class GithubRemote implements SyncRemote {
     const res = await fetch(req.url, req.init)
     if (!res.ok) return { kind: 'failed', failure: httpFailure(res) }
     return { kind: 'ok', text: await res.text() }
+  }
+
+  /**
+   * まとめ取りは無い（#382）。通信せずに、今の 1 件ずつの読み取り（`readFileAtCommit`・`readBlob`）を
+   * 同じ引数で呼ぶ窓口を返す。待ちも入れない（GitHub の通信と時間は変えない）
+   */
+  async openBlobBatch(
+    request: BlobBatchRequest,
+    options?: RemoteRequestOptions
+  ): Promise<BlobBatch> {
+    return {
+      readText: (file) => this.readFileAtCommit(request.commitSha, file, options),
+      readBytes: (file) => this.readBlob(file.sha, options),
+    }
   }
 
   async readFileAtHead(path: string): Promise<ReadFileResult> {

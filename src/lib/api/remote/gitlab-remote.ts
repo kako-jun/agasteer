@@ -11,6 +11,7 @@
  *   update・delete にだけ H0 での `last_commit_id` を付け、送る直前に先端を読み直し、H0 のままのときだけ
  *   `POST /repository/commits` を 1 回送る（`force`・`start_sha`・作者なし。再送しない。段階ごとの部品は `gitlab-commit.ts`）。
  *   空リポジトリは初期コミットを作らず（`deferred`）、最初のコミットが全部を作る
+ * - 本文のまとめ取り（アーカイブ）と 429 の 1 回の待ちは PR 10（#382）。`openBlobBatch` だけが使う（`gitlab-bulk.ts`）
  * - E コード・i18n キーは決めない（上の層が段階と失敗の種類から選ぶ）
  */
 
@@ -19,7 +20,10 @@ import { getSyncTarget } from '../../sync/sync-target'
 import { getSyncBranch } from '../github/sync-target'
 import { attachLastCommitId, prepareActions, rereadResult, sendCommit } from './gitlab-commit'
 import { GITLAB_API, gitlabFailure, gitlabGet, type GitLabClient } from './gitlab-http'
+import { RateLimitRetry, defaultSleep, openGitLabBlobBatch, type Sleep } from './gitlab-bulk'
 import type {
+  BlobBatch,
+  BlobBatchRequest,
   CheckConnectionResult,
   CommitInfoResult,
   CommitTreePlan,
@@ -54,8 +58,15 @@ export class GitLabRemote implements SyncRemote {
   readonly id = 'gitlab' as const
   /** この操作の間は同じプロジェクト情報を使う（Push も Pull も最初にこの応答を読むので、リクエストを増やさない） */
   private project: ProjectInfo | null = null
+  /** 本文の取得の 429 の待ち（この窓口＝1 回の Pull・1 つのスナップショットにつき 1 回まで。#382） */
+  private readonly bodyRetry: RateLimitRetry
 
-  constructor(private readonly settings: { projectPath: string; token: string }) {}
+  constructor(
+    private readonly settings: { projectPath: string; token: string },
+    deps: { sleep?: Sleep } = {}
+  ) {
+    this.bodyRetry = new RateLimitRetry(deps.sleep ?? defaultSleep)
+  }
 
   private get projectUrl(): string {
     return `${GITLAB_API}/projects/${encodeURIComponent(this.settings.projectPath)}`
@@ -211,6 +222,20 @@ export class GitLabRemote implements SyncRemote {
     const blob = await this.readBlob(file.sha, options)
     if (blob.kind === 'failed') return blob
     return { kind: 'ok', text: new TextDecoder().decode(blob.bytes) }
+  }
+
+  /**
+   * 本文をまとめて読む窓口（#382・§1.6）。取る本文が多ければまとめ取り（アーカイブ）を 1 回読み、
+   * 残りは 1 件ずつ raw blob を読む。1 件ずつの取得の 429 は、この窓口の中で 1 回だけ 60 秒待って取り直す
+   */
+  openBlobBatch(request: BlobBatchRequest, options?: RemoteRequestOptions): Promise<BlobBatch> {
+    return openGitLabBlobBatch({
+      client: this.client,
+      request,
+      options,
+      retry: this.bodyRetry,
+      readOne: (sha) => this.readBlob(sha, options),
+    })
   }
 
   async readFileAtHead(path: string): Promise<ReadFileResult> {

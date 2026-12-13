@@ -13,7 +13,13 @@
 import type { Leaf, Metadata, Note, Settings } from '../../types'
 import { NOTES_PATH, NOTES_METADATA_PATH, ARCHIVE_PATH, ARCHIVE_METADATA_PATH } from './paths'
 import { normalizePulledMetadata } from './metadata'
-import { createSyncRemote, isRateLimitedFailure, type RemoteFailure } from '../remote'
+import {
+  createSyncRemote,
+  isRateLimitedFailure,
+  type BlobScope,
+  type ReadBlobResult,
+  type RemoteFailure,
+} from '../remote'
 import { runWithConcurrency, validateGitHubSettings } from './http'
 import { buildLeafFromTarget, buildWorldStructure, type TreeEntry } from './pull-map'
 
@@ -103,10 +109,14 @@ export async function fetchCommitSnapshot(
   const extras = { signal: options.signal }
   const cache = options.contentCache
 
-  const fetchBlobText = async (sha: string): Promise<string> => {
+  // `read` を渡せば、その窓口で本文を読む（リーフ。#382）。渡さなければ単発の `readBlob`（metadata.json）
+  const fetchBlobText = async (
+    sha: string,
+    read: () => Promise<ReadBlobResult> = () => remote.readBlob(sha, extras)
+  ): Promise<string> => {
     const cached = cache.get(sha)
     if (cached !== undefined) return cached
-    const blob = await remote.readBlob(sha, extras)
+    const blob = await read()
     // 応答の本文が読めない（malformed）は、比較の失敗の理由を持たない一般の例外にする
     // （metadata.json なら metadataInvalid、本文なら network になる）
     if (blob.kind === 'failed') {
@@ -132,7 +142,11 @@ export async function fetchCommitSnapshot(
       return crypto.randomUUID()
     }
 
-    const readWorld = async (basePath: string, metadataPath: string): Promise<WorldData> => {
+    const readWorld = async (
+      basePath: string,
+      metadataPath: string,
+      scope: BlobScope
+    ): Promise<WorldData> => {
       let metadata: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
       const metadataEntry = entries.find((e) => e.type === 'blob' && e.path === metadataPath)
       if (metadataEntry) {
@@ -149,16 +163,32 @@ export async function fetchCommitSnapshot(
         metadata,
         idGenerator: markUntracked,
       })
-      const leaves = await runWithConcurrency(leafTargets, BLOB_FETCH_CONCURRENCY, async (t) =>
-        buildLeafFromTarget(t, await fetchBlobText(t.entry.sha), t.entry.sha)
+      // 本文を読む窓口（GitHub は今の `readBlob` のまま。GitLab は取る本文が多ければまとめ取り、429 は 1 回だけ待つ）
+      const batch = await remote.openBlobBatch(
+        {
+          commitSha,
+          scope,
+          files: leafTargets
+            .filter((t) => !cache.has(t.entry.sha))
+            .map((t) => ({ path: t.entry.path, sha: t.entry.sha })),
+        },
+        extras
       )
+      const leaves = await runWithConcurrency(leafTargets, BLOB_FETCH_CONCURRENCY, async (t) => {
+        const file = { path: t.entry.path, sha: t.entry.sha }
+        return buildLeafFromTarget(
+          t,
+          await fetchBlobText(t.entry.sha, () => batch.readBytes(file)),
+          t.entry.sha
+        )
+      })
       leaves.sort((a, b) => a.order - b.order)
       return { notes, leaves, metadata }
     }
 
-    const home = await readWorld(NOTES_PATH, NOTES_METADATA_PATH)
+    const home = await readWorld(NOTES_PATH, NOTES_METADATA_PATH, 'notes')
     const archive = options.includeArchive
-      ? await readWorld(ARCHIVE_PATH, ARCHIVE_METADATA_PATH)
+      ? await readWorld(ARCHIVE_PATH, ARCHIVE_METADATA_PATH, 'archive')
       : undefined
     return { status: 'success', commitSha, home, archive, hasUntrackedEntries }
   } catch (e) {
