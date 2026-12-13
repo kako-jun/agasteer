@@ -5,7 +5,7 @@
  * GitLab 形式（`GitLabWire`＋`GitLabRemote`）を載せ、同じシナリオを `describe.each` で流して、
  * 読み取り系の結果が同期先に依らず同じ形になることを固定する。形式ごとに違う点（空のリポジトリの判定の根拠、
  * ブランチ 404 の意味、ページ分割）は、後半の形式別のブロックで固定する。
- * 対象は読み取りだけ（Push は `push-parity.test.ts`（PR 9）。上の層をまたぐ 2 端末のシナリオは、GitLab が画面から認識される PR 12 以降）。
+ * 対象は読み取りだけ（Push は `push-parity.test.ts`・`push-gitlab.test.ts`（PR 9）。上の層をまたぐ 2 端末のシナリオは、GitLab が画面から認識される PR 12 以降）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeRemote } from './fake-remote'

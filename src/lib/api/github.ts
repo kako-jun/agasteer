@@ -704,7 +704,7 @@ export async function pushAllWithTreeAPI(
       parentSha: currentCommitSha ?? undefined,
     }
   } catch (error) {
-    console.error('GitHub Tree API error:', error)
+    console.error('Push error:', error)
     return {
       success: false,
       message: 'github.networkError',

@@ -108,7 +108,7 @@ export const DIAG_SCHEMA = {
    * ref-moved = ブランチの更新の比較で拒否（真に同時）、
    * head-moved = 送る直前の読み直しで先端が動いていた（送っていない）、
    * parent-moved = 成功したが親が Push の開始時の先端と違う（他端末のコミットの上に積まれた）、
-   * protected = 保護ブランチで拒否、other = それ以外。
+   * protected = 保護ブランチで拒否、other = それ以外（metadata.json の照合値の取得の失敗・201 で id が読めない応答を含む）。
    * 送る前に止めた（何も送っていない）もの: self-check = 差分の不整合・検算の不一致、
    * unsafe-path = `.`・`..`・空の段を含むパス、duplicate-path = 目標に同じパスが 2 回ある。
    * httpStatus は応答があったときだけ

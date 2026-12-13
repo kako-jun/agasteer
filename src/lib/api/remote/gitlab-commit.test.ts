@@ -1,7 +1,7 @@
 /**
  * `GitLabRemote.commitTree` の応答の読み方（#381 / #360 PR 9）。偽リモートでは作りにくい応答の形
  * （本文の `message` が配列・オブジェクト・壊れた JSON、成功応答の `id` の欠け）を、fetch のスタブで固定する。
- * 通しの流れ（読み直し・`last_commit_id`・E コード）は `fake-remote/push-parity.test.ts`。
+ * 通しの流れ（読み直し・`last_commit_id`・E コード）は `fake-remote/push-gitlab.test.ts`。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -21,7 +21,7 @@ afterEach(() => {
   diag.fn.mockClear()
 })
 
-/** ブランチの読み直し → （metadata の照合）→ POST の順に応答を返すスタブ */
+/** （metadata の照合）→ ブランチの読み直し → POST の順に応答を返すスタブ */
 function stub(post: () => Response) {
   const fn = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'POST') return post()
@@ -70,18 +70,21 @@ describe('GitLabRemote.commitTree', () => {
     })
   })
 
-  it('成功応答に id が無い・JSON でない → malformed（commit の段階）', async () => {
+  it('成功応答に id が無い・JSON でない → malformed（commit の段階）。診断 other（httpStatus 201。着地している可能性がある）', async () => {
     stub(() => json(201, { parent_ids: [H0] }))
     expect(await remote().commitTree(plan())).toEqual({
       kind: 'failed',
       stage: 'commit',
       failure: { kind: 'malformed', httpStatus: 201 },
     })
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { httpStatus: 201, reason: 'other' }]])
+    diag.fn.mockClear()
     stub(() => new Response('not json', { status: 201 }))
     expect(await remote().commitTree(plan())).toMatchObject({
       kind: 'failed',
       failure: { kind: 'malformed' },
     })
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { httpStatus: 201, reason: 'other' }]])
   })
 
   it('親が無い応答（parent_ids 欠け）は parentSha null（呼び出し側が成功扱いにしない）', async () => {
@@ -232,6 +235,7 @@ describe('GitLabRemote.commitTree', () => {
       stage: 'commit',
       failure: { kind: 'malformed', httpStatus: 200 },
     })
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { httpStatus: 200, reason: 'other' }]])
   })
 })
 
@@ -321,7 +325,7 @@ describe('GitLabRemote.commitTree（観点表 T-C1〜C17）', () => {
     ['null', null],
     ['数値', 123],
   ])(
-    '照合値（last_commit_id）が%sなら malformed（httpStatus 200）で送らない',
+    '照合値（last_commit_id）が%sなら malformed（httpStatus 200）で送らない。診断 other',
     async (_n, value) => {
       const fn = stubWith({ files: () => json(200, { last_commit_id: value }) })
       expect(await remote().commitTree(metaPlan())).toEqual({
@@ -330,10 +334,11 @@ describe('GitLabRemote.commitTree（観点表 T-C1〜C17）', () => {
         failure: { kind: 'malformed', httpStatus: 200 },
       })
       expect(posts(fn)).toHaveLength(0)
+      expect(diag.fn.mock.calls).toEqual([['commit-failed', { httpStatus: 200, reason: 'other' }]])
     }
   )
 
-  it('照合値の応答が JSON でない 200 なら malformed で送らない', async () => {
+  it('照合値の応答が JSON でない 200 なら malformed で送らない。診断 other', async () => {
     const fn = stubWith({ files: () => new Response('<html>ok</html>', { status: 200 }) })
     expect(await remote().commitTree(metaPlan())).toEqual({
       kind: 'failed',
@@ -341,6 +346,46 @@ describe('GitLabRemote.commitTree（観点表 T-C1〜C17）', () => {
       failure: { kind: 'malformed', httpStatus: 200 },
     })
     expect(posts(fn)).toHaveLength(0)
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { httpStatus: 200, reason: 'other' }]])
+  })
+
+  it.each([
+    [500, { kind: 'http', httpStatus: 500 }],
+    [404, { kind: 'http', httpStatus: 404 }],
+    [
+      429,
+      {
+        kind: 'http',
+        httpStatus: 429,
+        rateLimitInfo: { isRateLimited: true, remainingSeconds: 60 },
+      },
+    ],
+  ])(
+    '照合値の GET が %s なら送らず、読み直しもしない。診断 other（httpStatus つき）',
+    async (status, failure) => {
+      const fn = stubWith({ files: () => json(status, { message: 'x' }) })
+      expect(await remote().commitTree(metaPlan())).toEqual({
+        kind: 'failed',
+        stage: 'commit',
+        failure,
+      })
+      expect(posts(fn)).toHaveLength(0)
+      expect(fn.mock.calls.some(([u]) => String(u).includes('/repository/branches/'))).toBe(false)
+      expect(diag.fn.mock.calls).toEqual([
+        ['commit-failed', { httpStatus: status, reason: 'other' }],
+      ])
+    }
+  )
+
+  it('照合値の GET が通信の例外なら、そのまま投げる（呼び出し側で E-1017）。診断 other（httpStatus なし）', async () => {
+    const fn = stubWith({
+      files: () => {
+        throw new TypeError('Failed to fetch')
+      },
+    })
+    await expect(remote().commitTree(metaPlan())).rejects.toThrow('Failed to fetch')
+    expect(posts(fn)).toHaveLength(0)
+    expect(diag.fn.mock.calls).toEqual([['commit-failed', { reason: 'other' }]])
   })
 
   it('metadata.json の delete にも last_commit_id を付ける', async () => {
@@ -467,13 +512,13 @@ describe('GitLabRemote.commitTree（観点表 T-C1〜C17）', () => {
     expect(diag.fn.mock.calls).toEqual([['commit-failed', { reason: 'self-check' }]])
   })
 
-  it('読み直し（/repository/branches/）と照合値（/repository/files/）の GET は cache: no-store', async () => {
+  it('照合値（/repository/files/）を読み直し（/repository/branches/）より前に取り、どちらの GET も cache: no-store', async () => {
     const fn = stubWith({})
     await remote().commitTree(metaPlan())
     const gets = fn.mock.calls.filter(([, i]) => i?.method !== 'POST')
     expect(gets.map(([u]) => String(u).replace(/^.*\/repository\//, ''))).toEqual([
-      'branches/main',
       `files/${encodeURIComponent(META)}?ref=${H0}`,
+      'branches/main',
     ])
     for (const [, init] of gets) expect(init?.cache).toBe('no-store')
   })
