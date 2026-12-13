@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// jsdom が要る: pull-base が読み込む先の stores（core-state.svelte.ts）が、import の時点で localStorage を読む（#384 PR 12b で確かめた）
 import { describe, expect, it } from 'vitest'
 import { repoInfoPullFailure, type RepoInfoErrorCodes } from './pull-base'
 

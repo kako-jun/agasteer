@@ -486,7 +486,7 @@
     "metadataUnreadable": "Could not read metadata.json correctly. If retrying does not fix it, check the contents of metadata.json under .agasteer/ in the repository",
     "networkError": "Network error",
     "protectedBranch": "The branch is protected and cannot be written. Check the project's protected branch settings on GitLab.",
-    "duplicatePath": "Some notes or leaves end up with the same file path after the symbols in their names are replaced and runs of spaces are collapsed into one, so they cannot be pushed. Rename the ones whose names contain symbols (\\ / : * ? \" < > | #), runs of spaces, or are very long so that they no longer overlap.",
+    "duplicatePath": "Some notes or leaves end up with the same file path after the symbols in their names are replaced and any spaces, tabs, or line breaks (single or in a run) are collapsed into one space, so they cannot be pushed. Rename the ones whose names contain symbols (\\ / : * ? \" < > | #), spaces or tabs, or are very long so that they no longer overlap.",
     "connectionOk": "Connection OK (auth and repo access successful)",
     "pullOk": "Pulled successfully",
     "pullMetadataRepaired": "metadata.json in the remote was broken. The order and badges on this device were kept where there are any. The next Push will repair it",
