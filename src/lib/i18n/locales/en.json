@@ -509,7 +509,7 @@
   },
   "welcome": {
     "title": "Thank you for your interest in Agasteer!",
-    "message1": "To save your notes, GitHub configuration is required.",
+    "message1": "To save your notes, set up GitHub or GitLab.",
     "message2": "Please set up your repository and token in settings.",
     "openSettings": "Open Settings",
     "later": "Later"
@@ -517,7 +517,7 @@
   "guide": {
     "createNote": "Click here to create a note",
     "createLeaf": "Click here to create a leaf",
-    "saveToGitHub": "Save to GitHub to keep your data"
+    "saveToGitHub": "Save to GitHub or GitLab to keep your data"
   },
   "install": {
     "message": "Install app for a better experience",

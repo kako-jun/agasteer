@@ -96,6 +96,8 @@ const CHANGED_FROM_BASELINE: Record<string, string> = {
   'settings.sync.unsupportedHost': '対応する同期先に gitlab.com を足した（§3.4）',
   'settings.github.repoHelp.description': '「GitHub か GitLab」の併記（§3.4）',
   'github.invalidRepoName': 'URL の例を GitHub と GitLab の両方にした（§3.4）',
+  'welcome.message1': 'オンボーディング。同期先が決まる前なので「GitHub か GitLab」（§3.4）',
+  'guide.saveToGitHub': 'オンボーディング。同上（§3.4）',
 }
 
 /**
@@ -111,8 +113,6 @@ const BOTH_PROVIDERS_KEYS = Object.keys(CHANGED_FROM_BASELINE)
 const GITHUB_WORD_ALLOWED: Record<string, string> = {
   'settings.github.repoPlaceholder':
     'URL の例（設計書 §3.4: 認識前と GitHub は GitHub の例。GitLab は settings.gitlab.repoPlaceholder）',
-  'welcome.message1': 'オンボーディング。「GitHub か GitLab」への差し替えは次のコミット（§4.14）',
-  'guide.saveToGitHub': 'オンボーディング。同上（§4.14）',
 }
 
 const PLACEHOLDER = /\{(\w+)\}/g
