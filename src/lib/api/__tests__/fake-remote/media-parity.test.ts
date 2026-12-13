@@ -158,7 +158,10 @@ describe.each(HARNESSES)('メディアの操作（%s 形式）', (_name, make) =
     expect(await h.files.exists(file)).toEqual({ kind: 'absent' })
     const up = await upload(h)
     expect(up.kind).toBe('ok')
-    expect(up.kind === 'ok' && up.mutation?.commitSha).toBe(h.media.headOf())
+    // GitHub は畳み込みに使う変更のコミットを返す。GitLab は畳み込まないので返さない（#384）
+    expect(up.kind === 'ok' && (up.mutation?.commitSha ?? null)).toBe(
+      h.name === 'github' ? h.media.headOf() : null
+    )
     expect(h.media.fileText(FILE_NAME)).not.toBeNull()
     expect(await h.files.exists(file)).toEqual({ kind: 'present' })
 

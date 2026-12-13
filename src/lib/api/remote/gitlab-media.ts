@@ -12,10 +12,14 @@
  *   ステータスに依存しない）。作成・確かめ直しの応答の `path_with_namespace` が読めてメディアのパスと違えば失敗。
  *   namespace が読めない・パスが違うときは `unexpected`（HTTP は成功しているので、ステータスを持たない）
  * - `exists`: `HEAD /repository/files/:file?ref=<既定ブランチ>`（200 ある・404 無い）
- * - `upload`: Commits API の `create` 1 件（応答の `id` が `MediaMutation.commitSha`、`treeSha` は null）。
+ * - `upload`: Commits API の `create` 1 件。`mutation` はいつも null（畳み込まないので応答の本文は読まない。
+ *   null なら上の層は畳み込みの準備（保留の読み取り）もしない。#384）。
  *   失敗したら存在を確かめ、あれば成功（行 38。同名＝同内容なので、並行の作成・応答だけ失われた作成を回収する）
- * - `remove`: Commits API の `delete` 1 件（行 39。blob SHA は使わない）
- * - `list`: `GET /projects/:media`（未作成・空は空）→ 非 recursive の tree を keyset で最後まで（行 40。大きさは返らない）
+ * - `remove`: Commits API の `delete` 1 件（行 39。blob SHA は使わない。`mutation` は null）
+ * - `list`: `GET /projects/:media`（未作成・空は空）→ 非 recursive の tree を keyset で最後まで（行 40。大きさは返らない）。
+ *   途中のページの形崩れ・API の外を指す `Link` は、HTTP は成功しているので `unexpected`（確保と同じ。#384）。
+ *   `id`・`path`・`type` が文字列でない項目は飛ばす（一覧は消す候補を選ぶ画面なので、読めない 1 件で全体を
+ *   失敗にしない。飛ばした項目は孤児の候補にもならない）
  * - `fetchFile`: `GET /repository/files/:file/raw?ref=<既定ブランチ>`（行 41。MIME は呼び出し側が拡張子から決める）
  * - `collapseHistory`: いつも `'unsupported'`（親なしコミットもブランチの付け替えも API が無い。E-1）
  * - `readRepositorySize`: `GET /projects/:media?statistics=true` の `statistics.repository_size`（E-1。設定画面の説明）
@@ -45,7 +49,6 @@ import type {
   MediaFileResult,
   MediaHttpFailure,
   MediaListRemoteResult,
-  MediaMutation,
   MediaMutationResult,
   MediaRemote,
   MediaTreeEntry,
@@ -269,7 +272,7 @@ export class GitLabMediaFiles implements MediaFileRemote {
       },
       'upload'
     )
-    if (res.ok) return { kind: 'ok', mutation: await readMutation(res) }
+    if (res.ok) return { kind: 'ok', mutation: null }
     // ステータスによらず存在を確かめ、あれば成功（同名＝同内容。行 38）。確かめが失敗なら元の失敗を返す
     const present = await this.exists(file)
     if (present.kind === 'present') return { kind: 'ok', mutation: null }
@@ -287,7 +290,7 @@ export class GitLabMediaFiles implements MediaFileRemote {
       'api'
     )
     if (!res.ok) return failed(res.status)
-    return { kind: 'ok', mutation: await readMutation(res) }
+    return { kind: 'ok', mutation: null }
   }
 
   /**
@@ -313,7 +316,8 @@ export class GitLabMediaFiles implements MediaFileRemote {
       const items = await readJsonWithTimeout(res)
       if (!Array.isArray(items)) {
         // 1 ページ目の想定外の形は空（GitHub 版と同じ）。途中のページは、一部だけを見せないよう失敗にする
-        return page === 0 ? { kind: 'empty' } : failed(res.status)
+        // （HTTP は成功しているので、ステータスを持たない unexpected。#384）
+        return page === 0 ? { kind: 'empty' } : UNEXPECTED
       }
       for (const item of items) {
         const e = (item ?? {}) as { id?: unknown; path?: unknown; type?: unknown }
@@ -325,7 +329,7 @@ export class GitLabMediaFiles implements MediaFileRemote {
       }
       url = nextLink(res)
       // 次ページの URL にもトークンを付けて送るので、GitLab の API の外を指すものは追わない
-      if (url !== null && !isGitLabApiUrl(url)) return failed(res.status)
+      if (url !== null && !isGitLabApiUrl(url)) return UNEXPECTED
     }
     return { kind: 'ok', entries, truncated: false }
   }
@@ -343,12 +347,6 @@ export class GitLabMediaFiles implements MediaFileRemote {
     // 親なしコミットを作る API も、ブランチを任意のコミットへ付け替える API も無い（E-1）
     return 'unsupported'
   }
-}
-
-/** Commits API の応答のコミット ID（読めなければ null。GitLab は畳み込まないので、上の層は使わない） */
-async function readMutation(res: Response): Promise<MediaMutation | null> {
-  const json = (await readJsonWithTimeout(res)) as { id?: unknown } | null
-  return typeof json?.id === 'string' && json.id ? { commitSha: json.id, treeSha: null } : null
 }
 
 /** 設定のノートのプロジェクトに対応するメディアプロジェクト（`{project}-media`）を持つ窓口 */

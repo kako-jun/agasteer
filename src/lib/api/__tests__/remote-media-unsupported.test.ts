@@ -298,6 +298,17 @@ describe('uploadMedia と未対応の操作', () => {
 // ============================================
 
 describe('メディアライブラリと未対応の操作', () => {
+  it('listMediaAssets: list が unexpected（HTTP は成功・応答が想定外）なら fetch_failed でステータスなし（#384）', async () => {
+    const remote = makeFakeRemote({ list: vi.fn(async () => ({ kind: 'unexpected' as const })) })
+    const { library } = await loadWithRemote(remote)
+    expect(await library.listMediaAssets(makeSettings())).toEqual({
+      ok: false,
+      errorKind: 'fetch_failed',
+    })
+    expect(remote.buildUrl).not.toHaveBeenCalled()
+    expectSilent()
+  })
+
   it('listMediaAssets: list が unsupported なら not_configured', async () => {
     const remote = makeFakeRemote({ list: vi.fn(async () => UNSUPPORTED) })
     const { library } = await loadWithRemote(remote)

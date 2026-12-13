@@ -71,6 +71,9 @@ export async function listMediaAssets(settings: Settings): Promise<MediaListResu
         return { ok: false, errorKind: 'not_configured' }
       case 'failed':
         return { ok: false, errorKind: 'fetch_failed', httpStatus: listed.httpStatus }
+      case 'unexpected':
+        // HTTP は成功したが応答が想定と違う（GitLab の途中のページ）。ステータスは付けない（#384）
+        return { ok: false, errorKind: 'fetch_failed' }
       case 'ok':
         return {
           ok: true,
