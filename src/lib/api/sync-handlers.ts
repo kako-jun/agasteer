@@ -6,6 +6,12 @@
 import type { RateLimitInfo } from './github'
 
 /**
+ * 翻訳するキーの接頭辞。`settings.gitlab.` は GitLab だけの固定文言（権限不足の `scopeMissing`。#380・#384）。
+ * 以前は `github.`・`toast.` だけで、接続テストの権限不足がキーのまま表示されていた
+ */
+const TRANSLATABLE_PREFIXES = ['github.', 'toast.', 'settings.gitlab.'] as const
+
+/**
  * GitHub APIのメッセージキーを翻訳してトースト用テキストに変換
  * rateLimitInfoがある場合は残り時間を含める
  * changedLeafCountがある場合は変更件数を含める
@@ -20,7 +26,7 @@ export function translateGitHubMessage(
   httpStatus?: number
 ): string {
   // i18nキーでなければそのまま返す（後方互換性のため）
-  if (!messageKey.startsWith('github.') && !messageKey.startsWith('toast.')) {
+  if (!TRANSLATABLE_PREFIXES.some((prefix) => messageKey.startsWith(prefix))) {
     return messageKey
   }
 
