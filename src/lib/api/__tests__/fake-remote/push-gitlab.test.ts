@@ -961,3 +961,102 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
     )
   })
 })
+
+// ---------------------------------------------------------------------------
+// Push の各段階の権限不足（#384・設計書 §4.13）。E コードはその段階のまま、文言だけ scopeMissing
+// ---------------------------------------------------------------------------
+
+describe('Push の各段階の権限不足（403 insufficient_granular_scope）', () => {
+  let env: Env
+  beforeEach(() => {
+    env = makeEnv('gitlab')
+  })
+  const SCOPE = 'insufficient_granular_scope'
+  const edited: LocalState = { notes: base.notes, leaves: [leaf('11', '1', 'todo', 'mine\n')] }
+  const commitCount = () => env.fake.opCounts.get('commitActions') ?? 0
+  /** n 回目の op の呼び出しにだけ `fn` を当てる */
+  const onNth = (op: 'getRef' | 'getBlob', nth: number, fn: () => void) => {
+    let n = 0
+    env.fake.onBefore(op, () => {
+      if (++n === nth) fn()
+    })
+  }
+
+  // 段階・注入・E コード・素の 403 のときの文言
+  const cases: {
+    name: string
+    inject: (body: string) => void
+    errorCode: string
+    plainMessage: string
+  }[] = [
+    {
+      name: 'プロジェクトの読み（getRepo）',
+      inject: (body) => env.fake.failNext('getRepo', 403, body),
+      errorCode: 'E-1002',
+      plainMessage: 'github.repoFetchFailed',
+    },
+    {
+      name: '最初のブランチの読み（getRef）',
+      inject: (body) => env.fake.failNext('getRef', 403, body),
+      errorCode: 'E-1005',
+      plainMessage: 'github.branchFetchFailed',
+    },
+    {
+      name: 'H0 の tree の読み（getTree）',
+      inject: (body) => env.fake.failNext('getTree', 403, body),
+      errorCode: 'E-1019',
+      plainMessage: 'github.treeFetchFailed',
+    },
+    {
+      name: '送る直前の読み直し（2 回目の getRef）',
+      inject: (body) => onNth('getRef', 2, () => env.fake.failNext('getRef', 403, body)),
+      errorCode: 'E-1005',
+      plainMessage: 'github.branchFetchFailed',
+    },
+    {
+      name: 'metadata.json の blob の読み（getBlob）',
+      inject: (body) => onNth('getBlob', 1, () => env.fake.failNext('getBlob', 403, body)),
+      errorCode: 'E-1009',
+      plainMessage: 'github.metadataFetchFailed',
+    },
+  ]
+
+  it.each(cases)('$name → $errorCode・scopeMissing・403。送らない', async (c) => {
+    await push(env, base)
+    c.inject(SCOPE)
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'settings.gitlab.scopeMissing',
+      errorCode: c.errorCode,
+      httpStatus: 403,
+    })
+    expect(r.raced).toBeUndefined()
+    expect(commitCount()).toBe(1)
+  })
+
+  it.each(cases)('$name の素の 403（権限不足の本文なし）は今の文言のまま', async (c) => {
+    await push(env, base)
+    c.inject('403 Forbidden')
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: c.plainMessage,
+      errorCode: c.errorCode,
+      httpStatus: 403,
+    })
+  })
+
+  it('metadata.json の blob の読みが 429 なら、今までどおり E-1009 の metadataFetchFailed（レート制限の扱いは変えない）', async () => {
+    await push(env, base)
+    onNth('getBlob', 1, () => env.fake.rateLimit('getBlob'))
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.metadataFetchFailed',
+      errorCode: 'E-1009',
+      httpStatus: 429,
+    })
+    expect(r.rateLimitInfo).toBeUndefined()
+  })
+})
