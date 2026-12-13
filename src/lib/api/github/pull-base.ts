@@ -87,6 +87,44 @@ function httpPullFailure(
   return { success: false, message, errorCode, httpStatus: failure.httpStatus }
 }
 
+/** リポジトリ情報の読み取りの失敗のエラーコード（Home / アーカイブ） */
+export interface RepoInfoErrorCodes {
+  notFound: string
+  rateLimited: string
+  /** 401 の専用のコード。無ければ 401 も `failed` */
+  noPermission?: string
+  failed: string
+}
+
+/**
+ * Pull の最初のリポジトリ情報の読み取りの HTTP の失敗（純粋関数）。
+ * 404 は repoNotFound、レート制限は rateLimited、401 は（コードがあれば）noPermission、それ以外は repoFetchFailed。
+ * 権限不足の 403（GitLab だけ）は `failed` のコードのまま固定文言 `settings.gitlab.scopeMissing`（#384）
+ */
+export function repoInfoPullFailure(
+  failure: Extract<RemoteFailure, { kind: 'http' }>,
+  codes: RepoInfoErrorCodes
+): PullFailure {
+  const fail = (message: string, errorCode: string): PullFailure => ({
+    success: false,
+    message,
+    errorCode,
+    httpStatus: failure.httpStatus,
+  })
+  if (failure.insufficientScope) return fail('settings.gitlab.scopeMissing', codes.failed)
+  if (failure.httpStatus === 404) return fail('github.repoNotFound', codes.notFound)
+  if (isRateLimitedFailure(failure)) {
+    return {
+      ...fail('github.rateLimited', codes.rateLimited),
+      rateLimitInfo: failure.rateLimitInfo,
+    }
+  }
+  if (failure.httpStatus === 401 && codes.noPermission) {
+    return fail('github.noPermission', codes.noPermission)
+  }
+  return fail('github.repoFetchFailed', codes.failed)
+}
+
 /**
  * ブランチの ref → コミット → tree を読み、Pull の基準となるコミットと tree を確定する。
  *
