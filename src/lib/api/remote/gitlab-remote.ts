@@ -38,8 +38,6 @@ import type {
   VerifyHeadResult,
 } from './types'
 
-export { GITLAB_API }
-
 /** ツリーの 1 ページの件数（設計書 §1.5） */
 const TREE_PER_PAGE = 100
 /** ページ数の上限（10 万エントリ。超えたら truncated と同じ扱い。§1.5） */
@@ -71,14 +69,9 @@ export class GitLabRemote implements SyncRemote {
     return gitlabGet(this.client, url, options)
   }
 
-  /** 成功でない応答を、正規化した失敗にする */
-  private failure(res: Response): Promise<RemoteFailure> {
-    return gitlabFailure(res)
-  }
-
   private async loadProject(options?: RemoteRequestOptions): Promise<ProjectResult> {
     const res = await this.get(this.projectUrl, options)
-    if (!res.ok) return { kind: 'failed', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
     let data: unknown
     try {
       data = await res.json()
@@ -122,7 +115,7 @@ export class GitLabRemote implements SyncRemote {
       if (project.info.isEmpty) return { kind: 'empty' }
       return { kind: 'failed', failure: { kind: 'http', httpStatus: 404 } }
     }
-    if (!res.ok) return { kind: 'failed', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
     const commitSha = await commitIdOf(res)
     if (!commitSha)
       return { kind: 'failed', failure: { kind: 'malformed', httpStatus: res.status } }
@@ -144,7 +137,7 @@ export class GitLabRemote implements SyncRemote {
         return { kind: 'failed', stage: 'tree', failure: { kind: 'truncated' } }
       }
       const res: Response = await this.get(url, extras)
-      if (!res.ok) return { kind: 'failed', stage: 'tree', failure: await this.failure(res) }
+      if (!res.ok) return { kind: 'failed', stage: 'tree', failure: await gitlabFailure(res) }
       httpStatus = res.status
       let items: unknown
       try {
@@ -200,7 +193,7 @@ export class GitLabRemote implements SyncRemote {
       `${this.projectUrl}/repository/blobs/${encodeURIComponent(blobSha)}/raw`,
       options
     )
-    if (!res.ok) return { kind: 'failed', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
     try {
       return { kind: 'ok', bytes: new Uint8Array(await res.arrayBuffer()) }
     } catch (e) {
@@ -227,7 +220,7 @@ export class GitLabRemote implements SyncRemote {
       `${this.projectUrl}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(info.branch)}`,
       { cache: 'no-store' }
     )
-    if (!res.ok) return { kind: 'failed', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
     return { kind: 'ok', text: await res.text() }
   }
 
@@ -239,7 +232,7 @@ export class GitLabRemote implements SyncRemote {
       `${this.projectUrl}/repository/commits/${encodeURIComponent(commitSha)}`,
       options
     )
-    if (!res.ok) return { kind: 'failed', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
     let commit: { parent_ids?: unknown; committed_date?: unknown } | null
     try {
       commit = await res.json()
@@ -309,7 +302,7 @@ export class GitLabRemote implements SyncRemote {
       `${this.projectUrl}/repository/tree?ref=${encodeURIComponent(branch)}&per_page=1`,
       options
     )
-    if (!res.ok) return { kind: 'failed', stage: 'repo', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', stage: 'repo', failure: await gitlabFailure(res) }
     return { kind: 'ok' }
   }
 }

@@ -9,31 +9,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../../../sync/sync-target', async (importOriginal) => {
-  const m = await importOriginal<typeof import('../../../sync/sync-target')>()
-  type Source = Parameters<typeof m.getSyncTarget>[0]
-  const getSyncTarget = (s: Source): ReturnType<typeof m.getSyncTarget> => {
-    const parsed = m.parseSyncUrlWith(s.repoName ?? '', true)
-    if (!('error' in parsed) && parsed.provider === 'gitlab') {
-      return {
-        provider: 'gitlab',
-        host: parsed.host,
-        token: s.gitlabToken ?? '',
-        repoName: parsed.path,
-        key: m.repoKeyOf(parsed.provider, parsed.host, parsed.path),
-      }
-    }
-    return m.getSyncTarget(s)
-  }
-  const validateSyncSettings = (s: Source) => {
-    const t = getSyncTarget(s)
-    if (t.provider === 'gitlab') {
-      return t.token ? { valid: true } : { valid: false, errorKey: 'github.tokenNotSet' }
-    }
-    return m.validateSyncSettings(s)
-  }
-  return { ...m, getSyncTarget, validateSyncSettings }
-})
+// 同期先の判別だけ GitLab を認識する版に差し替える（工場は push-kit-mocks.ts。巻き上げのため動的 import）
+vi.mock('../../../sync/sync-target', async (importOriginal) =>
+  (await import('./push-kit-mocks')).gitlabAwareSyncTarget(importOriginal)
+)
 // ref 検証（記録専用・GitLab 版は PR 12）は通信を増やすので止め、呼ばれたかだけ見る
 const refVerify = vi.hoisted(() => ({ fn: vi.fn(async () => {}) }))
 vi.mock('../../../diagnostics/ref-verify', () => ({ recordRefVerification: refVerify.fn }))

@@ -21,7 +21,7 @@ afterEach(() => {
   diag.fn.mockClear()
 })
 
-/** （metadata の照合）→ ブランチの読み直し → POST の順に応答を返すスタブ */
+/** URL と method で振り分けるスタブ（照合値・読み直し・POST）。呼ばれる順序には依存しない */
 function stub(post: () => Response) {
   const fn = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'POST') return post()
