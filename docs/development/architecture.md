@@ -216,7 +216,12 @@ agasteer/
 │   │   │   │   ├── types.ts             # SyncRemote インターフェースと、応答を正規化した共通の型（RemoteFailure ほか）
 │   │   │   │   ├── github-remote.ts     # GitHub 版（今の手順をそのまま移したもの。GitHub の応答の形はここだけが読む）
 │   │   │   │   ├── index.ts             # createSyncRemote（現状は常に GitHub）
-│   │   │   │   └── import-boundary.test.ts # api/hosting・create-tree を remote/ とメディアの外から import しない静的検査
+│   │   │   │   ├── media-types.ts       # メディアの操作 MediaRemote（SyncRemote.media）と結果の型（#383）
+│   │   │   │   ├── media-remote.ts      # createMediaRemote（メディアの上の層の窓口。URL のホストで決めた同期先を受ける）
+│   │   │   │   ├── github-media.ts      # GitHub 版のメディアの操作（確保・存在確認・PUT・DELETE・一覧・取得）
+│   │   │   │   ├── github-media-history.ts # 履歴を残さないコミット方式（#250。旧 api/media/history.ts）
+│   │   │   │   ├── gitlab-media.ts      # GitLab 版のメディアの操作（PR 11a は「未対応」を返すだけ）
+│   │   │   │   └── import-boundary.test.ts # api/hosting・create-tree を remote/ の外から import しない静的検査
 │   │   │   ├── hosting/                  # #360 ホスティング層（URL・認証ヘッダの組み立てを集約）
 │   │   │   │   ├── types.ts             # HostingProvider インターフェース（fetch は実行せず { url, init } を返す）
 │   │   │   │   ├── github-provider.ts   # GitHub REST API 実装（従来の URL・ヘッダをそのまま移したもの）
@@ -225,9 +230,9 @@ agasteer/
 │   │   │   ├── media/                    # メディア純粋層+低レベル副作用層（github/ の分割パターン踏襲）
 │   │   │   │   ├── base64.ts            # バイナリ安全な ArrayBuffer↔Base64（純粋）
 │   │   │   │   ├── naming.ts            # SHA-256・ファイル名・raw URL 生成/パース（純粋）
+│   │   │   │   ├── media-url.ts         # メディア URL の形式の振り分け（ホストで同期先を決める。純粋、#383）
 │   │   │   │   ├── validation.ts        # 形式ホワイトリスト・100MB上限（純粋）
 │   │   │   │   ├── lru.ts               # キャッシュ上限・LRU追い出し選定（純粋）
-│   │   │   │   ├── history.ts           # 挿入履歴の記録（純粋）
 │   │   │   │   ├── http.ts              # メディアリポFetchの低レベル副作用
 │   │   │   │   ├── insert-phase.ts      # 添付編成のフェーズ管理
 │   │   │   │   ├── library.ts           # 一覧アイテム→MediaAsset変換（純粋）
@@ -486,11 +491,12 @@ agasteer/
 
 - `api/github.ts`: GitHub API統合（ファイル保存、SHA取得、Git Tree API、1455行）。純粋層は `api/github/` 配下へ分離（Phase 1: paths/encoding/sha/rate-limit）。低レベル副作用ヘルパー（Contents API fetch/並列ワーカー/設定検証）は Phase 2 で `api/github/http.ts` へ純移動（非公開のまま github.ts が import）。Phase 3 では push/pull 内の完全純粋関数（メタデータ正規化・安定文字列化・push差分判定 `detectChanges`・pull後正規化を `api/github/metadata.ts`、pullパスの2階層折り畳みを `api/github/pull-map.ts`）を純移動し、pull/pullArchive・push の重複を解消。PR-2 では pull 側の tree→スケルトン構築ロジック（`ensureNotePath`／`buildLeafTargets`／`getLeafPriority`／`buildLeafFromTarget`）を `api/github/pull-map.ts` に集約し、pullFromGitHub と pullArchive の重複インラインコードを解消（noteMap の mutate は保存、uuid/Date.now は optional 注入でデフォルト現状維持、副作用オーケストレーションは github.ts に残置）。PR-3 では push 側の tree 構築の純粋部分（notes/leaves→Metadata 構築＋`__priority__` 復元の `buildPushMetadata`、preserve/gitkeep/leaf blob/archive を tree 配列に組む `buildTreeItems`）を `api/github/push-tree.ts` に純移動（home は normalize＋pushCount+1・archive は raw JSON・pushCount 0 の非対称、`__priority__` の updatedAt:0/order:0 ハードコード、既存 sha 再利用による content 再送省略を保存）。fetch オーケストレーション（tree truncated throw・rate-limit/error 分岐・空リポ初期化 PUT・差分後のアーカイブ保全と home metadata.json の append）は github.ts に残置。push/pull の副作用層は github.ts に残し、純粋関数を re-export して公開 API を維持。#326 の `POST /git/trees` の送信と 422 の1回再試行は副作用層 `api/github/create-tree.ts`、422 応答の分類は純粋層 `api/github/tree-error.ts`。**#377（#360 PR 5）で、fetch の実行と応答の解釈（URL・ヘッダー・`object.sha` などの GitHub 固有の形）は `api/remote/`（`SyncRemote`／`GithubRemote`）へ移した。github.ts は `SyncRemote` 経由の手順の組み立てと、段階ごとの E コード・i18n キーの割り当てだけを持つ（公開関数名・引数は不変）**
 - `api/hosting/`（#360 第1段階）: 同期・診断・メディア同期が個別に持っていた GitHub API の URL 組み立てと認証ヘッダを `HostingProvider` に集約。各メソッドは fetch を実行せず `{ url, init }` を返すリクエストビルダで、実行・タイムアウト・レート制限判定・ステータス分岐は呼び出し側に残る（GitHub の挙動は不変）。GitLab はこの層を使わない。
-- `api/remote/`（#360 PR 5・#377）: 同期の上の層が呼ぶ唯一の窓口 `SyncRemote` と GitHub 版 `GithubRemote`。リクエストの組み立て・fetch・応答の解釈（`object.sha`・`tree.sha`・`truncated`・レート制限ヘッダ）を閉じ込め、上の層には共通の型（コミット SHA・tree のエントリ・blob のバイト列・`RemoteFailure`）だけを返す。E コードの割り当ては上の層（`api/github.ts`・`github/pull-base.ts`）に残る。詳細は [sync/github-api.md](./sync/github-api.md)
+- `api/remote/`（#360 PR 5・#377）: 同期の上の層が呼ぶ唯一の窓口 `SyncRemote` と GitHub 版 `GithubRemote`。リクエストの組み立て・fetch・応答の解釈（`object.sha`・`tree.sha`・`truncated`・レート制限ヘッダ）を閉じ込め、上の層には共通の型（コミット SHA・tree のエントリ・blob のバイト列・`RemoteFailure`）だけを返す。E コードの割り当ては上の層（`api/github.ts`・`github/pull-base.ts`）に残る。メディアの通信も `SyncRemote.media`（`MediaRemote`。上の層は `createMediaRemote`）を通す（#383）。詳細は [sync/github-api.md](./sync/github-api.md)
 - `api/sync.ts`: Push/Pull処理の結果整形（`api/github.ts` のオーケストレーションをラップし、`PushResult`/`StaleCheckResult` 等アプリ向けの型に整える）
 - `api/sync-handlers.ts`: GitHub同期メッセージキーの i18n 変換（レート制限残り時間・変更件数・エラーコード付与）
 - `api/media.ts`: メディア同期層（#242）。別リポ `{owner}/{repo}-media` の lazy 作成・アップロード（pending キュー + online リトライ）・認証付き取得・LRU キャッシュ。`uploadMedia` は enqueue で即返し、実アップロードは背景の**グローバル直列チェーン**で流す（#247。同一リポへの並行 PUT が 409 になるのを直列化で回避。戻り値 `uploadDone: Promise<boolean>`。チェーン経路の fetch はタイムアウト付きで head-of-line blocking を防ぐ #252）。`resolveMedia` は fetch 成功後のキャッシュ書き込み完了を待たず即座に結果を返す fire-and-forget（#269。IDB ハングが読み取りパスを塞がないようにするため）。一方 `uploadPendingItem` のチェーン経路のキャッシュ書込みは現状通り await する。Push/Pull フロー・WorldType とは独立。純粋層は `api/media/` 配下（base64/naming/validation/lru/history/insert-phase/library/markdown/timeouts）
 - `api/media-library.ts`: メディアライブラリの一覧取得・削除（#250）。`api/media.ts` と同じ結果オブジェクト契約（throwしない・errorKindを返す）に従う sibling モジュール。`api/media.ts` に依存する一方向で、逆方向の依存はない
+- メディアの同期先への通信（#383）: `api/media.ts`・`api/media-library.ts` は pending キュー・キャッシュ・直列化・errorKind だけを持ち、通信は `api/remote/` の `MediaRemote`（`createMediaRemote`）を通す。GitHub のリクエストと応答の読み方は `api/remote/github-media.ts`・`github-media-history.ts`。メディア URL の解析は純粋層 `api/media/media-url.ts` の `parseMediaUrl`（URL のホストで同期先を決める）
 
 **メディアライブラリUI状態（`media/` — `api/media/` とは別物）:**
 

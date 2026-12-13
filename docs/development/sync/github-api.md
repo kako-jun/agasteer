@@ -26,7 +26,8 @@ Personal Access Tokenによるベーシック認証。`Authorization: Bearer {to
 - **応答の正規化**: GitHub の応答の形（`object.sha`・`tree.sha`・`truncated`・`X-RateLimit-*`）は `GithubRemote` の中だけで読みます。失敗は `RemoteFailure`（`http`＝ステータス＋レート制限と判定できたときだけ `rateLimitInfo`／`truncated`／`malformed`＝本文が壊れている／`treeMissing`）に正規化して返します。422（非 fast-forward）の判別（#396 の `isNotFastForwardBody`）も `GithubRemote` の中に残し、共通の結果には `raced` として出ます。
 - **E コードと i18n キー**は `SyncRemote` では決めません。`api/github.ts`・`github/pull-base.ts` が「段階（repo / ref / commit / tree / blob）× 失敗の種類」から、従来と同じコードを選びます（同じ段階では同じ番号）。
 - **`readTree` の `purpose`**: tree を何のために読むか（`pull`・`push`・`compare`）。GitHub は目的ごとに手順が 3 通りあり（Pull は commit SHA で tree を直接読み、404/409 のときだけコミットを読んで空 tree か確かめる。Push はコミット → tree で、空 tree は読まない。競合比較はコミット → tree で、空 tree も読む）、リクエストの順序を変えないために `GithubRemote` の中で使い分けます。空リポジトリの初期化（`initEmptyRepo`）で得た tree SHA も `GithubRemote` が内部で覚え、続く Push の `readTree` がコミットを読み直さずに使います。tree SHA を持たない GitLab は `purpose` を使いません。
-- **import 制限**: リクエストを組み立てる低水準（`api/hosting/`）と tree 作成の再送（`api/github/create-tree.ts`）を import してよいのは、`api/remote/` とメディアの 3 ファイル（`media.ts`・`media-library.ts`・`media/history.ts`。PR 11 で移し替え）だけです。ESLint はこのリポに無いので、`api/remote/import-boundary.test.ts` が静的に検査します。
+- **import 制限**: リクエストを組み立てる低水準（`api/hosting/`）と tree 作成の再送（`api/github/create-tree.ts`）を import してよいのは、`api/remote/` だけです。ESLint はこのリポに無いので、`api/remote/import-boundary.test.ts` が静的に検査します。
+- **メディア**（#383 PR 11a）: メディアの通信も `SyncRemote.media`（`MediaRemote`。型は `api/remote/media-types.ts`）を通します。上の層（`api/media.ts`・`api/media-library.ts`）は pending キュー・キャッシュ・直列化・errorKind だけを持ち、窓口の `createMediaRemote`（`api/remote/media-remote.ts`）から操作を取ります。メディア URL は、URL のホストで同期先を決める（`api/media/media-url.ts` の `parseMediaUrl`）ので、URL から始まる操作はその同期先を窓口に渡します。GitHub の手順（リポの確保・存在確認・PUT・DELETE・一覧・取得）は `github-media.ts`、履歴の畳み込みは `github-media-history.ts` で、移す前と同じリクエストを同じ順に送ります。上の層は `api/hosting/`・`api/github/`・`api/remote/` の実装ファイルを import しません（同じ静的検査）。
 - 旧実装の単一ファイル保存（`saveToGitHub`・`fetchCurrentSha`）は GitHub 専用の操作（`GithubRemote.putFile` / `getFileSha`）を直接使い、`SyncRemote` には含めません。
 
 ### ホスティング層（リクエストの組み立て）
@@ -162,7 +163,7 @@ archive の metadata の読み取りに失敗した場合、アーカイブが�
 
 **再 Push が捨てられる場合:** 競合後の再 Push はロック解除の後に呼ぶため、その間に利用者が Pull などを始めると `canSync` で黙って捨てられる。データは dirty のまま手元に残り、次の Push で送られる。
 
-**force が不要な理由:** Push は毎回、送る直前に ref を `no-store` で読み直して**その時点の HEAD を親にする**ので、外部で履歴を書き換えたあとでも、利用者が衝突ダイアログで「Push」（手元で上書き）を選んだときでも、通常は fast-forward になる（上書きの意図は tree の中身で決まり、ref の force とは関係ない）。空リポの初期化と `.gitkeep` の commit を親にする経路も同じ。force が残るのは `media/history.ts` の履歴の畳み込み（別経路・別仕様）だけ。
+**force が不要な理由:** Push は毎回、送る直前に ref を `no-store` で読み直して**その時点の HEAD を親にする**ので、外部で履歴を書き換えたあとでも、利用者が衝突ダイアログで「Push」（手元で上書き）を選んだときでも、通常は fast-forward になる（上書きの意図は tree の中身で決まり、ref の force とは関係ない）。空リポの初期化と `.gitkeep` の commit を親にする経路も同じ。force が残るのは `api/remote/github-media-history.ts` の履歴の畳み込み（メディア。別経路・別仕様）だけ。
 
 **保護ブランチ:** force push を禁止しているブランチでは、以前の `force: true` は拒否されて失敗していた。fast-forward のみになったので、その設定のリポでも通る。
 
