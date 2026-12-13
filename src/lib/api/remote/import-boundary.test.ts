@@ -165,3 +165,52 @@ describe('同期先の低水準の部品は api/remote/ の外から import し�
     expect(hits).toEqual([])
   })
 })
+
+describe('メディアの本体（media/config・upload・fetch-cache）の import の向き（#417）', () => {
+  const files = walk(SRC)
+  const ENTRY = 'lib/api/media'
+  const CONFIG = 'lib/api/media/config'
+  const UPLOAD = 'lib/api/media/upload'
+  const FETCH_CACHE = 'lib/api/media/fetch-cache'
+  const BODIES = [CONFIG, UPLOAD, FETCH_CACHE]
+  const targetsOf = (rel: string) => importTargets(join(SRC, rel))
+
+  it('import 先の正規化が効いている（入口から config・upload・fetch-cache を拾えている）', () => {
+    // 下の検査が空振りしていないことを先に確かめる
+    const fromEntry = targetsOf('lib/api/media.ts')
+    expect(fromEntry).toContain(CONFIG)
+    expect(fromEntry).toContain(UPLOAD)
+    expect(fromEntry).toContain(FETCH_CACHE)
+  })
+
+  it('本体を import するのは、入口 media.ts と本体どうし（upload・fetch-cache）だけ', () => {
+    // 外は入口 `api/media` から読む。本体を直接読むと、入口で公開を絞った意味がなくなる
+    const allowed = ['lib/api/media.ts', 'lib/api/media/upload.ts', 'lib/api/media/fetch-cache.ts']
+    const violations: string[] = []
+    for (const file of files) {
+      const rel = toRel(file)
+      if (allowed.includes(rel)) continue
+      for (const target of importTargets(file)) {
+        if (BODIES.includes(target)) violations.push(`${rel} -> ${target}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('config は upload・fetch-cache・入口を import しない（結果の型と判定だけの土台）', () => {
+    const bad = targetsOf('lib/api/media/config.ts').filter((t) =>
+      [UPLOAD, FETCH_CACHE, ENTRY].includes(t)
+    )
+    expect(bad).toEqual([])
+  })
+
+  it('fetch-cache は upload・入口を import しない（upload → fetch-cache の一方向）', () => {
+    const bad = targetsOf('lib/api/media/fetch-cache.ts').filter((t) => [UPLOAD, ENTRY].includes(t))
+    expect(bad).toEqual([])
+  })
+
+  it('upload は入口を import しない（入口 → 本体の一方向）', () => {
+    const bad = targetsOf('lib/api/media/upload.ts').filter((t) => t === ENTRY)
+    expect(bad).toEqual([])
+  })
+})
