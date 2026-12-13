@@ -192,7 +192,7 @@ describe('provider 経由の呼び出しが従来と同じ fetch 引数になる
     vi.stubGlobal('fetch', fetchMock)
     const { recordRefVerification } = await import('../../diagnostics/ref-verify')
 
-    await recordRefVerification('o/r', 'tok', 'main', 'abc')
+    await recordRefVerification({ repoName: 'o/r', token: 'tok' }, 'main', 'abc')
 
     expect(fetchMock.mock.calls).toEqual([
       [`${API}/repos/o/r/git/ref/heads/main`, { headers: AUTH, cache: 'no-store' }],
