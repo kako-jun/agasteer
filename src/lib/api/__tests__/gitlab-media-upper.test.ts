@@ -512,3 +512,81 @@ describe('設定は GitLab、保留の URL は GitHub（retryPendingUploads）',
     }
   })
 })
+
+// ============================================
+// 同期先の判定を本物の getSyncTarget で（#384。PR 12a から gitlab.com を認識する）
+// ============================================
+
+describe('本物の getSyncTarget で、上の層を通す（#384）', () => {
+  it('GitLab の URL を保存した設定でアップロードすると、URL は {プロジェクト}-media の raw の形', async () => {
+    const notes = new FakeRemote({ now: NOW, tokens: ['glpat-y'] })
+    notes.initialCommit(
+      notes.defaultBranch,
+      [{ path: 'README.md', content: new TextEncoder().encode('# notes\n') }],
+      'Initial commit'
+    )
+    const mediaRemote = new FakeRemote({ now: NOW, tokens: ['glpat-y'] })
+    mediaRemote.initialCommit(
+      mediaRemote.defaultBranch,
+      [{ path: 'README.md', content: new TextEncoder().encode('# media\n') }],
+      'Initial commit'
+    )
+    const wire = createGitLabWire({ remote: notes, project: 'g/p', media: { remote: mediaRemote } })
+    vi.stubGlobal('fetch', wire.fetch)
+    const media = await import('../media')
+    const settings = makeSettings({
+      token: 'ghp-x',
+      gitlabToken: 'glpat-y',
+      repoName: 'https://gitlab.com/g/p',
+    })
+    const res = await media.uploadMedia(makeFile('a.png', BYTES), settings)
+    if (!res.ok) throw new Error(`unexpected: ${JSON.stringify(res)}`)
+    expect(res.url).toMatch(
+      /^https:\/\/gitlab\.com\/g\/p-media\/-\/raw\/main\/\d{8}-[0-9a-f]{8}-a\.png$/
+    )
+    expect(await res.uploadDone).toBe(true)
+    for (const c of wire.calls) {
+      expect(c.url.startsWith(`${GL_API}/`)).toBe(true)
+      expect(c.headers['private-token']).toBe('glpat-y')
+      expect(c.headers.authorization).toBeUndefined()
+    }
+  })
+
+  it('リポジトリ欄が未入力でも、GitHub のトークンがあれば GitHub のメディアを Bearer で表示する', async () => {
+    stubFetch(() => new Response(BYTES.slice(), { status: 200 }))
+    const media = await import('../media')
+    const settings = makeSettings({ token: 'ghp-x', repoName: '' })
+    const res = await media.fetchMedia(GITHUB_URL, settings)
+    expect(res.ok).toBe(true)
+    expect(calls.length).toBeGreaterThan(0)
+    for (const c of calls) {
+      expect(new URL(c.url).host).toBe('api.github.com')
+      expect(c.headers.authorization).toBe('Bearer ghp-x')
+    }
+  })
+
+  it('リポジトリ欄が未入力でも、GitHub のトークンがあれば GitHub の保留を上げる', async () => {
+    const github = {
+      provider: 'github',
+      repoPath: 'owner/repo-media',
+      buildUrl: vi.fn((name: string) => buildRawMediaUrl('owner/repo-media', name)),
+      ensureRepo: vi.fn(async () => ({ kind: 'ok' as const })),
+      exists: vi.fn(async () => ({ kind: 'absent' as const })),
+      upload: vi.fn(async () => ({ kind: 'ok' as const, mutation: null })),
+      remove: vi.fn(),
+      list: vi.fn(),
+      fetchFile: vi.fn(),
+      collapseHistory: vi.fn(async () => 'collapsed' as const),
+    }
+    const createMediaRemote = vi.fn(() => github)
+    vi.doMock('../remote/media-remote', () => ({ createMediaRemote }))
+    seedPending(FILE, GITHUB_URL)
+    const media = await import('../media')
+    const settings = makeSettings({ token: 'ghp-x', repoName: '' })
+    expect(await media.retryPendingUploads(settings)).toEqual({ attempted: 1, uploaded: 1 })
+    expect(createMediaRemote).toHaveBeenCalledWith(settings, 'github')
+    expect(github.upload).toHaveBeenCalledTimes(1)
+    expect(mediaStore.pending.size).toBe(0)
+    expect(fetchFn).not.toHaveBeenCalled()
+  })
+})

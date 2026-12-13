@@ -515,3 +515,54 @@ describe('pending の URL を解析できない', () => {
     expect(fetchFn).not.toHaveBeenCalled()
   })
 })
+
+// ============================================
+// GitHub と GitLab の保留が混ざる（#384）
+// ============================================
+
+describe('GitHub と GitLab の保留が混ざる（URL の同期先のトークンがあるものだけ上げる。#384）', () => {
+  const GITLAB_FILE = '20260709-ef567890-y.png'
+  const GITLAB_RAW_URL = `https://gitlab.com/g/p-media/-/raw/main/${GITLAB_FILE}`
+
+  /** 同期先ごとに別の偽の窓口を返す */
+  async function loadWithRemotes() {
+    const github = makeFakeRemote()
+    const gitlab = makeFakeRemote({ provider: 'gitlab', repoPath: 'g/p-media' } as never)
+    const createMediaRemote = vi.fn(
+      (_s: unknown, provider?: string) =>
+        (provider === 'gitlab' ? gitlab : github) as unknown as MediaRemote
+    )
+    vi.doMock('../remote/media-remote', () => ({ createMediaRemote }))
+    const media = await import('../media')
+    return { media, github, gitlab, createMediaRemote }
+  }
+  const usedProviders = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.map((c) => c[1])
+
+  it('GitHub のトークンだけ: GitHub の保留は上がり、GitLab の保留は残る（GitLab の窓口・通信は使わない）', async () => {
+    const { media, github, gitlab, createMediaRemote } = await loadWithRemotes()
+    seedPending(FILE_NAME, RAW_URL, 1)
+    seedPending(GITLAB_FILE, GITLAB_RAW_URL, 2)
+    const settings = makeSettings({ token: 'ghp-x', gitlabToken: '' })
+    expect(await media.retryPendingUploads(settings)).toEqual({ attempted: 2, uploaded: 1 })
+    expect(github.upload).toHaveBeenCalledTimes(1)
+    expect(gitlab.upload).not.toHaveBeenCalled()
+    expect(gitlab.ensureRepo).not.toHaveBeenCalled()
+    expect(usedProviders(createMediaRemote)).not.toContain('gitlab')
+    expect([...mediaStore.pending.keys()]).toEqual([GITLAB_FILE])
+    expect(fetchFn).not.toHaveBeenCalled()
+  })
+
+  it('GitLab のトークンだけ: GitLab の保留は上がり、GitHub の保留は残る（GitHub の窓口・通信は使わない）', async () => {
+    const { media, github, gitlab, createMediaRemote } = await loadWithRemotes()
+    seedPending(FILE_NAME, RAW_URL, 1)
+    seedPending(GITLAB_FILE, GITLAB_RAW_URL, 2)
+    const settings = makeSettings({ token: '', gitlabToken: 'glpat-y' })
+    expect(await media.retryPendingUploads(settings)).toEqual({ attempted: 2, uploaded: 1 })
+    expect(gitlab.upload).toHaveBeenCalledTimes(1)
+    expect(github.upload).not.toHaveBeenCalled()
+    expect(github.ensureRepo).not.toHaveBeenCalled()
+    expect(usedProviders(createMediaRemote)).not.toContain('github')
+    expect([...mediaStore.pending.keys()]).toEqual([FILE_NAME])
+    expect(fetchFn).not.toHaveBeenCalled()
+  })
+})
