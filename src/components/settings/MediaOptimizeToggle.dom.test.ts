@@ -115,3 +115,33 @@ describe('MediaOptimizeToggle の GitLab の一言', () => {
     expect(mediaLibrary.readMediaRepositorySize).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('MediaOptimizeToggle の容量の境目', () => {
+  it('容量が 0 なら「0 B」の数字つき（null と取り違えて数字なしにしない）', async () => {
+    state.provider = 'gitlab'
+    state.size = async () => 0
+    render()
+    await flush()
+    expect(note()).toBe('settings.gitlab.mediaHistoryNote{size=0 B}')
+  })
+
+  it('読み終わる前に閉じたら書き込まず、エラーも出さない', async () => {
+    state.provider = 'gitlab'
+    let resolveSize!: (size: number | null) => void
+    state.size = () =>
+      new Promise<number | null>((resolve) => {
+        resolveSize = resolve
+      })
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render()
+    await flush()
+    expect(note()).toBe('settings.gitlab.mediaHistoryNoteNoSize')
+    unmount(comp!)
+    comp = null
+    resolveSize(5 * 1024)
+    await flush()
+    expect(target.querySelector('.media-history-note')).toBeNull()
+    expect(errorSpy).not.toHaveBeenCalled()
+    errorSpy.mockRestore()
+  })
+})

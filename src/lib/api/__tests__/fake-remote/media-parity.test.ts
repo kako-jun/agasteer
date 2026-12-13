@@ -293,6 +293,20 @@ describe('GitLab 形式だけの通信', () => {
     expect(await h.files.ensureRepo(h.repoPath)).toEqual({ kind: 'ok' })
   })
 
+  it('確保: 並行の 2 本（2 本目の作成は 400 has already been taken）は両方 ok で、作成は 1 回', async () => {
+    const h = await gitlabHarness()
+    const results = await Promise.all([
+      h.files.ensureRepo(h.repoPath),
+      h.files.ensureRepo(h.repoPath),
+    ])
+    expect(results).toEqual([{ kind: 'ok' }, { kind: 'ok' }])
+    expect(h.media.exists()).toBe(true)
+    // 2 本とも POST まで進み、2 本目は 400 を受けて確かめ直しで回収する（リポは 1 つ・README の初期コミットも 1 つ）
+    const creates = h.calls.filter((c) => c.method === 'POST' && c.url.endsWith('/projects'))
+    expect(creates.map((c) => c.status)).toEqual([201, 400])
+    expect(h.media.fileText('README.md')).not.toBeNull()
+  })
+
   it('確保: 作成が失敗し、確かめ直しでも無ければ、作成の失敗のステータス', async () => {
     const h = await gitlabHarness()
     h.media.failNext('createRepo', 403)

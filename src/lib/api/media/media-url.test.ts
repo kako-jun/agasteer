@@ -42,6 +42,23 @@ describe('GitLab の形式の組み立てと読み取り', () => {
     expect(parseMediaUrl(url)).toBeNull()
   })
 
+  it.each([
+    ['大文字のホスト', `https://GitLab.com/g/p-media/-/raw/main/${FILE}`],
+    ['既定のポートの明示', `https://gitlab.com:443/g/p-media/-/raw/main/${FILE}`],
+    ['userinfo', `https://u@gitlab.com/g/p-media/-/raw/main/${FILE}`],
+    ['userinfo（パスワードつき）', `https://u:p@gitlab.com/g/p-media/-/raw/main/${FILE}`],
+    ['末尾の改行', `https://gitlab.com/g/p-media/-/raw/main/${FILE}\n`],
+    ['末尾の空白', `https://gitlab.com/g/p-media/-/raw/main/${FILE} `],
+    ['先頭の空白', ` https://gitlab.com/g/p-media/-/raw/main/${FILE}`],
+    ['... のファイル名', 'https://gitlab.com/g/p-media/-/raw/main/...'],
+    ['... の段', `https://gitlab.com/g/.../p-media/-/raw/main/${FILE}`],
+    ['-media だけの段', `https://gitlab.com/g/-media/-/raw/main/${FILE}`],
+    ['%2e%2e の段', `https://gitlab.com/g/%2e%2e/p-media/-/raw/main/${FILE}`],
+  ])('書き方の揺れ・パスの移動: %s は受けない', (_label, url) => {
+    expect(GITLAB_MEDIA_URL_FORMAT.parse(url)).toBeNull()
+    expect(parseMediaUrl(url)).toBeNull()
+  })
+
   it('GitHub の URL は GitHub の形式だけが受け、GitLab の URL は GitLab の形式だけが受ける', () => {
     const github = buildRawMediaUrl('owner/repo-media', FILE)
     const gitlab = GITLAB_MEDIA_URL_FORMAT.build('g/p-media', FILE)
@@ -75,5 +92,22 @@ describe('孤児検出のスキャン（GitLab の形式）', () => {
       `https://gitlab.com/g/p/-/raw/main/${FILE} https://gitlab.com/g/-/p-media/-/raw/main/${FILE}`,
     ])
     expect([...refs].sort()).toEqual([github, gitlab].sort())
+  })
+})
+
+describe('孤児検出のスキャンの性能（悪意ある本文で固まらない）', () => {
+  const LIMIT_MS = 500
+
+  it.each([
+    ['-media の無い段が続く', 'https://gitlab.com/' + 'a/'.repeat(50_000)],
+    ['-media の無い URL の繰り返し', ('https://gitlab.com/a/a/a/a/' + ' ').repeat(4_000)],
+    ['- の多い長い段', 'https://gitlab.com/g/' + 'a-'.repeat(50_000)],
+    ['/-/raw/main/ の手前で切れる', 'https://gitlab.com/a/b-media/-/raw/mai '.repeat(3_000)],
+  ])('%s（約 100KB）を数百 ms 以内に読み終える', (_label, body) => {
+    expect(body.length).toBeGreaterThan(90_000)
+    const started = performance.now()
+    const refs = collectMediaReferenceUrls([body])
+    expect(performance.now() - started).toBeLessThan(LIMIT_MS)
+    expect(refs.size).toBe(0)
   })
 })
