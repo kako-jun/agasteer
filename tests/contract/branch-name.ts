@@ -27,7 +27,21 @@ export function isStaleContractBranch(
   now: number,
   maxAgeMs = 24 * 60 * 60 * 1000
 ): boolean {
-  if (name === defaultBranch || !name.startsWith('contract-')) return false
+  if (name === defaultBranch || !isContractBranchName(name)) return false
   const at = branchCreatedAt(name)
   return at !== null && now - at > maxAgeMs
+}
+
+/** 契約用ブランチの名前か（`contract-` で始まる）。壊す操作（削除・保護の解除・全ファイル削除）の前に見る */
+export function isContractBranchName(name: string): boolean {
+  return name.startsWith('contract-')
+}
+
+/** 契約用ブランチの名前でなければ投げる（通信の前に止める） */
+export function assertContractBranchName(name: string, what: string): void {
+  if (!isContractBranchName(name)) {
+    throw new Error(
+      `${what}: ブランチ ${name} は契約用（contract- で始まる）ではないので触りません`
+    )
+  }
 }

@@ -34,7 +34,8 @@ export interface ContractHost {
   getBranchHead(branch: string): Promise<string | null>
   createBranchFromDefault(name: string): Promise<void>
   /**
-   * GitLab: ブランチを保護し、本番の既定ブランチと同じ条件（force push 不可）になったことを確かめる。
+   * GitLab: ブランチを保護し、本番の既定ブランチと同じ条件（push・merge は Maintainers、force push 不可）に
+   * なったことを確かめる。
    * GitHub: 何もしない（GitHub の Push は保護の有無で手順が変わらない）
    */
   protectBranch(name: string): Promise<void>
@@ -116,9 +117,9 @@ function gitlabHost(): ContractHost {
     createBranchFromDefault: (b) => gl.createBranchFromDefault(t, b),
     protectBranch: async (b) => {
       await gl.protectBranch(t, b)
-      const p = await gl.getBranchProtection(t, b)
-      if (!p) throw new Error(`ブランチ ${b} の保護が効いていません`)
-      if (p.allowForcePush) throw new Error(`ブランチ ${b} の保護が force push を許しています`)
+      // 読み直して、本番の既定ブランチと同じ条件（push・merge は Maintainers、force push は不可）か確かめる
+      const problem = gl.protectionProblem(await gl.getBranchProtection(t, b))
+      if (problem) throw new Error(`ブランチ ${b}: ${problem}`)
     },
     cleanupBranch: (b) => gl.unprotectAndDeleteBranch(t, b),
     sweepStaleBranches: () => gl.sweepStaleContractBranches(t),

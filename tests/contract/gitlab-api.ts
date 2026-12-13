@@ -7,7 +7,8 @@
  * - 応答の形は公式ドキュメントと PR 1 のプローブ（gitlab-probe-results.md）に合わせた。保護ブランチ API・
  *   ブランチの検索（`search=^contract-`）・全ファイル削除のコミットは、まだ実機で流していない
  */
-import { isStaleContractBranch } from './branch-name'
+import { nextLink, isGitLabApiUrl } from '../../src/lib/api/remote/gitlab-url'
+import { assertContractBranchName, isStaleContractBranch } from './branch-name'
 
 const API = 'https://gitlab.com/api/v4'
 
@@ -95,40 +96,93 @@ export async function protectBranch(t: GitlabTarget, name: string): Promise<void
   if (!res.ok) throw new Error(`ブランチ ${name} を保護できません（HTTP ${res.status}）`)
 }
 
-/** ブランチの保護の設定（無ければ null）。`allow_force_push` を見て、保護が本番と同じ条件かを確かめる */
+export interface BranchProtection {
+  allowForcePush: boolean
+  /** `push_access_levels` の各 `access_level` */
+  pushAccessLevels: number[]
+  /** `merge_access_levels` の各 `access_level` */
+  mergeAccessLevels: number[]
+}
+
+/** ブランチの保護の設定（無ければ null）。保護が本番と同じ条件かは `protectionProblem` で見る */
 export async function getBranchProtection(
   t: GitlabTarget,
   name: string
-): Promise<{ allowForcePush: boolean } | null> {
+): Promise<BranchProtection | null> {
   const res = await call(t, 'GET', `/protected_branches/${enc(name)}`)
   if (res.status === 404) return null
   if (!res.ok) throw new Error(`ブランチ ${name} の保護を読めません（HTTP ${res.status}）`)
-  const json = (await res.json()) as { allow_force_push?: boolean }
-  return { allowForcePush: json.allow_force_push === true }
+  const json = (await res.json()) as {
+    allow_force_push?: boolean
+    push_access_levels?: { access_level?: unknown }[]
+    merge_access_levels?: { access_level?: unknown }[]
+  }
+  const levels = (xs: { access_level?: unknown }[] | undefined) =>
+    (xs ?? []).map((x) => (typeof x.access_level === 'number' ? x.access_level : NaN))
+  return {
+    allowForcePush: json.allow_force_push === true,
+    pushAccessLevels: levels(json.push_access_levels),
+    mergeAccessLevels: levels(json.merge_access_levels),
+  }
 }
 
-/** 保護を外す（既に無くてもよい） */
+/** Maintainers（GitLab の access_level 40） */
+const MAINTAINER = 40
+
+/**
+ * 保護が本番の既定ブランチと同じ条件（push・merge は Maintainers だけ、force push は不可）でなければ、その理由。
+ * 同じなら null。保護が無ければ（null）それも理由になる
+ */
+export function protectionProblem(p: BranchProtection | null): string | null {
+  if (!p) return '保護が効いていません'
+  if (p.allowForcePush) return '保護が force push を許しています'
+  const onlyMaintainers = (xs: number[]) => xs.length > 0 && xs.every((x) => x === MAINTAINER)
+  if (!onlyMaintainers(p.pushAccessLevels)) return 'push が Maintainers（40）だけになっていません'
+  if (!onlyMaintainers(p.mergeAccessLevels)) return 'merge が Maintainers（40）だけになっていません'
+  return null
+}
+
+/** 保護を外す（既に無くてもよい）。`contract-` で始まらない名前は、通信の前に投げて拒む */
 export async function unprotectBranch(t: GitlabTarget, name: string): Promise<void> {
+  assertContractBranchName(name, 'ブランチの保護の解除')
   const res = await call(t, 'DELETE', `/protected_branches/${enc(name)}`)
   if (!res.ok && res.status !== 404) {
     throw new Error(`ブランチ ${name} の保護を外せません（HTTP ${res.status}）`)
   }
 }
 
-/** ブランチを消す（既に無くてもよい）。保護されたブランチは消せないので、先に保護を外す */
+/**
+ * ブランチを消す（既に無くてもよい）。保護されたブランチは消せないので、先に保護を外す。
+ * `contract-` で始まらない名前は、通信の前に投げて拒む
+ */
 export async function deleteBranch(t: GitlabTarget, name: string): Promise<void> {
+  assertContractBranchName(name, 'ブランチの削除')
   const res = await call(t, 'DELETE', `/repository/branches/${enc(name)}`)
   if (!res.ok && res.status !== 404) {
     throw new Error(`ブランチ ${name} を消せません（HTTP ${res.status}）`)
   }
 }
 
-/** 保護を外してから消す（後始末。どちらかが失敗しても、もう片方は試す） */
+/**
+ * 保護を外してから消す（後始末。保護を外すのに失敗しても、消すのは試す）。
+ * 失敗はどちらも伝える（両方失敗したら、両方の理由を 1 つのエラーにまとめる）
+ */
 export async function unprotectAndDeleteBranch(t: GitlabTarget, name: string): Promise<void> {
+  const errors: unknown[] = []
   try {
     await unprotectBranch(t, name)
-  } finally {
+  } catch (e) {
+    errors.push(e)
+  }
+  try {
     await deleteBranch(t, name)
+  } catch (e) {
+    errors.push(e)
+  }
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) {
+    const text = errors.map((e) => (e instanceof Error ? e.message : String(e))).join(' / ')
+    throw new AggregateError(errors, `ブランチ ${name} の後始末に失敗しました: ${text}`)
   }
 }
 
@@ -176,17 +230,22 @@ async function listFiles(t: GitlabTarget, ref: string): Promise<string[]> {
     if (!res.ok) throw new Error(`ツリーを読めません（HTTP ${res.status}）`)
     const items = (await res.json()) as { path: string; type: string }[]
     paths.push(...items.filter((i) => i.type === 'blob').map((i) => i.path))
-    const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') ?? '')
-    url = next && next[1].startsWith(`${API}/`) ? next[1] : null
+    // 次のページはアプリと同じ判定で読む（GitLab の API の外は追わない＝トークンを別ホストへ送らない）
+    const next = nextLink(res)
+    url = next && isGitLabApiUrl(next) ? next : null
   }
   return paths
 }
 
 /**
  * 使い捨てブランチの全ファイルを消すコミットを作る（T78 の前提づくり。アプリの経路ではない）。
- * 作ったコミットの SHA を返す
+ * 作ったコミットの SHA を返す。`contract-` で始まらない名前と既定ブランチは、書き込みの前に投げて拒む
  */
 export async function deleteAllFiles(t: GitlabTarget, branch: string): Promise<string> {
+  assertContractBranchName(branch, '全ファイルの削除')
+  if (branch === (await getDefaultBranch(t))) {
+    throw new Error(`全ファイルの削除: ${branch} は既定ブランチなので触りません`)
+  }
   const files = await listFiles(t, branch)
   if (files.length === 0) throw new Error('消すファイルがありません')
   const res = await call(t, 'POST', '/repository/commits', {

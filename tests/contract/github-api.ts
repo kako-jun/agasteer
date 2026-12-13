@@ -3,7 +3,7 @@
  * アプリの経路（src/lib/api/github.ts）は使わない（テスト対象と準備を分けるため）。
  * ここに書くのは、ブランチの作成・削除と、テストの前提を作る操作（全ファイルの削除）だけ。
  */
-import { isStaleContractBranch } from './branch-name'
+import { assertContractBranchName, isStaleContractBranch } from './branch-name'
 
 const API = 'https://api.github.com'
 
@@ -70,8 +70,9 @@ export async function createBranchFromDefault(
   if (!res.ok) throw new Error(`ブランチ ${name} を作れません（HTTP ${res.status}）`)
 }
 
-/** 使い捨てブランチを消す（既に無くてもよい） */
+/** 使い捨てブランチを消す（既に無くてもよい）。`contract-` で始まらない名前は、通信の前に投げて拒む */
 export async function deleteBranch(token: string, repo: string, name: string): Promise<void> {
+  assertContractBranchName(name, 'ブランチの削除')
   const res = await call(token, 'DELETE', `/repos/${repo}/git/refs/heads/${name}`)
   if (!res.ok && res.status !== 404 && res.status !== 422) {
     throw new Error(`ブランチ ${name} を消せません（HTTP ${res.status}）`)
@@ -112,9 +113,13 @@ export async function sweepStaleContractBranches(
 /**
  * 使い捨てブランチの全ファイルを消すコミットを作り、ブランチをそこへ進める（T78 の前提づくり。アプリの経路ではない）。
  * 今の tree の blob を全部 `sha: null`（削除）にした tree を作る。空の tree を作れるかは実機で未確認（#385）。
- * 作ったコミットの SHA を返す
+ * 作ったコミットの SHA を返す。`contract-` で始まらない名前と既定ブランチは、書き込みの前に投げて拒む
  */
 export async function deleteAllFiles(token: string, repo: string, branch: string): Promise<string> {
+  assertContractBranchName(branch, '全ファイルの削除')
+  if (branch === (await getDefaultBranch(token, repo))) {
+    throw new Error(`全ファイルの削除: ${branch} は既定ブランチなので触りません`)
+  }
   const head = await getBranchHead(token, repo, branch)
   if (!head) throw new Error(`ブランチ ${branch} がありません`)
   const commitRes = await call(token, 'GET', `/repos/${repo}/git/commits/${head}`)
