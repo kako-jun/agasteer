@@ -5,7 +5,7 @@
  * GitLab 形式（`GitLabWire`＋`GitLabRemote`）を載せ、同じシナリオを `describe.each` で流して、
  * 読み取り系の結果が同期先に依らず同じ形になることを固定する。形式ごとに違う点（空のリポジトリの判定の根拠、
  * ブランチ 404 の意味、ページ分割）は、後半の形式別のブロックで固定する。
- * 対象は読み取りだけ（Push は `push-parity.test.ts`・`push-gitlab.test.ts`（PR 9）。上の層をまたぐ 2 端末のシナリオは、GitLab が画面から認識される PR 12 以降）。
+ * 対象は読み取りだけ（本文のまとめ取り `openBlobBatch`（PR 10）を含む。Push は `push-parity.test.ts`・`push-gitlab.test.ts`（PR 9）。上の層をまたぐ 2 端末のシナリオは、GitLab が画面から認識される PR 12 以降）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeRemote } from './fake-remote'
@@ -149,6 +149,23 @@ describe.each(['github', 'gitlab'] as const)('読み取りのパリティ（%s �
       text: 'v2',
     })
   })
+
+  it.each([3, 31])(
+    'openBlobBatch: %i 件の本文を、そのコミットの中身で返す（テキスト・バイト列。#382）',
+    async (n) => {
+      const files: Record<string, string> = {}
+      for (let i = 0; i < n; i++) files[`.agasteer/notes/N/l${i}.md`] = `本文 ${i}\r\n`
+      const [c1] = env.fake.seed([files])
+      env.fake.seed([{ ...files, '.agasteer/notes/N/l0.md': 'changed' }])
+      const list = [...env.fake.files(c1)].map(([path, f]) => ({ path, sha: f.sha }))
+      const batch = await env.remote.openBlobBatch({ commitSha: c1, scope: 'notes', files: list })
+      for (const f of list) {
+        expect(await batch.readText(f)).toEqual({ kind: 'ok', text: files[f.path] })
+        const bytes = await batch.readBytes(f)
+        expect(bytes.kind === 'ok' && [...bytes.bytes]).toEqual([...env.fake.getBlob(f.sha)])
+      }
+    }
+  )
 
   it('readFileAtHead: 先端の本文 / 無いファイルは 404', async () => {
     env.fake.seed([FILES])

@@ -11,8 +11,11 @@ import type { RemoteFailure, RemoteRequestOptions } from './types'
 
 export const GITLAB_API = 'https://gitlab.com/api/v4'
 
-/** 429 のときの待ち秒数（`Retry-After` はブラウザから読めない。C5） */
-const RATE_LIMIT_WAIT_SECONDS = 60
+/**
+ * 429 のときの待ち秒数（`Retry-After` はブラウザから読めない。C5）。レート制限のエラーの「約 60 秒」と、
+ * 本文の取得で 1 回だけ待つ時間（`gitlab-bulk.ts`。#382）の両方に使う。PR 13 の実測で見直す
+ */
+export const GITLAB_RATE_LIMIT_WAIT_SECONDS = 60
 
 /** 1 つのプロジェクトへのリクエストに要るもの */
 export interface GitLabClient {
@@ -40,7 +43,7 @@ export async function gitlabFailure(res: Response): Promise<RemoteFailure> {
   if (res.status === 429) {
     const rateLimitInfo: RateLimitInfo = {
       isRateLimited: true,
-      remainingSeconds: RATE_LIMIT_WAIT_SECONDS,
+      remainingSeconds: GITLAB_RATE_LIMIT_WAIT_SECONDS,
     }
     return { kind: 'http', httpStatus: 429, rateLimitInfo }
   }

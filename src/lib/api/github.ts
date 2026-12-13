@@ -865,6 +865,16 @@ export async function pullFromGitHub(
       options?.onPriorityComplete?.()
     }
 
+    // 本文を読む窓口（#382）。GitHub は通信せず、今の 1 件ずつの取得をそのまま呼ぶ。GitLab は取る本文が
+    // 多ければまとめ取り（アーカイブ）を 1 回読み、429 は 1 回だけ待つ。キャッシュで省くものは数えない
+    const batch = await remote.openBlobBatch({
+      commitSha: pullCommitSha,
+      scope: 'notes',
+      files: sortedTargets
+        .filter((t) => !options?.cachedLeaves?.get(t.entry.sha)?.content)
+        .map((t) => ({ path: t.entry.path, sha: t.entry.sha })),
+    })
+
     // リーフを並列取得（コールバック付き）
     // 失敗したリーフのパスを追跡
     const failedLeafPaths: string[] = []
@@ -888,7 +898,7 @@ export async function pullFromGitHub(
           return leaf
         }
 
-        const contentRes = await remote.readFileAtCommit(pullCommitSha, {
+        const contentRes = await batch.readText({
           path: target.entry.path,
           sha: target.entry.sha,
         })

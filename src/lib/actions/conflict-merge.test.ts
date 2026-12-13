@@ -1,8 +1,17 @@
 // #321: 競合時の3方向比較（analyzeConflictMerge）と反映（applyConflictMerge）。
 // GitHub 読み出し（fetchCommitSnapshot / fetchRemoteHeadSha）とストアを差し替え、
 // 「比較は読むだけ」「比較後の変化では何も書き換えない」「反映後はベースライン＝リモート」を検証する。
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Leaf, Note, Metadata } from '../types'
+import { FakeRemote } from '../api/__tests__/fake-remote/fake-remote'
+import { createGitLabWire } from '../api/__tests__/fake-remote/gitlab-wire'
+
+// 同期先の判別だけ GitLab を認識する版に差し替える（GitLab の入口のテスト用。GitHub の設定はそのまま。PR 12 まで）
+vi.mock('../sync/sync-target', async (importOriginal) =>
+  (await import('../api/__tests__/fake-remote/push-kit-mocks')).gitlabAwareSyncTarget(
+    importOriginal
+  )
+)
 
 const stores = vi.hoisted(() => {
   const s = <T>(value: T) => ({ value })
@@ -1394,5 +1403,73 @@ describe('analyzeConflictMerge: preferRemote とアーカイブ・不整合な�
       status: 'unavailable',
       reason: 'failed',
     })
+  })
+})
+
+describe('analyzeConflictMerge: GitLab の本物のスナップショットで 429（#382）', () => {
+  // 偽のタイマー（`vi.useFakeTimers`）に差し替えられる前の、実時間のタイマー
+  const realSetTimeout = globalThis.setTimeout
+  const realClearTimeout = globalThis.clearTimeout
+  const PROJECT = 'group/sub/project'
+  const TOKEN = 'tok'
+  const gitlabSettings = {
+    repoName: `https://gitlab.com/${PROJECT}`,
+    token: '',
+    gitlabToken: TOKEN,
+  } as never
+
+  /** 偽のタイマーを進めずに、実時間 `ms` 以内に終わること（60 秒待つなら終わらないので失敗） */
+  async function settles<T>(p: Promise<T>, ms = 3000): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = realSetTimeout(
+        () => reject(new Error(`偽のタイマーを進めずに ${ms}ms 以内に終わらなかった`)),
+        ms
+      )
+    })
+    try {
+      return await Promise.race([p, timeout])
+    } finally {
+      realClearTimeout(timer)
+    }
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+    // 本物の実装を後ろのテストへ持ち越さない（clearAllMocks は実装を戻さない。呼ばれずに残った Once も捨てる）
+    mocks.fetchCommitSnapshot.mockReset()
+  })
+
+  it('基準の本文の 429: 比較の 20 秒の上限に負けず、待たずに rateLimited（timeout にならない）', async () => {
+    const actual =
+      await vi.importActual<typeof import('../api/github/snapshot')>('../api/github/snapshot')
+    // 呼ばれるのは基準側の 1 回だけ（下で toHaveBeenCalledTimes(1) を確かめる）
+    mocks.fetchCommitSnapshot.mockImplementationOnce(actual.fetchCommitSnapshot)
+    setLocal(baseWorld())
+    const fake = new FakeRemote({ now: () => Date.UTC(2026, 0, 1), tokens: [TOKEN] })
+    const wire = createGitLabWire({ remote: fake, project: PROJECT })
+    vi.stubGlobal('fetch', wire.fetch)
+    // metadata.json は置かない（最初の getBlob がリーフの本文の取得になる）
+    const [baseSha, remoteSha] = fake.seed([
+      { '.agasteer/notes/Work/Todo.md': 'one\n' },
+      { '.agasteer/notes/Work/Todo.md': 'two\n' },
+    ])
+    fake.rateLimit('getBlob')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    const analysis = await settles(
+      analyzeConflictMerge(
+        { status: 'stale', localCommitSha: baseSha, remoteCommitSha: remoteSha },
+        gitlabSettings
+      )
+    )
+
+    expect(analysis).toEqual({ status: 'unavailable', reason: 'rateLimited' })
+    // 本文は 1 回だけ読み（取り直さない）、リモート側のスナップショットは読まない
+    expect(wire.calls.filter((c) => /\/repository\/blobs\/[^/]+\/raw$/.test(c.url))).toHaveLength(1)
+    expect(mocks.fetchCommitSnapshot).toHaveBeenCalledTimes(1)
+    // 比較の時間上限のタイマーは片づき、待ちのタイマーも残らない
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

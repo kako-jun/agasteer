@@ -30,11 +30,18 @@
  * - 最終コミット（`last_commit_id`。`FakeRemote.lastCommitForPath`）は**最初の親だけ**を辿って探す。GitLab の
  *   `last_for_path` は履歴全体（マージの 2 番目以降の親の側も）から探すので、マージコミットを挟む履歴では
  *   値が違いうる（アプリはマージコミットを作らず、テストもマージを積まないので、差は出ない）
+ * - `GET /repository/archive.zip?sha=&path=`（C6。#382。操作名は `getArchive`）: `sha` はコミット SHA かブランチ名。
+ *   zip の中は `<先頭の 1 段>/<リポジトリ内のフルパス>`。先頭の 1 段は `<project>-<sha>-<sha>-<path の / を - にしたもの>`
+ *   （`path` なしは `<project>-<sha>-<sha>`）。ディレクトリのエントリ（末尾 `/`）も入る。`path` の下のファイルだけを入れる。
+ *   `archive` の指定で、先頭の 1 段の名前・ファイルの中身の加工（export の加工の再現）・zip 自体の破損を差し込める。
+ *   zip の失敗・429 は、ほかの操作と同じ `failNext('getArchive', …)`・`rateLimit('getArchive')` で注入する。
+ *   未実測で形を決めた箇所: 存在しない `path`（先頭の 1 段だけの zip を返す）、解決できない `sha`（404）
  * - 実測が無く、形を推測した箇所（アプリは本文を読まない）: 401 の本文（`{"message":"401 Unauthorized"}`）、
  *   blob・ファイル 404 の本文、ブランチの無い空でないプロジェクトへのコミットの 400 の本文
  *
  * テスト基盤のみ。
  */
+import JSZip from 'jszip'
 import { RemoteError, type FakeRemote, type RemoteOp } from './fake-remote'
 import {
   UnhandledRouteError,
@@ -50,6 +57,17 @@ export interface GitLabWireOptions {
   project: string
   /** トークン → 端末名。無ければ `unknown` */
   deviceByToken?: Record<string, string>
+  /** `archive.zip` の形の差し込み（#382） */
+  archive?: GitLabArchiveOptions
+}
+
+export interface GitLabArchiveOptions {
+  /** 先頭の 1 段の名前（既定は実測の形 `<project>-<sha>-<sha>-<path>`）。先頭名を決め打ちしないことの確認用 */
+  rootName?: (defaultName: string) => string
+  /** ファイルの中身を加工する（`.gitattributes` の export の加工の再現。blob SHA が合わなくなる） */
+  transform?: (path: string, bytes: Uint8Array) => Uint8Array
+  /** できた zip のバイト列を加工する（zip として読めない応答の再現） */
+  mangle?: (zip: Uint8Array) => Uint8Array
 }
 
 export interface GitLabWire {
@@ -140,7 +158,7 @@ export function createGitLabWire(options: GitLabWireOptions): GitLabWire {
         return rateLimitResponse()
       }
 
-      const response = execute(remote, route, token, rawBody)
+      const response = await execute(remote, route, token, rawBody, options.archive)
 
       if (fault?.kind === 'drop') {
         call.fault = `drop ${fault.mode}`
@@ -192,6 +210,7 @@ function matchRoute(method: string, rawUrl: string, project: string): Route | nu
     return ok('getCommit', { sha: decodeURIComponent(m[1]) })
   }
   if (rest === '/repository/tree') return ok('getTree')
+  if (rest === '/repository/archive.zip') return ok('getArchive')
   if ((m = /^\/repository\/blobs\/([^/]+)\/raw$/.exec(rest))) {
     return ok('getBlob', { sha: decodeURIComponent(m[1]) })
   }
@@ -208,8 +227,9 @@ function execute(
   remote: FakeRemote,
   route: Route,
   token: string | undefined,
-  rawBody: string | undefined
-): Response {
+  rawBody: string | undefined,
+  archiveOptions: GitLabArchiveOptions | undefined
+): Response | Promise<Response> {
   try {
     remote.checkToken(token)
     if (route.op === 'otherRepo') throw new RemoteError('not_found', '404 Project Not Found')
@@ -254,6 +274,13 @@ function execute(
       }
       case 'commitActions':
         return commitActions(remote, rawBody)
+      case 'getArchive': {
+        // `sha` を解決できなければ 404（未実測）。zip の組み立ては非同期なので、解決はここで済ませる
+        const ref = route.query.get('sha')
+        const commitSha = ref ? refToCommit(remote, ref) : remote.headOf()
+        if (!commitSha) throw new RemoteError('not_found', '404 Not Found')
+        return archiveZip(remote, route, commitSha, archiveOptions)
+      }
       case 'getContents': {
         const ref = route.query.get('ref')
         const commitSha = ref ? refToCommit(remote, ref) : null
@@ -418,6 +445,46 @@ function blobOf(remote: FakeRemote, a: ActionInput): string {
 /** ref（コミット SHA かブランチ名）をコミット SHA にする。解決できなければ null */
 function refToCommit(remote: FakeRemote, ref: string): string | null {
   return remote.hasCommit(ref) ? ref : remote.headOf(ref)
+}
+
+/**
+ * `GET /repository/archive.zip?sha=&path=`（C6）。zip の中は `<先頭の 1 段>/<リポジトリ内のフルパス>`。
+ * 先頭の 1 段は `<project>-<sha>-<sha>[-<path の / を - にしたもの>]`（実測の `Content-Disposition` と同じ名前）
+ */
+async function archiveZip(
+  remote: FakeRemote,
+  route: Route,
+  commitSha: string,
+  options: GitLabArchiveOptions | undefined
+): Promise<Response> {
+  const scope = route.query.get('path')
+  const project = decodeURIComponent(new URL(route.base).pathname.split('/')[4] ?? '')
+    .split('/')
+    .pop()
+  const defaultRoot = `${project}-${commitSha}-${commitSha}${scope ? `-${scope.replace(/\//g, '-')}` : ''}`
+  const root = options?.rootName ? options.rootName(defaultRoot) : defaultRoot
+  const zip = new JSZip()
+  zip.folder(root)
+  for (const [path, file] of remote.files(commitSha)) {
+    if (scope && !path.startsWith(`${scope}/`)) continue
+    const bytes = remote.getBlob(file.sha)
+    // jsdom の環境でも JSZip が受け取れる形（Node の Buffer）にする
+    zip.file(
+      `${root}/${path}`,
+      Buffer.from(options?.transform ? options.transform(path, bytes) : bytes)
+    )
+  }
+  let body = await zip.generateAsync({ type: 'uint8array' })
+  if (options?.mangle) body = options.mangle(body)
+  return new Response(Buffer.from(body), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/zip',
+      // 実測は `filename="<先頭の 1 段>.zip"`。ヘッダに ASCII 以外を入れられないので符号化した形にする（アプリは読まない）
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(root)}.zip`,
+      ...CORS,
+    },
+  })
 }
 
 /** `GET /repository/tree`。`path` の指定は、アプリが使わないので未対応（PR 11 のメディア一覧で足す） */

@@ -113,6 +113,14 @@ export async function prepareArchiveRead(params: {
   const fetchLeaves = async (): Promise<
     { ok: true; content: ArchiveContent } | ArchiveReadFailure
   > => {
+    // 本文を読む窓口（#382。GitHub は今の 1 件ずつの取得のまま、GitLab はまとめ取りと 429 の待ち）
+    const batch = await remote.openBlobBatch({
+      commitSha,
+      scope: 'archive',
+      files: leafTargets
+        .filter((t) => !options?.cachedLeaves?.get(t.entry.sha)?.content)
+        .map((t) => ({ path: t.entry.path, sha: t.entry.sha })),
+    })
     const failedLeafPaths: string[] = []
     const leaves = await runWithConcurrency(
       leafTargets,
@@ -126,7 +134,7 @@ export async function prepareArchiveRead(params: {
           return leaf
         }
 
-        const content = await remote.readFileAtCommit(commitSha, {
+        const content = await batch.readText({
           path: target.entry.path,
           sha: target.entry.sha,
         })

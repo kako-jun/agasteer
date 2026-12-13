@@ -112,6 +112,46 @@ export type ReadFileResult =
   | { kind: 'ok'; text: string }
   | { kind: 'failed'; failure: RemoteFailure }
 
+/**
+ * まとめて読む本文の範囲（#382）。GitLab のまとめ取り（アーカイブ）の `path` に当たる。
+ * - `notes`: `.agasteer/notes`（Home のリーフ）
+ * - `archive`: `.agasteer/archive`（アーカイブのリーフ）
+ */
+export type BlobScope = 'notes' | 'archive'
+
+/** 1 つのコミットから、本文をまとめて読む指定（#382） */
+export interface BlobBatchRequest {
+  /** 本文を読むコミット（tree を読んだのと同じコミット） */
+  commitSha: string
+  scope: BlobScope
+  /**
+   * これから取る本文（tree の path と blob SHA）。手元のキャッシュで省くものは含めない。
+   * GitLab は件数でまとめ取りにするかを決める。GitHub は使わない
+   */
+  files: { path: string; sha: string }[]
+  /**
+   * 1 件ずつの取得の 429 で、1 回だけ 60 秒待って取り直すか（GitLab。省略は true）。
+   * 競合比較のスナップショットは false: 比較には 20 秒の時間上限（`MERGE_COMPARE_TIMEOUT_MS`）があり、
+   * 60 秒待つと必ず打ち切り（`timeout`）に負けるので、待たずにレート制限の失敗（`rateLimited`）を返す。
+   * まとめ取り（件数で決める）はこの値に関係なく行う。GitHub は待たないので使わない
+   */
+  waitOnRateLimit?: boolean
+}
+
+/**
+ * `openBlobBatch` の結果。本文の取得はこの 2 つを通す（#382）。
+ * - GitHub: `readText` は `readFileAtCommit`、`readBytes` は `readBlob` をそのまま呼ぶ（通信は今と同じ）
+ * - GitLab: まとめ取りで読めて blob SHA が一致したものは通信せずに返し、残りは 1 件ずつ raw blob を読む。
+ *   429 を受けたら、この窓口（1 つの `SyncRemote`）の中で 1 回だけ 60 秒待って取り直す
+ *   （`waitOnRateLimit: false` なら待たずに失敗を返す）
+ */
+export interface BlobBatch {
+  /** 本文をテキストで（Pull のリーフ・アーカイブ） */
+  readText(file: { path: string; sha: string }): Promise<ReadFileResult>
+  /** 元のバイト列で（競合比較のスナップショット） */
+  readBytes(file: { path: string; sha: string }): Promise<ReadBlobResult>
+}
+
 export type CommitInfoResult =
   | { kind: 'ok'; parentSha: string | null; committedAt: string | undefined }
   | { kind: 'failed'; failure: RemoteFailure }
@@ -211,6 +251,12 @@ export interface SyncRemote {
     file: { path: string; sha: string },
     options?: RemoteRequestOptions
   ): Promise<ReadFileResult>
+  /**
+   * 1 つのコミットの本文をまとめて読む窓口を開く（Pull のリーフ・アーカイブ・スナップショット。#382）。
+   * GitHub 版は通信しない（返す窓口が、今の 1 件ずつの読み取りをそのまま呼ぶ）。GitLab 版は、取る本文が
+   * 多いときにまとめ取り（アーカイブ）を 1 回読み、429 の待ちを持つ。`options` は個々の取得にも使う
+   */
+  openBlobBatch(request: BlobBatchRequest, options?: RemoteRequestOptions): Promise<BlobBatch>
   /** ブランチ先端のファイルの本文を読む（pushCount 用の metadata.json） */
   readFileAtHead(path: string): Promise<ReadFileResult>
   /** コミットの親と日時（stale 診断用） */
