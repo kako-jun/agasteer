@@ -11,7 +11,8 @@
 
 import type { Leaf, Metadata, Note } from '../../types'
 import { ARCHIVE_PATH, ARCHIVE_METADATA_PATH } from './paths'
-import type { SyncRemote } from '../remote'
+import type { RemoteFailure, SyncRemote } from '../remote'
+import { summarizeLeafReadFailures } from './leaf-read-failure'
 import { runWithConcurrency } from './http'
 import { buildLeafFromTarget, buildWorldStructure, type LeafTarget } from './pull-map'
 import { carryOverLocalMetadata, type LocalStructure } from './pull-carry'
@@ -121,7 +122,9 @@ export async function prepareArchiveRead(params: {
         .filter((t) => !options?.cachedLeaves?.get(t.entry.sha)?.content)
         .map((t) => ({ path: t.entry.path, sha: t.entry.sha })),
     })
+    // 失敗したリーフのパスと失敗を追跡（失敗はまとめた文言を決める。#384）
     const failedLeafPaths: string[] = []
+    const leafFailures: RemoteFailure[] = []
     const leaves = await runWithConcurrency(
       leafTargets,
       CONTENT_FETCH_CONCURRENCY,
@@ -140,6 +143,7 @@ export async function prepareArchiveRead(params: {
         })
         if (content.kind === 'failed') {
           failedLeafPaths.push(target.relativePath)
+          leafFailures.push(content.failure)
           console.error(
             `Failed to fetch archive leaf: ${target.relativePath} (status: ${
               'httpStatus' in content.failure ? content.failure.httpStatus : undefined
@@ -162,7 +166,8 @@ export async function prepareArchiveRead(params: {
         ok: false,
         failure: {
           success: false,
-          message: 'github.pullIncomplete',
+          // 権限不足の 403（GitLab だけ）が混ざっていれば、E-4008 のまま文言だけ scopeMissing（#384）
+          ...summarizeLeafReadFailures(leafFailures, 'github.pullIncomplete'),
           errorCode: 'E-4008',
         },
       }

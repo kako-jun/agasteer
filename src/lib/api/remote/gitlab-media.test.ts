@@ -59,7 +59,7 @@ describe('GitLabMediaFiles.list', () => {
       })
     }
     const media = await files()
-    expect(await media.list(MEDIA)).toEqual({ kind: 'failed', httpStatus: 200 })
+    expect(await media.list(MEDIA)).toEqual({ kind: 'unexpected' })
     expect(calledUrls().every((u) => u.startsWith(`${API}/`))).toBe(true)
   })
 
@@ -112,7 +112,7 @@ describe('GitLabMediaFiles.list', () => {
         Link: `<${MEDIA_URL}/repository/tree?ref=main&page_token=1>; rel="next"`,
       })
     }
-    expect(await (await files()).list(MEDIA)).toEqual({ kind: 'failed', httpStatus: 200 })
+    expect(await (await files()).list(MEDIA)).toEqual({ kind: 'unexpected' })
   })
 
   it('プロジェクトが無い（404）・空（empty_repo）は空、ほかの失敗はそのステータス', async () => {
@@ -336,7 +336,7 @@ describe('一覧の次ページの Link の悪い形（追わずに失敗。ト�
         Link: `<${next}>; rel="next"`,
       })
     }
-    expect(await (await files()).list(MEDIA)).toEqual({ kind: 'failed', httpStatus: 200 })
+    expect(await (await files()).list(MEDIA)).toEqual({ kind: 'unexpected' })
     expect(calledUrls()).toHaveLength(2)
     expect(calledUrls().every((u) => u.startsWith(`${API}/projects/`))).toBe(true)
   })
@@ -404,12 +404,16 @@ describe('アップロード・削除の応答の形', () => {
   const content = { fileName: 'a.png', data: new Uint8Array([1, 2]).buffer }
 
   it.each([
+    ['id あり', () => json(201, { id: 'c'.repeat(40) })],
     ['id なし', () => json(201, { short_id: 'x' })],
     ['JSON でない', () => new Response('ok', { status: 201 })],
-  ])('コミットが 2xx で %s なら ok・mutation は null', async (_label, commitRes) => {
-    handler = (url, init) => (init.method === 'POST' ? commitRes() : json(200, PROJECT))
-    expect(await (await files()).upload(file, content)).toEqual({ kind: 'ok', mutation: null })
-  })
+  ])(
+    'コミットが 2xx で %s でも ok・mutation は null（畳み込まないので読まない。#384）',
+    async (_label, commitRes) => {
+      handler = (url, init) => (init.method === 'POST' ? commitRes() : json(200, PROJECT))
+      expect(await (await files()).upload(file, content)).toEqual({ kind: 'ok', mutation: null })
+    }
+  )
 
   it('既定ブランチの読みが 404 なら 404 の failed で、コミットを送らない', async () => {
     handler = () => json(404, {})

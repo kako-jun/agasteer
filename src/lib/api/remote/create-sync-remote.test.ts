@@ -1,6 +1,6 @@
 /**
- * `createSyncRemote` の同期先の振り分け（#380）。GitLab は `parseSyncUrl` が認識する PR 12 まで画面から
- * 到達しないので、ここでは `getSyncTarget` の結果を差し替えて、振り分けの配線だけを固定する。
+ * `createSyncRemote` の同期先の振り分け（#380）。`getSyncTarget` の結果を差し替えて、振り分けの配線と、
+ * GitLab の設定が空のときに作らないこと（#384）を固定する。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -14,6 +14,7 @@ const target = vi.hoisted(() => ({
 vi.mock('../../sync/sync-target', () => ({ getSyncTarget: () => target.value }))
 
 import { createSyncRemote, GithubRemote, GitLabRemote } from '.'
+import { GitLabSettingsError } from './gitlab-remote'
 
 describe('createSyncRemote', () => {
   it('GitLab と認識できたら GitLab 版、それ以外は GitHub 版', () => {
@@ -43,19 +44,24 @@ describe('createSyncRemote', () => {
     expect(r.url).toBe('https://gitlab.com/api/v4/projects/g%2Fp')
   })
 
-  it('GitLab と認識できても、トークンが空なら空のトークンのまま GitLab 版を作る（現挙動の固定）', async () => {
+  it('GitLab と認識できても、トークンが空なら作らず（GitLabSettingsError）、通信しない', () => {
+    const fn = vi.fn()
+    vi.stubGlobal('fetch', fn)
     target.value = { provider: 'gitlab', token: '', repoName: 'g/p' }
-    expect(createSyncRemote({ repoName: 'u', token: 't' })).toBeInstanceOf(GitLabRemote)
-    expect((await firstRequest({ repoName: 'u', token: 't' })).headers).toEqual({
-      'PRIVATE-TOKEN': '',
-    })
+    expect(() => createSyncRemote({ repoName: 'u', token: 't' })).toThrow(GitLabSettingsError)
+    expect(fn).not.toHaveBeenCalled()
   })
 
-  it('GitLab と認識できても、repoName が空なら空のプロジェクト ID のまま GitLab 版を作る（現挙動の固定）', async () => {
+  it('GitLab と認識できても、プロジェクトのパスが空なら作らず（GitLabSettingsError）、通信しない', () => {
+    const fn = vi.fn()
+    vi.stubGlobal('fetch', fn)
     target.value = { provider: 'gitlab', token: 'glpat-x', repoName: '' }
-    expect(createSyncRemote({ repoName: 'u', token: 't' })).toBeInstanceOf(GitLabRemote)
-    expect((await firstRequest({ repoName: 'u', token: 't' })).url).toBe(
-      'https://gitlab.com/api/v4/projects/'
-    )
+    expect(() => createSyncRemote({ repoName: 'u', token: 't' })).toThrow(GitLabSettingsError)
+    expect(fn).not.toHaveBeenCalled()
+  })
+
+  it('GitHub は今までどおり、トークンが空でも作る（検査は呼び出し側の validateSyncSettings）', () => {
+    target.value = { provider: 'github', token: '', repoName: 'o/r' }
+    expect(createSyncRemote({ repoName: 'o/r', token: '' })).toBeInstanceOf(GithubRemote)
   })
 })

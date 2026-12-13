@@ -117,11 +117,14 @@
     "title": "Settings",
     "qrCodeDescription": "QR Code for Mobile",
     "sync": {
+      "title": "Sync",
+      "enterUrlFirst": "Enter the repository URL first.",
       "unrecognizedUrl": "Enter a URL like https://github.com/owner/repo.",
       "unsupportedHost": "The supported host is github.com.",
       "credentialsInUrl": "Do not include credentials in the URL. Enter the token in the token field."
     },
     "gitlab": {
+      "tokenPlaceholder": "glpat-...",
       "scopeMissing": "The token does not have enough permissions. See \"Token permissions\" in the manual.",
       "mediaHistoryNote": "GitLab keeps deleted media in the repository history, so deleting media does not free space (current size, approx.: {size}).",
       "mediaHistoryNoteNoSize": "GitLab keeps deleted media in the repository history, so deleting media does not free space."
@@ -475,6 +478,8 @@
     "metadataFetchFailed": "Failed to fetch metadata (please retry)",
     "metadataUnreadable": "Could not read metadata.json correctly. If retrying does not fix it, check the contents of metadata.json under .agasteer/ in the repository",
     "networkError": "Network error",
+    "protectedBranch": "The branch is protected and cannot be written. Check the project's protected branch settings on GitLab.",
+    "duplicatePath": "Some notes or leaves end up with the same file path after the symbols in their names are replaced and runs of spaces are collapsed into one, so they cannot be pushed. Rename the ones whose names contain symbols (\\ / : * ? \" < > | #), runs of spaces, or are very long so that they no longer overlap.",
     "connectionOk": "Connection OK (auth and repo access successful)",
     "pullOk": "Pulled successfully",
     "pullMetadataRepaired": "metadata.json in the remote was broken. The order and badges on this device were kept where there are any. The next Push will repair it",

@@ -32,17 +32,26 @@ export interface RemoteRequestOptions {
  * - `http`: HTTP ステータスが成功でない。レート制限と判定できたときだけ `rateLimitInfo` が付く
  *   （同じステータスでも、制限の判定は同期先ごとに違うため、判定は各実装の中で行う）。
  *   `insufficientScope` は、トークンの権限が足りない 403（GitLab の細粒度トークンの
- *   `insufficient_granular_scope`）のときだけ付く。権限名は取り出さない（kako-jun 決定 2026-12-11）
+ *   `insufficient_granular_scope`）のときだけ付く。権限名は取り出さない（kako-jun 決定 2026-12-11）。
+ *   `protectedBranch` は、Push が保護ブランチで拒否されたとき（GitLab。`commitTree` の段階 `ref` だけ。#384）
  * - `truncated`: tree が大きすぎて全件を読めなかった
- * - `malformed`: 応答は返ったが、必要な値を取り出せなかった（本文が壊れている）
+ * - `malformed`: 応答は返ったが、必要な値を取り出せなかった（本文が壊れている）。Push の送る前の検査で
+ *   止めたとき（GitLab。何も送っていない）もこの形で、`duplicatePath` は、名前の置き換えで 2 つのファイルが
+ *   同じパスになったとき（#372 の `sanitizePathPart`。診断 `duplicate-path`）だけ付く（#384）
  * - `treeMissing`: コミットの tree が読めず、空 tree でもない
  * - `headMoved`: Push の送信の直前にブランチの先端を読み直したら、Push の開始時（H0）から動いていた。
  *   何も送っていない。`commitTree` が `raced: true` と一緒にだけ返す（GitLab。設計書 §1.2）
  */
 export type RemoteFailure =
-  | { kind: 'http'; httpStatus: number; rateLimitInfo?: RateLimitInfo; insufficientScope?: true }
+  | {
+      kind: 'http'
+      httpStatus: number
+      rateLimitInfo?: RateLimitInfo
+      insufficientScope?: true
+      protectedBranch?: true
+    }
   | { kind: 'truncated' }
-  | { kind: 'malformed'; httpStatus?: number }
+  | { kind: 'malformed'; httpStatus?: number; duplicatePath?: true }
   | { kind: 'treeMissing'; httpStatus: number }
   | { kind: 'headMoved' }
 

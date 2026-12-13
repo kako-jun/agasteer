@@ -9,9 +9,10 @@
  * GitLab だけの規則（読み直し・`last_commit_id`・親の確認・失敗の E コード・偽リモートの忠実さ）は `push-gitlab.test.ts`。
  * 共通部品は `push-kit.ts`。
  *
- * GitLab の URL を `parseSyncUrl` が認識するのは PR 12 なので、ここでは同期先の判別（`getSyncTarget`・
+ * ここでは同期先の判別（`getSyncTarget`・
  * `validateSyncSettings`）だけを GitLab を認識する版（`parseSyncUrlWith(value, true)`）に差し替える。
- * GitHub の設定の判別は元の関数のまま。2 端末の通しシナリオ（`Device` 経由）の GitLab 版は PR 12 以降。
+ * GitHub の設定の判別は元の関数のまま（PR 12a からは本物も GitLab を認識する）。2 端末の通しシナリオ（`Device` 経由）の
+ * GitLab 版は `sync-golden-gitlab.test.ts`。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../../sync/sync-target', async (importOriginal) =>
   (await import('./push-kit-mocks')).gitlabAwareSyncTarget(importOriginal)
 )
-// ref 検証（記録専用・GitLab 版は PR 12）は通信を増やすので止め、呼ばれたかだけ見る
+// ref 検証（記録専用）は通信を増やすので止め、呼ばれたかだけ見る
 const refVerify = vi.hoisted(() => ({ fn: vi.fn(async () => {}) }))
 vi.mock('../../../diagnostics/ref-verify', () => ({ recordRefVerification: refVerify.fn }))
 const diag = vi.hoisted(() => ({ fn: vi.fn() }))

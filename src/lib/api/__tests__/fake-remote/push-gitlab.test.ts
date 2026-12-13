@@ -5,7 +5,7 @@
  * 偽リモートの Commits API が実測（C4・C10・C20・C22）どおりに振る舞うことを固定する（設計書 §1.2・§4.9）。
  * 両形式のパリティは `push-parity.test.ts`、共通部品は `push-kit.ts`。
  *
- * 同期先の判別（`getSyncTarget`・`validateSyncSettings`）だけを GitLab を認識する版に差し替える（PR 12 まで）。
+ * 同期先の判別（`getSyncTarget`・`validateSyncSettings`）だけを GitLab を認識する版に差し替える（PR 12a からは本物も認識する。差し替えは残している）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../../sync/sync-target', async (importOriginal) =>
   (await import('./push-kit-mocks')).gitlabAwareSyncTarget(importOriginal)
 )
-// ref 検証（記録専用・GitLab 版は PR 12）は通信を増やすので止め、呼ばれたかだけ見る
+// ref 検証（記録専用。GitLab 版は ref-verify.test.ts）は通信を増やすので止め、呼ばれたかだけ見る
 const refVerify = vi.hoisted(() => ({ fn: vi.fn(async () => {}) }))
 vi.mock('../../../diagnostics/ref-verify', () => ({ recordRefVerification: refVerify.fn }))
 const diag = vi.hoisted(() => ({ fn: vi.fn() }))
@@ -197,14 +197,14 @@ describe('GitLab の Push だけの規則', () => {
       403,
       'You are not allowed to push into this branch',
       'E-1016',
-      'github.branchUpdateFailed',
+      'github.protectedBranch',
     ],
     [
       '保護ブランチ（400）',
       400,
       'You are not allowed to force push code to a protected branch on this project.',
       'E-1016',
-      'github.branchUpdateFailed',
+      'github.protectedBranch',
     ],
     ['500', 500, 'Internal Server Error', 'E-1014', 'github.commitCreateFailed'],
     [
@@ -659,13 +659,13 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
     expect(diag.fn).toHaveBeenCalledWith('commit-failed', { httpStatus: 400, reason: 'ref-moved' })
   })
 
-  it('送信が 403 insufficient_granular_scope → E-1014（commitCreateFailed）・httpStatus 403', async () => {
+  it('送信が 403 insufficient_granular_scope → E-1014・権限不足の固定文言（scopeMissing）・httpStatus 403', async () => {
     await push(env, base)
     env.fake.failNext('commitActions', 403, 'insufficient_granular_scope')
     const r = await push(env, edited)
     expect(r).toMatchObject({
       success: false,
-      message: 'github.commitCreateFailed',
+      message: 'settings.gitlab.scopeMissing',
       errorCode: 'E-1014',
       httpStatus: 403,
     })
@@ -684,7 +684,7 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
     })
   })
 
-  it('同じノートに「a/b」と「a:b」のリーフ（同じパスが 2 つ）→ 送らずに E-1017。診断 duplicate-path、リモートは変わらない', async () => {
+  it('同じノートに「a/b」と「a:b」のリーフ（同じパスが 2 つ）→ 送らずに E-1017・専用の文言（duplicatePath）。診断 duplicate-path、リモートは変わらない', async () => {
     await push(env, base)
     const before = fileSet(env.fake)
     const head = env.fake.headOf()
@@ -697,7 +697,7 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
       })
       expect(r).toMatchObject({
         success: false,
-        message: 'github.networkError',
+        message: 'github.duplicatePath',
         errorCode: 'E-1017',
       })
     } finally {
@@ -710,7 +710,7 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
     expect(fileSet(env.fake)).toEqual(before)
   })
 
-  it('同じパスが 2 つで送らずに止めたとき console.error が呼ばれ、console.warn・console.error にノートの本文が入らない', async () => {
+  it('同じパスが 2 つで送らずに止めたとき console.warn が呼ばれ、console.warn・console.error にノートの本文が入らない', async () => {
     await push(env, base)
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -724,7 +724,8 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
           leaf('22', '1', 'a:b', `${SECRET_B}\n`, 1),
         ],
       })
-      expect(errSpy).toHaveBeenCalled()
+      // 専用の文言で返す（#384）ので例外の経路（console.error）は通らない。送る前の検査の warn だけが出る
+      expect(warnSpy).toHaveBeenCalled()
       const text = [...errSpy.mock.calls, ...warnSpy.mock.calls]
         .flat()
         .map((a) =>
@@ -958,5 +959,104 @@ describe('GitLab の Push だけの規則（観点表 T-P1〜P24）', () => {
     expect(fake.fileText('.agasteer/notes/Work/todo.md', fake.headOf('release/notes')!)).toBe(
       'mine\n'
     )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Push の各段階の権限不足（#384・設計書 §4.13）。E コードはその段階のまま、文言だけ scopeMissing
+// ---------------------------------------------------------------------------
+
+describe('Push の各段階の権限不足（403 insufficient_granular_scope）', () => {
+  let env: Env
+  beforeEach(() => {
+    env = makeEnv('gitlab')
+  })
+  const SCOPE = 'insufficient_granular_scope'
+  const edited: LocalState = { notes: base.notes, leaves: [leaf('11', '1', 'todo', 'mine\n')] }
+  const commitCount = () => env.fake.opCounts.get('commitActions') ?? 0
+  /** n 回目の op の呼び出しにだけ `fn` を当てる */
+  const onNth = (op: 'getRef' | 'getBlob', nth: number, fn: () => void) => {
+    let n = 0
+    env.fake.onBefore(op, () => {
+      if (++n === nth) fn()
+    })
+  }
+
+  // 段階・注入・E コード・素の 403 のときの文言
+  const cases: {
+    name: string
+    inject: (body: string) => void
+    errorCode: string
+    plainMessage: string
+  }[] = [
+    {
+      name: 'プロジェクトの読み（getRepo）',
+      inject: (body) => env.fake.failNext('getRepo', 403, body),
+      errorCode: 'E-1002',
+      plainMessage: 'github.repoFetchFailed',
+    },
+    {
+      name: '最初のブランチの読み（getRef）',
+      inject: (body) => env.fake.failNext('getRef', 403, body),
+      errorCode: 'E-1005',
+      plainMessage: 'github.branchFetchFailed',
+    },
+    {
+      name: 'H0 の tree の読み（getTree）',
+      inject: (body) => env.fake.failNext('getTree', 403, body),
+      errorCode: 'E-1019',
+      plainMessage: 'github.treeFetchFailed',
+    },
+    {
+      name: '送る直前の読み直し（2 回目の getRef）',
+      inject: (body) => onNth('getRef', 2, () => env.fake.failNext('getRef', 403, body)),
+      errorCode: 'E-1005',
+      plainMessage: 'github.branchFetchFailed',
+    },
+    {
+      name: 'metadata.json の blob の読み（getBlob）',
+      inject: (body) => onNth('getBlob', 1, () => env.fake.failNext('getBlob', 403, body)),
+      errorCode: 'E-1009',
+      plainMessage: 'github.metadataFetchFailed',
+    },
+  ]
+
+  it.each(cases)('$name → $errorCode・scopeMissing・403。送らない', async (c) => {
+    await push(env, base)
+    c.inject(SCOPE)
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'settings.gitlab.scopeMissing',
+      errorCode: c.errorCode,
+      httpStatus: 403,
+    })
+    expect(r.raced).toBeUndefined()
+    expect(commitCount()).toBe(1)
+  })
+
+  it.each(cases)('$name の素の 403（権限不足の本文なし）は今の文言のまま', async (c) => {
+    await push(env, base)
+    c.inject('403 Forbidden')
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: c.plainMessage,
+      errorCode: c.errorCode,
+      httpStatus: 403,
+    })
+  })
+
+  it('metadata.json の blob の読みが 429 なら、今までどおり E-1009 の metadataFetchFailed（レート制限の扱いは変えない）', async () => {
+    await push(env, base)
+    onNth('getBlob', 1, () => env.fake.rateLimit('getBlob'))
+    const r = await push(env, edited)
+    expect(r).toMatchObject({
+      success: false,
+      message: 'github.metadataFetchFailed',
+      errorCode: 'E-1009',
+      httpStatus: 429,
+    })
+    expect(r.rateLimitInfo).toBeUndefined()
   })
 })

@@ -6,6 +6,7 @@
  */
 import { expect, vi } from 'vitest'
 import { PUSH_TIMEOUT_MS } from '../../../sync/constants'
+import { getSyncTarget } from '../../../sync/sync-target'
 import { Device, settle } from './device'
 import {
   BASE_NOTES,
@@ -255,7 +256,8 @@ export const EDGE_SCENARIOS: Scenario[] = [
       // 保存の失敗で、永続化側のキャッシュの記録は「欠けうる」のまま残る（次の起動で正常扱いにしない）
       b.enter()
       const persisted = JSON.parse(localStorage.getItem('agasteer') ?? '{}')
-      expect(persisted.byRepo?.[world.repo]?.cacheBroken).toBe(true)
+      // 永続化のキーは保存キー（GitHub は `owner/repo`、GitLab はホストつき。#384）
+      expect(persisted.byRepo?.[getSyncTarget({ repoName }).key!]?.cacheBroken).toBe(true)
       return rec.finish([a, b])
     },
   },

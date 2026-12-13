@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
  * MediaOptimizeToggle（#383 PR 11b、設計書 E-1）: 同期先が GitLab のときだけ、削除したメディアも容量に残る
- * ことを一言添える。容量は開いたときに 1 回だけ読み、読めなければ数字なしの文。GitHub のときは何も足さず、通信もしない。
+ * ことを一言添える。容量は開いたときに読み、読めなければ数字なしの文。GitHub のときは何も足さず、通信もしない。
  *
- * 同期先の判定（`getSyncTarget`）は、GitLab をまだ画面から選べない（PR 12）ので差し替える。
+ * 同期先の判定（`getSyncTarget`）は差し替える（表示中の同期先の変更は MediaOptimizeToggle-reload.svelte.test.ts）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Settings } from '../../lib/types'

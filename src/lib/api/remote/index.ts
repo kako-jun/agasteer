@@ -1,7 +1,7 @@
 /**
  * 同期先の窓口（#360 PR 5）
  *
- * 同期先は保存値の URL から決まる（`getSyncTarget`）。GitLab は `parseSyncUrl` が認識する PR 12 から到達する。
+ * 同期先は保存値の URL から決まる（`getSyncTarget`）。gitlab.com の URL は GitLab（PR 12a から）。
  */
 import type { Settings } from '../../types'
 import { GithubRemote } from './github-remote'

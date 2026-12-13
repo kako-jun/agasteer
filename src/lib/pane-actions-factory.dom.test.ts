@@ -16,7 +16,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const stores = vi.hoisted(() => {
   const createStore = <T>(value: T) => ({ value })
   return {
-    settings: createStore({ token: 'token', repoName: 'owner/repo', branch: 'main' }),
+    settings: createStore<{
+      token: string
+      repoName: string
+      branch: string
+      gitlabToken?: string
+    }>({ token: 'token', repoName: 'owner/repo', branch: 'main' }),
     isPulling: createStore(false),
     isPushing: createStore(false),
     isPushingBackground: createStore(false),
@@ -460,5 +465,66 @@ describe('closeSettings: 入力中のリポ欄を、変更フラグを読む前�
 
     expect(mocks.pullFromGitHub).toHaveBeenCalledTimes(1)
     input.remove()
+  })
+})
+
+/**
+ * 設定を閉じたときの Pull は、GitLab のトークン（gitlabToken）の変更でも走る（#384）。
+ * トークンは同期先ごとに持つので、どちらを変えても取り直す。リポの切替ではないので切替印は立てない。
+ */
+describe('handleCloseSettings: gitlabToken の変更でも Pull する (#384)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stores.settings.value = {
+      repoName: 'https://gitlab.com/g/p',
+      token: '',
+      gitlabToken: 'old',
+      branch: 'main',
+    }
+    stores.isPulling.value = false
+    stores.isPushing.value = false
+    stores.isPushingBackground.value = false
+    appState.isPullCompleted = true
+    appState.isFirstPriorityFetched = true
+    appState.isArchiveLoading = false
+    appState.repoChangePending = false
+    appState.pendingRepoSync = false
+    appState.pendingRehydrateRepo = null
+    appState.importOccurredInSettings = false
+    mocks.waitForRehydrate.mockImplementation(() => Promise.resolve())
+    mocks.shouldQueueRepoSync.mockReturnValue(false)
+  })
+
+  it('gitlabToken を変えて閉じると Pull が 1 回走り、repoChangePending は立たない', async () => {
+    handleSettingsChange({ gitlabToken: 'new' })
+    expect(appState.repoChangePending).toBe(false)
+    await handleCloseSettings()
+    expect(mocks.pullFromGitHub).toHaveBeenCalledTimes(1)
+    expect(appState.repoChangePending).toBe(false)
+  })
+
+  it('同じ値の gitlabToken では Pull しない', async () => {
+    handleSettingsChange({ gitlabToken: 'old' })
+    await handleCloseSettings()
+    expect(mocks.pullFromGitHub).not.toHaveBeenCalled()
+  })
+
+  it('未設定（undefined）の gitlabToken に空文字を書いても、変更とみなさない', async () => {
+    stores.settings.value = { repoName: 'https://github.com/o/r', token: 't', branch: 'main' }
+    handleSettingsChange({ gitlabToken: '' })
+    await handleCloseSettings()
+    expect(mocks.pullFromGitHub).not.toHaveBeenCalled()
+  })
+
+  it('空文字の gitlabToken に未設定（undefined）を書いても、変更とみなさない', async () => {
+    stores.settings.value = {
+      repoName: 'https://github.com/o/r',
+      token: 't',
+      gitlabToken: '',
+      branch: 'main',
+    }
+    handleSettingsChange({ gitlabToken: undefined })
+    await handleCloseSettings()
+    expect(mocks.pullFromGitHub).not.toHaveBeenCalled()
   })
 })

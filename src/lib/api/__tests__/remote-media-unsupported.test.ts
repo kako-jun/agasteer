@@ -298,6 +298,17 @@ describe('uploadMedia と未対応の操作', () => {
 // ============================================
 
 describe('メディアライブラリと未対応の操作', () => {
+  it('listMediaAssets: list が unexpected（HTTP は成功・応答が想定外）なら fetch_failed でステータスなし（#384）', async () => {
+    const remote = makeFakeRemote({ list: vi.fn(async () => ({ kind: 'unexpected' as const })) })
+    const { library } = await loadWithRemote(remote)
+    expect(await library.listMediaAssets(makeSettings())).toEqual({
+      ok: false,
+      errorKind: 'fetch_failed',
+    })
+    expect(remote.buildUrl).not.toHaveBeenCalled()
+    expectSilent()
+  })
+
   it('listMediaAssets: list が unsupported なら not_configured', async () => {
     const remote = makeFakeRemote({ list: vi.fn(async () => UNSUPPORTED) })
     const { library } = await loadWithRemote(remote)
@@ -437,10 +448,10 @@ describe('URL のホストで同期先を選ぶ（本物の窓口）', () => {
 })
 
 // ============================================
-// 設定の同期先が GitLab でトークンが無い（PR 12 まで画面からは来ない）
+// 設定の同期先が GitLab でトークンが無い
 // ============================================
 
-describe('設定の同期先が GitLab で gitlabToken が無ければ、メディアは全部 not_configured（通信しない）', () => {
+describe('設定の同期先が GitLab で gitlabToken が無く、GitHub のトークンも無ければ、メディアは全部 not_configured（通信しない）', () => {
   it('アップロード・一覧・削除・取得・確保は not_configured、リトライは {0, 0}', async () => {
     vi.doMock('../../sync/sync-target', async (importOriginal) => ({
       ...(await importOriginal<typeof import('../../sync/sync-target')>()),
@@ -449,7 +460,7 @@ describe('設定の同期先が GitLab で gitlabToken が無ければ、メデ�
     seedPending(FILE_NAME, RAW_URL)
     const media = await import('../media')
     const library = await import('../media-library')
-    const settings = makeSettings()
+    const settings = makeSettings({ token: '' })
     const notConfigured = { ok: false, errorKind: 'not_configured' }
     expect(await media.uploadMedia(makeFile('x.png', 'data'), settings)).toEqual(notConfigured)
     expect(await library.listMediaAssets(settings)).toEqual(notConfigured)
@@ -460,6 +471,31 @@ describe('設定の同期先が GitLab で gitlabToken が無ければ、メデ�
     expect(mediaStore.pending.size).toBe(1)
     expect(fetchFn).not.toHaveBeenCalled()
     expectSilent()
+  })
+})
+
+describe('URL から始まる操作は、設定の同期先でなく URL の同期先のトークンで決める（#384・E-2）', () => {
+  it('設定の同期先が GitLab で gitlabToken が無くても、GitHub の URL は token で読み、保留も上げる', async () => {
+    vi.doMock('../../sync/sync-target', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('../../sync/sync-target')>()),
+      getSyncTarget: () => ({ provider: 'gitlab', token: '', repoName: 'g/p' }),
+    }))
+    const remote = makeFakeRemote()
+    const { media, library, createMediaRemote } = await loadWithRemote(remote)
+    seedPending(FILE_NAME, RAW_URL)
+    const settings = makeSettings()
+    const notConfigured = { ok: false, errorKind: 'not_configured' }
+    // 置き場を設定から決める操作は、設定の同期先のトークンが無いので止まる
+    expect(await media.uploadMedia(makeFile('x.png', 'data'), settings)).toEqual(notConfigured)
+    expect(await library.listMediaAssets(settings)).toEqual(notConfigured)
+    expect(await media.ensureMediaRepo(settings)).toEqual(notConfigured)
+    // URL から始まる操作は GitHub のトークンで進む
+    expect((await media.fetchMedia(RAW_URL, settings)).ok).toBe(true)
+    expect(await media.retryPendingUploads(settings)).toEqual({ attempted: 1, uploaded: 1 })
+    expect(createMediaRemote).toHaveBeenCalledWith(settings, 'github')
+    expect(remote.fetchFile).toHaveBeenCalledTimes(1)
+    expect(remote.upload).toHaveBeenCalledTimes(1)
+    expect(mediaStore.pending.size).toBe(0)
   })
 })
 
@@ -476,6 +512,57 @@ describe('pending の URL を解析できない', () => {
     expect(console.warn).toHaveBeenCalledTimes(1)
     expect(createMediaRemote).not.toHaveBeenCalled()
     expect(mediaStore.pending.size).toBe(1)
+    expect(fetchFn).not.toHaveBeenCalled()
+  })
+})
+
+// ============================================
+// GitHub と GitLab の保留が混ざる（#384）
+// ============================================
+
+describe('GitHub と GitLab の保留が混ざる（URL の同期先のトークンがあるものだけ上げる。#384）', () => {
+  const GITLAB_FILE = '20260709-ef567890-y.png'
+  const GITLAB_RAW_URL = `https://gitlab.com/g/p-media/-/raw/main/${GITLAB_FILE}`
+
+  /** 同期先ごとに別の偽の窓口を返す */
+  async function loadWithRemotes() {
+    const github = makeFakeRemote()
+    const gitlab = makeFakeRemote({ provider: 'gitlab', repoPath: 'g/p-media' } as never)
+    const createMediaRemote = vi.fn(
+      (_s: unknown, provider?: string) =>
+        (provider === 'gitlab' ? gitlab : github) as unknown as MediaRemote
+    )
+    vi.doMock('../remote/media-remote', () => ({ createMediaRemote }))
+    const media = await import('../media')
+    return { media, github, gitlab, createMediaRemote }
+  }
+  const usedProviders = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.map((c) => c[1])
+
+  it('GitHub のトークンだけ: GitHub の保留は上がり、GitLab の保留は残る（GitLab の窓口・通信は使わない）', async () => {
+    const { media, github, gitlab, createMediaRemote } = await loadWithRemotes()
+    seedPending(FILE_NAME, RAW_URL, 1)
+    seedPending(GITLAB_FILE, GITLAB_RAW_URL, 2)
+    const settings = makeSettings({ token: 'ghp-x', gitlabToken: '' })
+    expect(await media.retryPendingUploads(settings)).toEqual({ attempted: 2, uploaded: 1 })
+    expect(github.upload).toHaveBeenCalledTimes(1)
+    expect(gitlab.upload).not.toHaveBeenCalled()
+    expect(gitlab.ensureRepo).not.toHaveBeenCalled()
+    expect(usedProviders(createMediaRemote)).not.toContain('gitlab')
+    expect([...mediaStore.pending.keys()]).toEqual([GITLAB_FILE])
+    expect(fetchFn).not.toHaveBeenCalled()
+  })
+
+  it('GitLab のトークンだけ: GitLab の保留は上がり、GitHub の保留は残る（GitHub の窓口・通信は使わない）', async () => {
+    const { media, github, gitlab, createMediaRemote } = await loadWithRemotes()
+    seedPending(FILE_NAME, RAW_URL, 1)
+    seedPending(GITLAB_FILE, GITLAB_RAW_URL, 2)
+    const settings = makeSettings({ token: '', gitlabToken: 'glpat-y' })
+    expect(await media.retryPendingUploads(settings)).toEqual({ attempted: 2, uploaded: 1 })
+    expect(gitlab.upload).toHaveBeenCalledTimes(1)
+    expect(github.upload).not.toHaveBeenCalled()
+    expect(github.ensureRepo).not.toHaveBeenCalled()
+    expect(usedProviders(createMediaRemote)).not.toContain('github')
+    expect([...mediaStore.pending.keys()]).toEqual([FILE_NAME])
     expect(fetchFn).not.toHaveBeenCalled()
   })
 })

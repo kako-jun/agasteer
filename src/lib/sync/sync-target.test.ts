@@ -1,8 +1,8 @@
 /**
  * 同期先の判別（#378・#360 PR 6a＝R1）。設計書 §3.1 の表の全行を固定する。
  *
- * `parseSyncUrl` は PR 12 まで gitlab.com を「未対応」で返す（§4）。GitLab の形の解釈そのものは
- * `parseSyncUrlWith(value, true)` で固定する（PR 12 が既定を切り替えても、この表が変わらないことの根拠）。
+ * `parseSyncUrl` は PR 12（#384）から gitlab.com を認識する（§4）。GitLab の形の解釈そのものは
+ * `parseSyncUrlWith(value, true)` で固定し、既定（`parseSyncUrl`）が同じ結果を返すことも確かめる。
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -122,14 +122,18 @@ describe('parseSyncUrl: 旧形式 owner/repo（期間限定の互換。R1 は読
   })
 })
 
-describe('parseSyncUrl: GitLab（PR 12 まで未対応。解釈そのものは固定する）', () => {
+describe('parseSyncUrl: GitLab（PR 12 から認識する。解釈そのものは固定する）', () => {
   const parse = (v: string) => parseSyncUrlWith(v, true)
 
-  it('PR 12 までの既定は、gitlab.com の正しい URL を unsupportedHost で返す', () => {
-    expect(parseSyncUrl('https://gitlab.com/group/project')).toEqual(err('unsupportedHost'))
-    expect(parseSyncUrl('https://gitlab.com/g/sub/project.git')).toEqual(err('unsupportedHost'))
-    // 形が合わないものは、既定でも未認識（未対応と区別する）
+  it('PR 12 からの既定は、gitlab.com の正しい URL を GitLab と認識する', () => {
+    expect(parseSyncUrl('https://gitlab.com/group/project')).toEqual(gl('group/project'))
+    expect(parseSyncUrl('https://gitlab.com/g/sub/project.git')).toEqual(gl('g/sub/project'))
+    // 形が合わないものは未認識のまま
     expect(parseSyncUrl('https://gitlab.com/project')).toEqual(err('unrecognized'))
+    // 切替を false にすれば、PR 12 より前と同じく未対応（解釈の部品として残す）
+    expect(parseSyncUrlWith('https://gitlab.com/group/project', false)).toEqual(
+      err('unsupportedHost')
+    )
   })
 
   const cases: [string, string, unknown][] = [
@@ -168,6 +172,14 @@ describe('parseSyncUrl: GitLab（PR 12 まで未対応。解釈そのものは�
   ]
   it.each(rejected)('拒否: %s', (_label, input, error) => {
     expect(parse(input)).toEqual(err(error))
+  })
+
+  // 本番の既定（parseSyncUrl）でも、表の全行が同じ結果になる（切替の配線の取り違えがない）
+  it.each(cases)('既定の parseSyncUrl でも同じ: %s', (_label, input, expected) => {
+    expect(parseSyncUrl(input)).toEqual(expected)
+  })
+  it.each(rejected)('既定の parseSyncUrl でも同じ拒否: %s', (_label, input, error) => {
+    expect(parseSyncUrl(input)).toEqual(err(error))
   })
 })
 
@@ -235,15 +247,35 @@ describe('getSyncTarget・保存キー', () => {
     }
   )
 
-  it('GitLab のキーは gitlab.com~… で、GitHub のキーと衝突しない（GitLab は PR 12 まで未対応）', () => {
+  it('GitLab のキーは gitlab.com~… で、GitHub のキーと衝突しない', () => {
     expect(repoKeyOf('gitlab', 'gitlab.com', 'group/sub/project')).toBe(
       'gitlab.com~group~sub~project'
     )
     expect(repoKeyOf('github', 'github.com', 'owner/repo')).toBe('owner/repo')
-    // 今の既定では gitlab.com の URL は未対応。生の値がキーになる
+    // PR 12 から gitlab.com の URL は GitLab と認識し、キーは gitlab.com~…
     const t = getSyncTarget(settings('https://gitlab.com/g/p'))
-    expect(t.provider).toBeNull()
-    expect(t.error).toBe('unsupportedHost')
+    expect(t.provider).toBe('gitlab')
+    expect(t.key).toBe('gitlab.com~g~p')
+    expect(t.repoName).toBe('g/p')
+  })
+
+  /**
+   * 方針（#384）: PR 12a より前に保存されていた gitlab.com の URL は、未対応のホスト（認識できない値）として
+   * 生の値をキーにしていた。PR 12a から GitLab と認識し、キーは gitlab.com~… に変わる。手元のデータの
+   * 移し替えはしない（PR 6a 以降の画面は未対応の値を設定に書かず、それより前に書けたとしても同期できない値で、
+   * リモートのデータは無い。新しいキーで Pull し直せば揃う）
+   */
+  it('以前に保存されていた gitlab.com の URL は、保存キーが生の値から gitlab.com~… に変わる（移し替えはしない）', () => {
+    const value = 'https://gitlab.com/g/p'
+    // 以前の解釈（GitLab を認識しない）では未対応のホスト
+    expect(parseSyncUrlWith(value, false)).toEqual(err('unsupportedHost'))
+    // 未対応のホストの値のキーは生の値（以前の gitlab.com の URL も同じ扱いだった）
+    expect(getSyncTarget(settings('https://gitlab.example.com/g/p')).key).toBe(
+      'https://gitlab.example.com/g/p'
+    )
+    // 今は GitLab のキー
+    expect(getSyncTarget(settings(value)).key).toBe('gitlab.com~g~p')
+    expect(getSyncTarget(settings(value)).key).not.toBe(value)
   })
 })
 

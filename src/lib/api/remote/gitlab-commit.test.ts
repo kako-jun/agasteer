@@ -135,7 +135,7 @@ describe('GitLabRemote.commitTree', () => {
     expect(await remote().commitTree(plan())).toEqual({
       kind: 'failed',
       stage: 'ref',
-      failure: { kind: 'http', httpStatus: 403 },
+      failure: { kind: 'http', httpStatus: 403, protectedBranch: true },
     })
     expect(diag.fn.mock.calls).toEqual([
       ['commit-failed', { httpStatus: 403, reason: 'protected' }],
@@ -160,7 +160,11 @@ describe('GitLabRemote.commitTree', () => {
     const fn = stub(() => json(201, { id: NEW, parent_ids: [H0] }))
     const item = { path: '.agasteer/notes/a.md', mode: '100644', type: 'blob', content: 'x' }
     const r = await remote().commitTree(plan([item, { ...item, content: 'y' }]))
-    expect(r).toEqual({ kind: 'failed', stage: 'commit', failure: { kind: 'malformed' } })
+    expect(r).toEqual({
+      kind: 'failed',
+      stage: 'commit',
+      failure: { kind: 'malformed', duplicatePath: true },
+    })
     expect(fn).not.toHaveBeenCalled()
     expect(diag.fn.mock.calls).toEqual([['commit-failed', { reason: 'duplicate-path' }]])
   })

@@ -98,6 +98,8 @@ export type MediaListRemoteResult =
   | { kind: 'ok'; entries: MediaTreeEntry[]; truncated: boolean }
   | { kind: 'empty' }
   | MediaHttpFailure
+  /** HTTP は成功したが応答が想定と違う（GitLab の途中のページの形崩れ・API の外を指す `Link`） */
+  | MediaUnexpectedResponse
   | MediaUnsupported
 
 /** 表示のための取得（既定ブランチの内容。URL のブランチのセグメントは使わない。#264） */

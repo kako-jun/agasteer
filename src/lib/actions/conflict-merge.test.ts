@@ -6,7 +6,7 @@ import type { Leaf, Note, Metadata } from '../types'
 import { FakeRemote } from '../api/__tests__/fake-remote/fake-remote'
 import { createGitLabWire } from '../api/__tests__/fake-remote/gitlab-wire'
 
-// 同期先の判別だけ GitLab を認識する版に差し替える（GitLab の入口のテスト用。GitHub の設定はそのまま。PR 12 まで）
+// 同期先の判別だけ GitLab を認識する版に差し替える（GitLab の入口のテスト用。GitHub の設定はそのまま。PR 12a からは本物も GitLab を認識する）
 vi.mock('../sync/sync-target', async (importOriginal) =>
   (await import('../api/__tests__/fake-remote/push-kit-mocks')).gitlabAwareSyncTarget(
     importOriginal

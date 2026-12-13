@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * 接続テストの結合（#380）。`getSyncTarget` を GitLab に差し替え、`GitLabRemote` の実物を偽の GitLab（`GitLabWire`）の
- * 上で動かして、画面に出る結果（文言キー・E コード）まで通す。GitLab が画面から認識されるのは PR 12 なので、
- * 同期先の判定だけをモックする（写像だけの固定は connection-test-scope.test.ts）。
+ * 上で動かして、画面に出る結果（文言キー・E コード）まで通す。同期先の判定は
+ * GitLab を認識する版に差し替えたまま（PR 12a からは本物も認識する）（写像だけの固定は connection-test-scope.test.ts）。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FakeRemote } from './__tests__/fake-remote/fake-remote'

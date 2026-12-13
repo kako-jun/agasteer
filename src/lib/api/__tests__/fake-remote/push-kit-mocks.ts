@@ -1,9 +1,9 @@
 /**
  * Push のテスト（`push-parity.test.ts`・`push-gitlab.test.ts`）が共有する `vi.mock` の工場関数（#381 / #360 PR 9）。
  *
- * GitLab の URL を `parseSyncUrl` が認識するのは PR 12 なので、同期先の判別（`getSyncTarget`・
+ * PR 11 まで `parseSyncUrl` が GitLab の URL を認識しなかったので、同期先の判別（`getSyncTarget`・
  * `validateSyncSettings`）だけを GitLab を認識する版（`parseSyncUrlWith(value, true)`）に差し替える。
- * GitHub の設定の判別は元の関数のまま。
+ * GitHub の設定の判別は元の関数のまま。PR 12a からは本物も GitLab を認識する（差し替えは残している）。
  *
  * `vi.mock` は巻き上げられるので、各テストファイルでは工場の中で動的 import して呼ぶ:
  * `vi.mock(path, async (orig) => (await import('./push-kit-mocks')).gitlabAwareSyncTarget(orig))`

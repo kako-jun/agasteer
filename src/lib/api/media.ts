@@ -72,11 +72,15 @@ export type MediaFetchResult =
   | { ok: false; errorKind: MediaErrorKind; httpStatus?: number }
 
 /**
- * メディア機能が使える設定（認識できる同期先 + その同期先のトークン）かを判定する。
+ * 設定の同期先のメディアの置き場が使える（認識できる同期先 + その同期先のトークン）かを判定する。
+ * 置き場を設定から決める操作（添付・取り込みのアップロード・ライブラリの一覧と削除・容量）の入口の判定。
  * UI 側（添付フロー）が事前判定に使えるよう export する（#243 レビュー nit-3）。
  * GitHub は `owner/repo`（URL 形式でも可）と `settings.token`。先頭スラッシュ（"/repo"）・末尾スラッシュ
- * （"owner/"）・3 段以上は弾く。GitLab は `settings.gitlabToken`（#383 PR 11b。`parseSyncUrl` が
- * gitlab.com を認識するのは PR 12 なので、それまで GitLab の設定は未設定のまま）
+ * （"owner/"）・3 段以上は弾く。GitLab は `settings.gitlabToken`。
+ *
+ * URL から始まる操作（表示の取得・保留のアップロードのやり直し）はこれを見ない。URL の同期先のトークン
+ * （`hasMediaToken`）だけで決める（E-2・#384）。設定の同期先が未設定・別の同期先でも、トークンのある
+ * 同期先の URL は表示し、保留はその URL の置き場へ上げる
  */
 export function isMediaConfigured(settings: Settings): boolean {
   const target = getSyncTarget(settings)
@@ -126,7 +130,8 @@ export async function ensureMediaRepo(
   settings: Settings,
   target?: { provider: MediaProvider; repoPath: string }
 ): Promise<{ ok: boolean; errorKind?: MediaErrorKind; httpStatus?: number }> {
-  if (!isMediaConfigured(settings) || (target && !hasMediaToken(settings, target.provider))) {
+  // URL から確保するときは、その URL の同期先のトークンだけを見る（設定の同期先によらない。E-2・#384）
+  if (target ? !hasMediaToken(settings, target.provider) : !isMediaConfigured(settings)) {
     return { ok: false, errorKind: 'not_configured' }
   }
   try {
@@ -370,7 +375,8 @@ let retryInFlight = false
 export async function retryPendingUploads(
   settings: Settings
 ): Promise<{ attempted: number; uploaded: number }> {
-  if (retryInFlight || !isMediaConfigured(settings)) {
+  // 保留は URL ごとの置き場へ上げる（uploadPendingItem）。どの同期先のトークンも無ければ何もしない（#384）
+  if (retryInFlight || !(hasMediaToken(settings, 'github') || hasMediaToken(settings, 'gitlab'))) {
     return { attempted: 0, uploaded: 0 }
   }
   retryInFlight = true
@@ -435,14 +441,12 @@ export function initMediaOnlineRetry(getSettings: () => Settings): () => void {
  * default branch が master のアカウントで 404 になる。
  */
 export async function fetchMedia(url: string, settings: Settings): Promise<MediaFetchResult> {
-  if (!isMediaConfigured(settings)) {
-    return { ok: false, errorKind: 'not_configured' }
-  }
   const parsed = parseMediaUrl(url)
   if (!parsed) {
     return { ok: false, errorKind: 'invalid_url' }
   }
-  // その URL の同期先のトークンが無ければ通信しない（トークンを別のホストへ送らない。E-2）
+  // その URL の同期先のトークンが無ければ通信しない（トークンを別のホストへ送らない。E-2）。
+  // 設定の同期先（未設定・別の同期先）は見ない（#384）
   if (!hasMediaToken(settings, parsed.provider)) {
     return { ok: false, errorKind: 'not_configured' }
   }

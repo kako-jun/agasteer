@@ -31,6 +31,7 @@ export function describeStaleCheckFailure(
     httpStatus?: number
     stage?: 'repo' | 'ref'
     rateLimitInfo?: RateLimitInfo
+    insufficientScope?: true
   }
   const httpStatus = r.httpStatus
   const ref = r.stage === 'ref'
@@ -49,6 +50,14 @@ export function describeStaleCheckFailure(
   }
   // HTTP 応答が返った失敗（401・403・404・5xx のすべて）: リポ取得 E-1002、ブランチ取得 E-1005
   if ((r.status === 'auth_error' || r.status === 'network_error') && httpStatus !== undefined) {
+    // 権限不足の 403（GitLab だけ）は、同じ E コードのまま固定文言でマニュアルへ誘導する（#384）
+    if (r.insufficientScope) {
+      return {
+        messageKey: 'settings.gitlab.scopeMissing',
+        errorCode: ref ? 'E-1005' : 'E-1002',
+        httpStatus,
+      }
+    }
     return ref
       ? { messageKey: 'github.branchFetchFailed', errorCode: 'E-1005', httpStatus }
       : { messageKey: 'github.repoFetchFailed', errorCode: 'E-1002', httpStatus }

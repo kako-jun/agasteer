@@ -22,6 +22,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { vi } from 'vitest'
 import type { Leaf, Note } from '../../../types'
 import { type WireCall, type GitHubWire } from './github-wire'
+import type { GitLabWire } from './gitlab-wire'
 import type { FakeRemote } from './fake-remote'
 
 type Mods = {
@@ -40,7 +41,8 @@ type Mods = {
 
 export interface World {
   remote: FakeRemote
-  wire: GitHubWire
+  /** GitHub 形式か GitLab 形式（同じ形 `{ fetch, calls, resetCalls }`。#384 で GitLab の通しシナリオ） */
+  wire: GitHubWire | GitLabWire
   repo: string
   /** 全端末で共有する固定の時計 */
   clock: { now(): number; set(ms: number): void; advance(ms: number): void }
@@ -111,11 +113,17 @@ export class Device {
       ) as never
     )
     // 保存値が URL でも、手元の保存キーは getSyncTarget の key（`owner/repo`）。本番の起動と同じ
-    await d.mods.data.setCurrentRepo(getSyncTarget({ repoName }).key as RepoKey)
-    stores.settings.value = { ...stores.settings.value, token, repoName }
+    const target = getSyncTarget({ repoName })
+    await d.mods.data.setCurrentRepo(target.key as RepoKey)
+    // トークンは同期先ごとの欄に入れる（GitLab は gitlabToken。GitHub のトークンは空のまま。#384）
+    const tokens = target.provider === 'gitlab' ? { token: '', gitlabToken: token } : { token }
+    stores.settings.value = { ...stores.settings.value, ...tokens, repoName }
     // トークンは保存しない（保存すると非同期の暗号化が後から localStorage に書き込み、端末の切り替えやテスト終了と競合する。
     // 端末はトークンをストアから使う）。リポ名の控えが空にならないことだけが目的
-    if (persistSettings) d.mods.data.saveSettings({ ...stores.settings.value, token: '' })
+    if (persistSettings) {
+      const unsaved = target.provider === 'gitlab' ? { token: '', gitlabToken: '' } : { token: '' }
+      d.mods.data.saveSettings({ ...stores.settings.value, ...unsaved })
+    }
     d.leave()
     return d
   }

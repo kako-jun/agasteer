@@ -21,7 +21,9 @@ vi.mock('../stores', () => ({
 }))
 vi.mock('../api', () => ({ fetchRemotePushCount: mocks.fetchRemotePushCount }))
 vi.mock('../ui', () => ({ choiceAsync: mocks.choiceAsync, showPullToast: mocks.toast }))
-vi.mock('../ui/icons', () => ({ PULL_ICON: 'PULL_ICON', PUSH_ICON: 'PUSH_ICON' }))
+vi.mock('../ui/icons', () => ({
+  syncIcons: () => ({ pull: 'PULL_ICON', push: 'PUSH_ICON' }),
+}))
 vi.mock('../diagnostics/record', () => ({ recordDiag: mocks.recordDiag }))
 vi.mock('./conflict-merge', () => ({
   analyzeConflictMerge: mocks.analyzeConflictMerge,

@@ -51,8 +51,14 @@ import {
   type ArchiveContent,
   type ArchiveReadOptions,
 } from './github/pull-archive'
-import { readPulledMetadata, resolvePullBase, type PullErrorCodes } from './github/pull-base'
-import { getSyncTarget } from '../sync/sync-target'
+import {
+  readPulledMetadata,
+  repoInfoPullFailure,
+  resolvePullBase,
+  type PullErrorCodes,
+  type RepoInfoErrorCodes,
+} from './github/pull-base'
+import { summarizeLeafReadFailures } from './github/leaf-read-failure'
 import {
   PUSH_STAGE_REFS,
   PUSH_STAGE_BASE_TREE,
@@ -182,6 +188,21 @@ export interface PullOptions {
 }
 
 // Pull のエラーコード（pull-base.ts の共通処理に渡す）
+/** Pull（Home）のリポジトリ情報の読み取りの失敗 */
+const HOME_REPO_INFO_CODES: RepoInfoErrorCodes = {
+  notFound: 'E-2001',
+  rateLimited: 'E-2002',
+  noPermission: 'E-2003',
+  failed: 'E-2004',
+}
+
+/** アーカイブのリポジトリ情報の読み取りの失敗（401 も E-4004） */
+const ARCHIVE_REPO_INFO_CODES: RepoInfoErrorCodes = {
+  notFound: 'E-4002',
+  rateLimited: 'E-4003',
+  failed: 'E-4004',
+}
+
 const HOME_PULL_CODES: PullErrorCodes = {
   refRateLimited: 'E-2012',
   refFailed: 'E-2011',
@@ -290,7 +311,13 @@ export interface PushOptions {
 /**
  * HTTP の失敗（`remote` が正規化したもの）を、Push の失敗結果にする。
  * レート制限なら rateLimited、そうでなければ message・errorCode。HTTP 以外の失敗
- * （応答の本文が壊れていて値を取り出せない）は、従来どおり例外として扱う（呼び出し側の catch が networkError にする）
+ * （応答の本文が壊れていて値を取り出せない）は、従来どおり例外として扱う（呼び出し側の catch が networkError にする）。
+ *
+ * GitLab だけの印（#384。GitHub の失敗には付かないので、GitHub の結果は変わらない）:
+ * - 保護ブランチでの拒否（`protectedBranch`。`commitTree` の段階 `ref` だけ）は、その段階の E コード（E-1016）のまま
+ *   文言だけ `github.protectedBranch`
+ * - 権限不足の 403（`insufficientScope`）は、その段階の E コードのまま文言だけ `settings.gitlab.scopeMissing`
+ * - 送る前の検査で止めたパスの重なり（`duplicatePath`）は、例外の経路と同じ E-1017 で文言だけ `github.duplicatePath`
  */
 function pushFailure(
   failure: RemoteFailure,
@@ -298,7 +325,26 @@ function pushFailure(
   errorCode: string,
   rateLimitedCode: string
 ): SaveResult {
+  if (failure.kind === 'malformed' && failure.duplicatePath) {
+    return { success: false, message: 'github.duplicatePath', errorCode: 'E-1017' }
+  }
   if (failure.kind !== 'http') throw new Error(`Unexpected remote failure: ${failure.kind}`)
+  if (failure.protectedBranch) {
+    return {
+      success: false,
+      message: 'github.protectedBranch',
+      errorCode,
+      httpStatus: failure.httpStatus,
+    }
+  }
+  if (failure.insufficientScope) {
+    return {
+      success: false,
+      message: 'settings.gitlab.scopeMissing',
+      errorCode,
+      httpStatus: failure.httpStatus,
+    }
+  }
   if (isRateLimitedFailure(failure)) {
     return {
       success: false,
@@ -309,6 +355,22 @@ function pushFailure(
     }
   }
   return { success: false, message, errorCode, httpStatus: failure.httpStatus }
+}
+
+/**
+ * Push の最初の metadata.json の読み取りの HTTP の失敗（E-1009）。
+ * レート制限も E-1009 の `github.metadataFetchFailed` のまま（pushFailure の rateLimited には通さない）。
+ * 権限不足の 403（GitLab だけ）は E-1009 のまま文言だけ `settings.gitlab.scopeMissing`（#384）
+ */
+function metadataFetchFailure(failure: RemoteFailure & { kind: 'http' }): SaveResult {
+  return {
+    success: false,
+    message: failure.insufficientScope
+      ? 'settings.gitlab.scopeMissing'
+      : 'github.metadataFetchFailed',
+    errorCode: 'E-1009',
+    httpStatus: failure.httpStatus,
+  }
 }
 
 const COMMIT_STAGE_TO_PUSH_STAGE: Record<CommitStage, number> = {
@@ -500,12 +562,7 @@ export async function pushAllWithTreeAPI(
       // metadata.jsonが既存treeに存在する → Blob APIで取得（同一commitから読み取り）
       const metadataBlob = await remote.readBlob(metadataJsonSha, pushExtras)
       if (metadataBlob.kind === 'failed' && metadataBlob.failure.kind === 'http') {
-        return {
-          success: false,
-          message: 'github.metadataFetchFailed',
-          errorCode: 'E-1009',
-          httpStatus: metadataBlob.failure.httpStatus,
-        }
+        return metadataFetchFailure(metadataBlob.failure)
       }
       // 応答の本文が読めない（元のバイト列が無い）場合は、下の catch で中止になる
       let metadataBytes: Uint8Array | undefined
@@ -669,6 +726,7 @@ export async function pushAllWithTreeAPI(
       if (committed.stage === 'head') {
         return pushFailure(committed.failure, 'github.branchFetchFailed', 'E-1005', 'E-1003')
       }
+      // 保護ブランチでの拒否（GitLab だけ）も、ここで pushFailure が E-1016 のまま専用の文言にする（#384）
       return pushFailure(committed.failure, 'github.branchUpdateFailed', 'E-1016', 'E-1015')
     }
     // できたコミットの親が Push の開始時の先端（H0）でなければ、成功扱いにしない（設計書 §1.2）。
@@ -687,12 +745,7 @@ export async function pushAllWithTreeAPI(
     const newCommitSha = committed.commitSha
 
     // #317: 診断ログ用に ref を読み直して PATCH した SHA と照合（記録専用・await しない）
-    void recordRefVerification(
-      getSyncTarget(settings).repoName,
-      settings.token,
-      branch,
-      newCommitSha
-    )
+    void recordRefVerification(settings, branch, newCommitSha)
 
     return {
       success: true,
@@ -746,22 +799,8 @@ export async function pullFromGitHub(
     if (repoInfo.kind === 'failed') {
       const f = repoInfo.failure
       if (f.kind !== 'http') throw new Error(`Unexpected remote failure: ${f.kind}`)
-      const fail = (message: string, errorCode: string) => ({
-        success: false as const,
-        message,
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode,
-        httpStatus: f.httpStatus,
-      })
-      if (f.httpStatus === 404) return fail('github.repoNotFound', 'E-2001')
-      // レート制限チェック
-      if (isRateLimitedFailure(f)) {
-        return { ...fail('github.rateLimited', 'E-2002'), rateLimitInfo: f.rateLimitInfo }
-      }
-      if (f.httpStatus === 401) return fail('github.noPermission', 'E-2003')
-      return fail('github.repoFetchFailed', 'E-2004')
+      const failure = repoInfoPullFailure(f, HOME_REPO_INFO_CODES)
+      return { ...failure, notes: [], leaves: [], metadata: defaultMetadata }
     }
     const defaultBranch = repoInfo.branch
 
@@ -876,8 +915,9 @@ export async function pullFromGitHub(
     })
 
     // リーフを並列取得（コールバック付き）
-    // 失敗したリーフのパスを追跡
+    // 失敗したリーフのパスと失敗を追跡（失敗はまとめた文言を決める。#384）
     const failedLeafPaths: string[] = []
+    const leafFailures: RemoteFailure[] = []
 
     const leaves = await runWithConcurrency(
       sortedTargets,
@@ -905,6 +945,7 @@ export async function pullFromGitHub(
         if (contentRes.kind === 'failed') {
           // 失敗を記録
           failedLeafPaths.push(target.relativePath)
+          leafFailures.push(contentRes.failure)
           console.error(
             `Failed to fetch leaf: ${target.relativePath} (status: ${
               'httpStatus' in contentRes.failure ? contentRes.failure.httpStatus : undefined
@@ -940,7 +981,8 @@ export async function pullFromGitHub(
       )
       return {
         success: false,
-        message: 'github.pullIncomplete',
+        // 権限不足の 403（GitLab だけ）が混ざっていれば、E-2008 のまま文言だけ scopeMissing（#384）
+        ...summarizeLeafReadFailures(leafFailures, 'github.pullIncomplete'),
         notes: [],
         leaves: [],
         metadata: defaultMetadata,
@@ -1003,7 +1045,10 @@ function headShaFailure(failure: RemoteFailure, stage: HeadShaStage): FetchHeadS
   }
   if (failure.rateLimitInfo) extra.rateLimitInfo = failure.rateLimitInfo
   if (failure.httpStatus === 401 || failure.httpStatus === 403) {
-    return { status: 'auth_error', ...extra }
+    // 権限不足の 403（GitLab だけ）は印を添える（中止の文言を固定文言にする。#384）
+    return failure.insufficientScope
+      ? { status: 'auth_error', ...extra, insufficientScope: true }
+      : { status: 'auth_error', ...extra }
   }
   return { status: 'network_error', ...extra }
 }
@@ -1216,20 +1261,8 @@ export async function pullArchive(
     if (repoInfo.kind === 'failed') {
       const f = repoInfo.failure
       if (f.kind !== 'http') throw new Error(`Unexpected remote failure: ${f.kind}`)
-      const fail = (message: string, errorCode: string) => ({
-        success: false as const,
-        message,
-        notes: [],
-        leaves: [],
-        metadata: defaultMetadata,
-        errorCode,
-        httpStatus: f.httpStatus,
-      })
-      if (f.httpStatus === 404) return fail('github.repoNotFound', 'E-4002')
-      if (isRateLimitedFailure(f)) {
-        return { ...fail('github.rateLimited', 'E-4003'), rateLimitInfo: f.rateLimitInfo }
-      }
-      return fail('github.repoFetchFailed', 'E-4004')
+      const failure = repoInfoPullFailure(f, ARCHIVE_REPO_INFO_CODES)
+      return { ...failure, notes: [], leaves: [], metadata: defaultMetadata }
     }
     const defaultBranch = repoInfo.branch
 

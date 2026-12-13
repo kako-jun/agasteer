@@ -603,7 +603,9 @@ Gitにはディレクトリの概念がないため、空のノート（リー�
 | E-4001〜E-4016 | `pullArchive`                  | アーカイブPullのエラー                                                                              |
 | E-5001〜E-5003 | `executePush` / `pushToGitHub` | Push前バリデーション。E-5003 は Push 前のリモート確認が取れず中止し、原因を特定できないとき（#360） |
 
-エラーコードは各関数の return 文に `errorCode` フィールドとして定義されている。`sync-handlers.ts` の `translateGitHubMessage` が翻訳済みメッセージの末尾にコードを付与して表示する。
+エラーコードは各関数の return 文に `errorCode` フィールドとして定義されている。`sync-handlers.ts` の `translateGitHubMessage` が翻訳済みメッセージの末尾にコードを付与して表示する（翻訳するキーは `github.*`・`toast.*`・`settings.gitlab.*`）。
+
+同期先が GitLab のときの固定文言（トークンの権限不足・保護ブランチ・名前の置き換えによるパスの重なり）は、E コードを新設せず、同じ段階の失敗と同じコードに出す。対応は `gitlab-design.md` §4.13。
 
 HTTPレスポンスが取得できたエラーでは、ステータスコードも併記される（例: `E-1002/403`）。
 ネットワークエラーやバリデーションエラーなど、HTTPレスポンスがない場合はエラーコードのみ表示される。

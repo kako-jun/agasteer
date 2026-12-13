@@ -5,7 +5,7 @@
  * `GitLabWire`（偽リモート）の上で、`SyncRemote.openBlobBatch` と、それを使う Pull（`pullFromGitHub`）・
  * スナップショット（`fetchCommitSnapshot`）を流す。スナップショットは 429 で待たない（比較の 20 秒の上限に
  * 負けるため）。GitHub 版の窓口が通信を変えないことも確かめる。
- * 同期先の判別だけ GitLab を認識する版に差し替える（PR 12 まで）。
+ * 同期先の判別だけ GitLab を認識する版に差し替える（PR 12a からは本物も認識する。差し替えは残している）。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 

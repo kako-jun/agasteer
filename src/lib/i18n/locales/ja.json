@@ -117,11 +117,14 @@
     "title": "設定",
     "qrCodeDescription": "スマホ用QRコード",
     "sync": {
+      "title": "同期先との連携",
+      "enterUrlFirst": "先にリポジトリの URL を入れてください。",
       "unrecognizedUrl": "https://github.com/owner/repo の形で入れてください。",
       "unsupportedHost": "対応している同期先は github.com です。",
       "credentialsInUrl": "URL に認証情報を含めないでください。トークンはトークン欄に入れてください。"
     },
     "gitlab": {
+      "tokenPlaceholder": "glpat-...",
       "scopeMissing": "トークンの権限が足りません。マニュアルの「トークンの権限」を確認してください。",
       "mediaHistoryNote": "GitLab ではメディアの履歴を整理できないため、削除したメディアも容量に残ります（現在の目安: {size}）。",
       "mediaHistoryNoteNoSize": "GitLab ではメディアの履歴を整理できないため、削除したメディアも容量に残ります。"
@@ -488,6 +491,8 @@
     "metadataFetchFailed": "メタデータ取得に失敗しました（再試行してください）",
     "metadataUnreadable": "metadata.json を正しく読み取れませんでした。再試行しても直らない場合は、リポジトリの .agasteer/ 内の metadata.json の内容を確認してください",
     "networkError": "ネットワークエラー",
+    "protectedBranch": "ブランチが保護されていて書き込めません。GitLab のプロジェクトの「保護ブランチ」の設定を確認してください。",
+    "duplicatePath": "名前の記号の置き換えと、連続する空白を 1 つにまとめた結果、同じ保存先になるノートかリーフがあるため Push できません。記号（\\ / : * ? \" < > | #）・連続する空白・長い名前を含むものを、ほかと重ならない名前に変えてください。",
     "connectionOk": "接続OK（認証・リポジトリ参照に成功）",
     "pullOk": "Pullしました",
     "pullMetadataRepaired": "リモートの metadata.json が壊れていました。手元に並び順・バッジがあればそれを残しました。次の Push で修復されます",

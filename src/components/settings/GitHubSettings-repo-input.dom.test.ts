@@ -213,3 +213,64 @@ describe('リポジトリ欄の入力の確定', () => {
     expect(hint()).toEqual(['settings.sync.unrecognizedUrl'])
   })
 })
+
+describe('GitLab の URL の確定（#384・設計書 §3.1）', () => {
+  it('スキームなし・ホストの大文字・.git は、https と小文字のホストに整えて書く（パスの大文字小文字は保つ）', async () => {
+    render('')
+    await type('GitLab.com/G/Sub/P.git')
+    await blur()
+    expect(repoCalls()).toEqual([{ repoName: 'https://gitlab.com/G/Sub/P' }])
+    expect(repoInput().value).toBe('https://gitlab.com/G/Sub/P')
+  })
+
+  it('`/-/` 以降・クエリ・フラグメントは落として、プロジェクトの URL を書く', async () => {
+    render('')
+    await type('https://gitlab.com/g/p/-/tree/main?x=1#y')
+    await blur()
+    expect(repoCalls()).toEqual([{ repoName: 'https://gitlab.com/g/p' }])
+  })
+
+  it('認証情報つきの GitLab の URL は、設定にも履歴にも一度も書かない', async () => {
+    render('')
+    await type('https://oauth2:glpat-SECRET@gitlab.com/g/p')
+    await blur()
+    expect(onChange).not.toHaveBeenCalled()
+    expect(hint()).toEqual(['settings.sync.credentialsInUrl'])
+  })
+
+  it('1 階層だけの GitLab の URL は書かず、未認識の案内を出す', async () => {
+    render('')
+    await type('https://gitlab.com/p')
+    await blur()
+    expect(repoCalls()).toEqual([])
+    expect(hint()).toEqual(['settings.sync.unrecognizedUrl'])
+  })
+
+  it('www.gitlab.com は書かず、未対応のホストの案内を出す', async () => {
+    render('')
+    await type('https://www.gitlab.com/g/p')
+    await blur()
+    expect(repoCalls()).toEqual([])
+    expect(hint()).toEqual(['settings.sync.unsupportedHost'])
+  })
+
+  it('リポを開くリンクは、GitLab のプロジェクトの URL を開く', async () => {
+    render('https://gitlab.com/g/sub/p')
+    expect(target.querySelector<HTMLAnchorElement>('.repo-link-button')?.href).toBe(
+      'https://gitlab.com/g/sub/p'
+    )
+  })
+
+  it('履歴から GitLab の URL を選ぶと確定する', async () => {
+    render('https://github.com/o/r', ['https://github.com/o/r', 'https://gitlab.com/g/p'])
+    target.querySelector<HTMLButtonElement>('.dropdown-toggle')!.click()
+    await tick()
+    const item = Array.from(
+      target.querySelectorAll<HTMLButtonElement>('.dropdown-item-select')
+    ).find((b) => b.textContent?.trim() === 'https://gitlab.com/g/p')!
+    item.click()
+    await tick()
+    expect(repoCalls()).toEqual([{ repoName: 'https://gitlab.com/g/p' }])
+    expect(repoInput().value).toBe('https://gitlab.com/g/p')
+  })
+})
