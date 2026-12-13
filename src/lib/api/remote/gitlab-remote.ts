@@ -1,20 +1,24 @@
 /**
- * GitLab 版の `SyncRemote`（#360 PR 8・#380）。読み取り系だけ。Push（commitTree・initEmptyRepo）は PR 9
+ * GitLab 版の `SyncRemote`（#360）。読み取り系は PR 8（#380）、Push（`commitTree`・`initEmptyRepo`）は PR 9（#381）
  *
- * 設計書 docs/development/gitlab-design.md §1.3〜§1.6・§1.8、実測は gitlab-probe-results.md。
+ * 設計書 docs/development/gitlab-design.md §1.2〜§1.6・§1.8、実測は gitlab-probe-results.md。
  * GitLab は tree SHA を持たず、ツリーを `ref=<コミット SHA>` で直接読む（commit → tree の 2 段が要らない）。
  *
  * - 空の判定: リポジトリの空は `GET /projects/:id` の `empty_repo` だけで決める。ブランチの 404 だけでは空にしない
  *   （誤判定で手元が消えるのを防ぐ。§1.4）。ツリーの空は「`path` なしのルートが 200 で 0 件」のときだけ（C3）
- * - レート制限は 429 のみ。待ち時間（`Retry-After`）はブラウザから読めないので 60 秒固定（C5）
- * - 403 `insufficient_granular_scope` は `insufficientScope` で印を付ける（権限名は取り出さない）
+ * - リクエスト・失敗の正規化（429 のレート制限・403 の権限不足）は `gitlab-http.ts`
+ * - Push: H0 の tree と目標の tree の差分を actions にし、送る前に検算する（`gitlab-actions.ts`）。metadata.json の
+ *   update・delete にだけ H0 での `last_commit_id` を付け、送る直前に先端を読み直し、H0 のままのときだけ
+ *   `POST /repository/commits` を 1 回送る（`force`・`start_sha`・作者なし。再送しない。段階ごとの部品は `gitlab-commit.ts`）。
+ *   空リポジトリは初期コミットを作らず（`deferred`）、最初のコミットが全部を作る
  * - E コード・i18n キーは決めない（上の層が段階と失敗の種類から選ぶ）
  */
 
 import type { Settings } from '../../types'
 import { getSyncTarget } from '../../sync/sync-target'
 import { getSyncBranch } from '../github/sync-target'
-import type { RateLimitInfo } from '../github/rate-limit'
+import { attachLastCommitId, prepareActions, rereadResult, sendCommit } from './gitlab-commit'
+import { GITLAB_API, gitlabFailure, gitlabGet, type GitLabClient } from './gitlab-http'
 import type {
   CheckConnectionResult,
   CommitInfoResult,
@@ -34,14 +38,10 @@ import type {
   VerifyHeadResult,
 } from './types'
 
-export const GITLAB_API = 'https://gitlab.com/api/v4'
-
 /** ツリーの 1 ページの件数（設計書 §1.5） */
 const TREE_PER_PAGE = 100
 /** ページ数の上限（10 万エントリ。超えたら truncated と同じ扱い。§1.5） */
 export const TREE_MAX_PAGES = 1000
-/** 429 のときの待ち秒数（`Retry-After` はブラウザから読めない。C5） */
-const RATE_LIMIT_WAIT_SECONDS = 60
 
 interface ProjectInfo {
   defaultBranch: string | null
@@ -61,35 +61,17 @@ export class GitLabRemote implements SyncRemote {
     return `${GITLAB_API}/projects/${encodeURIComponent(this.settings.projectPath)}`
   }
 
-  private get(url: string, options?: RemoteRequestOptions): Promise<Response> {
-    // `duringPush`（GitHub の共有ヘッダの都合）は GitLab では意味を持たない。
-    // `PRIVATE-TOKEN` だけを付ける（preflight の許可を実測済み）。GET に Content-Type は付けない
-    return fetch(url, {
-      method: 'GET',
-      headers: { 'PRIVATE-TOKEN': this.settings.token },
-      ...(options?.cache ? { cache: options.cache } : {}),
-      ...(options?.signal ? { signal: options.signal } : {}),
-    })
+  private get client(): GitLabClient {
+    return { projectUrl: this.projectUrl, token: this.settings.token }
   }
 
-  /** 成功でない応答を、正規化した失敗にする */
-  private async failure(res: Response): Promise<RemoteFailure> {
-    if (res.status === 429) {
-      const rateLimitInfo: RateLimitInfo = {
-        isRateLimited: true,
-        remainingSeconds: RATE_LIMIT_WAIT_SECONDS,
-      }
-      return { kind: 'http', httpStatus: 429, rateLimitInfo }
-    }
-    if (res.status === 403 && (await isInsufficientScope(res))) {
-      return { kind: 'http', httpStatus: 403, insufficientScope: true }
-    }
-    return { kind: 'http', httpStatus: res.status }
+  private get(url: string, options?: RemoteRequestOptions): Promise<Response> {
+    return gitlabGet(this.client, url, options)
   }
 
   private async loadProject(options?: RemoteRequestOptions): Promise<ProjectResult> {
     const res = await this.get(this.projectUrl, options)
-    if (!res.ok) return { kind: 'failed', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
     let data: unknown
     try {
       data = await res.json()
@@ -133,7 +115,7 @@ export class GitLabRemote implements SyncRemote {
       if (project.info.isEmpty) return { kind: 'empty' }
       return { kind: 'failed', failure: { kind: 'http', httpStatus: 404 } }
     }
-    if (!res.ok) return { kind: 'failed', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
     const commitSha = await commitIdOf(res)
     if (!commitSha)
       return { kind: 'failed', failure: { kind: 'malformed', httpStatus: res.status } }
@@ -155,7 +137,7 @@ export class GitLabRemote implements SyncRemote {
         return { kind: 'failed', stage: 'tree', failure: { kind: 'truncated' } }
       }
       const res: Response = await this.get(url, extras)
-      if (!res.ok) return { kind: 'failed', stage: 'tree', failure: await this.failure(res) }
+      if (!res.ok) return { kind: 'failed', stage: 'tree', failure: await gitlabFailure(res) }
       httpStatus = res.status
       let items: unknown
       try {
@@ -211,7 +193,7 @@ export class GitLabRemote implements SyncRemote {
       `${this.projectUrl}/repository/blobs/${encodeURIComponent(blobSha)}/raw`,
       options
     )
-    if (!res.ok) return { kind: 'failed', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
     try {
       return { kind: 'ok', bytes: new Uint8Array(await res.arrayBuffer()) }
     } catch (e) {
@@ -238,7 +220,7 @@ export class GitLabRemote implements SyncRemote {
       `${this.projectUrl}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(info.branch)}`,
       { cache: 'no-store' }
     )
-    if (!res.ok) return { kind: 'failed', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
     return { kind: 'ok', text: await res.text() }
   }
 
@@ -250,7 +232,7 @@ export class GitLabRemote implements SyncRemote {
       `${this.projectUrl}/repository/commits/${encodeURIComponent(commitSha)}`,
       options
     )
-    if (!res.ok) return { kind: 'failed', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
     let commit: { parent_ids?: unknown; committed_date?: unknown } | null
     try {
       commit = await res.json()
@@ -266,12 +248,30 @@ export class GitLabRemote implements SyncRemote {
   }
 
   async initEmptyRepo(): Promise<InitEmptyRepoResult> {
-    // GitLab は最初のコミットに含める（§1.4）。どう型に畳むかは PR 9
-    throw new Error('GitLabRemote.initEmptyRepo is not implemented yet (PR 9)')
+    // 初期コミットは作らない。最初の `commitTree` が、ルートの `.gitkeep` を含めた全ファイルを 1 コミットで作る（§1.4・C2）
+    return { kind: 'deferred' }
   }
 
-  async commitTree(_plan: CommitTreePlan): Promise<CommitTreeResult> {
-    throw new Error('GitLabRemote.commitTree is not implemented yet (PR 9)')
+  /**
+   * Push の本体（設計書 §1.2）。送る前の検査（差分と検算）→ 照合値（metadata.json の `last_commit_id` を
+   * 不変の `ref=H0` で読む）→ 先端の読み直し → 送信、の順。照合値を読み直しより前に取るので、読み直しから
+   * 送信までの窓は 1 往復分だけになる。H0 のままのときだけ Commits API を 1 回送る（再送しない。E-3）
+   */
+  async commitTree(plan: CommitTreePlan): Promise<CommitTreeResult> {
+    const { branch, baseCommitSha, onStage } = plan
+    onStage?.('upload')
+    const prepared = await prepareActions(plan)
+    if (prepared.kind === 'stop') return prepared.result
+    const guarded = await attachLastCommitId(this.client, prepared.value, baseCommitSha)
+    if (guarded.kind === 'stop') return guarded.result
+    const reread = rereadResult(await this.getHead(branch, { cache: 'no-store' }), baseCommitSha)
+    if (reread) return reread
+    const result = await sendCommit(this.client, branch, guarded.value, baseCommitSha)
+    if (result.kind === 'ok') {
+      onStage?.('commit')
+      onStage?.('finalize')
+    }
+    return result
   }
 
   async verifyHead(branch: string): Promise<VerifyHeadResult> {
@@ -302,18 +302,8 @@ export class GitLabRemote implements SyncRemote {
       `${this.projectUrl}/repository/tree?ref=${encodeURIComponent(branch)}&per_page=1`,
       options
     )
-    if (!res.ok) return { kind: 'failed', stage: 'repo', failure: await this.failure(res) }
+    if (!res.ok) return { kind: 'failed', stage: 'repo', failure: await gitlabFailure(res) }
     return { kind: 'ok' }
-  }
-}
-
-/** 権限不足の 403 か（本文の `error` が `insufficient_granular_scope`。C9・実測） */
-async function isInsufficientScope(res: Response): Promise<boolean> {
-  try {
-    const body = await res.clone().json()
-    return body?.error === 'insufficient_granular_scope'
-  } catch {
-    return false
   }
 }
 

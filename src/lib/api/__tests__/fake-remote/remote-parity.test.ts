@@ -5,7 +5,7 @@
  * GitLab 形式（`GitLabWire`＋`GitLabRemote`）を載せ、同じシナリオを `describe.each` で流して、
  * 読み取り系の結果が同期先に依らず同じ形になることを固定する。形式ごとに違う点（空のリポジトリの判定の根拠、
  * ブランチ 404 の意味、ページ分割）は、後半の形式別のブロックで固定する。
- * 対象は読み取りだけ（Push は PR 9。上の層をまたぐ 2 端末のシナリオは、GitLab が画面から認識される PR 12 以降）。
+ * 対象は読み取りだけ（Push は `push-parity.test.ts`・`push-gitlab.test.ts`（PR 9）。上の層をまたぐ 2 端末のシナリオは、GitLab が画面から認識される PR 12 以降）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeRemote } from './fake-remote'
@@ -503,11 +503,12 @@ describe('GitLab 形式だけの規則', () => {
     })
   })
 
-  it('Push 系はまだ実装していない（PR 9）', async () => {
-    await expect(gl.initEmptyRepo()).rejects.toThrow(/PR 9/)
-    await expect(
-      gl.commitTree({ branch: 'main', baseCommitSha: null, entries: [], startedAt: 0 })
-    ).rejects.toThrow(/PR 9/)
+  it('initEmptyRepo は初期コミットを作らず deferred（通信しない）。差分の無い commitTree は送らずに失敗（#381）', async () => {
+    expect(await gl.initEmptyRepo()).toEqual({ kind: 'deferred' })
+    expect(
+      await gl.commitTree({ branch: 'main', baseCommitSha: null, entries: [], startedAt: 0 })
+    ).toEqual({ kind: 'failed', stage: 'commit', failure: { kind: 'malformed' } })
+    expect(env.calls).toHaveLength(0)
   })
 })
 

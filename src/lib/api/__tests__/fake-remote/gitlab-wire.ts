@@ -2,7 +2,8 @@
  * 偽のリモート: `GitLabWire`（モデル層 `FakeRemote` を GitLab REST v4 の形に変換する。#380 / #360 PR 8）
  *
  * `GitHubWire` と同じ形（`createXxxWire({ remote, ... })` → `{ fetch, calls, resetCalls }`）で、
- * 同じ `FakeRemote` の上に載る。**読み取り系だけ**（Push の `POST /repository/commits` は PR 9）。
+ * 同じ `FakeRemote` の上に載る。読み取り系（PR 8）と、Push の `POST /repository/commits`（PR 9・#381。操作名は
+ * `commitActions`）と、その前に `last_commit_id` を得る `GET /repository/files/:path?ref=`（操作名は `getContents`）。
  * アプリが呼ばない経路（`GET /user` など）は、黙って成功にせず `UnhandledRouteError` で落とす
  * （接続テストが `GET /user` を呼ばないことの検査になる）。
  *
@@ -15,8 +16,22 @@
  *   （ブラウザからは読めないので、アプリは読まない。C5）
  * - 403: `{"error":"insufficient_granular_scope","error_description":"…[Repository: Read]."}`（実測）。
  *   故障注入は `failNext(op, 403, 'insufficient_granular_scope')` の形で行う
+ * - `POST /repository/commits`（C2・C4・C10・C14・C20）: actions を先頭から順に当てる。既にあるパスへの `create` は
+ *   400 `A file with this name already exists`、無いパスへの `update`・`delete` は 400 `A file with this name doesn't exist`。
+ *   親のどれかが今ファイルのパスへの `create` は、そのファイルがあとの action で消えれば黙って落ちて 201、
+ *   消えなければ 400 `13:writing tree …`。今ディレクトリのパスへの `create` は、下のファイルを黙って消してファイルにする。
+ *   先頭が `..` のパスは 400 `Path cannot include directory traversal`、途中の `..` は黙って解決する。
+ *   空リポジトリへの最初のコミットはブランチを作る（親なし）。応答は 201 `{ id, parent_ids, … }`
+ * - `last_commit_id`（C22。実機では未実測。GitLab の実装の文言と順序）: どの action も当てる前に、付いている全 action を
+ *   照合する（`Files::MultiService#validate!`）。ブランチの先端でそのパスを最後に変えたコミットと違えば
+ *   400 `The file has changed since you started editing it: <path>`（「無い」「既にある」より先に返る）。
+ *   先端にそのパスが無ければ照合しない（GitLab は最終コミットが見つからなければ照合で拒否しない。
+ *   消されたパスで履歴に最終コミットが見つかる場合の扱いは再現していない）
+ * - 最終コミット（`last_commit_id`。`FakeRemote.lastCommitForPath`）は**最初の親だけ**を辿って探す。GitLab の
+ *   `last_for_path` は履歴全体（マージの 2 番目以降の親の側も）から探すので、マージコミットを挟む履歴では
+ *   値が違いうる（アプリはマージコミットを作らず、テストもマージを積まないので、差は出ない）
  * - 実測が無く、形を推測した箇所（アプリは本文を読まない）: 401 の本文（`{"message":"401 Unauthorized"}`）、
- *   blob・ファイル 404 の本文
+ *   blob・ファイル 404 の本文、ブランチの無い空でないプロジェクトへのコミットの 400 の本文
  *
  * テスト基盤のみ。
  */
@@ -125,7 +140,7 @@ export function createGitLabWire(options: GitLabWireOptions): GitLabWire {
         return rateLimitResponse()
       }
 
-      const response = execute(remote, route, token)
+      const response = execute(remote, route, token, rawBody)
 
       if (fault?.kind === 'drop') {
         call.fault = `drop ${fault.mode}`
@@ -147,7 +162,7 @@ interface Route {
 }
 
 function matchRoute(method: string, rawUrl: string, project: string): Route | null {
-  if (!rawUrl.startsWith(API) || method !== 'GET') return null
+  if (!rawUrl.startsWith(API) || (method !== 'GET' && method !== 'POST')) return null
   const u = new URL(rawUrl)
   const path = u.pathname.slice('/api/v4'.length)
   const query = u.searchParams
@@ -163,6 +178,10 @@ function matchRoute(method: string, rawUrl: string, project: string): Route | nu
   // `%2F` を含むプロジェクト名は、URL の解釈では 1 つの段になる
   const id = decodeURIComponent(m0[1])
   const rest = m0[2] ?? ''
+  if (method === 'POST') {
+    if (id !== project) return ok('otherRepo')
+    return rest === '/repository/commits' ? ok('commitActions') : null
+  }
   if (id !== project) return ok('otherRepo')
   if (rest === '') return ok('getRepo')
   let m: RegExpExecArray | null
@@ -179,10 +198,18 @@ function matchRoute(method: string, rawUrl: string, project: string): Route | nu
   if ((m = /^\/repository\/files\/([^/]+)\/raw$/.exec(rest))) {
     return ok('getContents', { path: decodeURIComponent(m[1]) })
   }
+  if ((m = /^\/repository\/files\/([^/]+)$/.exec(rest))) {
+    return ok('getContents', { path: decodeURIComponent(m[1]), meta: 'true' })
+  }
   return null
 }
 
-function execute(remote: FakeRemote, route: Route, token: string | undefined): Response {
+function execute(
+  remote: FakeRemote,
+  route: Route,
+  token: string | undefined,
+  rawBody: string | undefined
+): Response {
   try {
     remote.checkToken(token)
     if (route.op === 'otherRepo') throw new RemoteError('not_found', '404 Project Not Found')
@@ -225,10 +252,13 @@ function execute(remote: FakeRemote, route: Route, token: string | undefined): R
           headers: { 'Content-Type': 'application/octet-stream', ...CORS },
         })
       }
+      case 'commitActions':
+        return commitActions(remote, rawBody)
       case 'getContents': {
         const ref = route.query.get('ref')
         const commitSha = ref ? refToCommit(remote, ref) : null
         if (!commitSha) throw new RemoteError('not_found', '404 Commit Not Found')
+        if (route.params.meta) return fileMeta(remote, route.params.path, commitSha)
         const bytes = remote.readFile(route.params.path, commitSha)
         return new Response(Buffer.from(bytes), {
           status: 200,
@@ -242,6 +272,147 @@ function execute(remote: FakeRemote, route: Route, token: string | undefined): R
     if (e instanceof RemoteError) return errorResponse(e)
     throw e
   }
+}
+
+/** 400 の応答（GitLab の Commits API の失敗の形） */
+class CommitRejected extends Error {}
+
+/**
+ * `GET /repository/files/:path?ref=`（JSON。`last_commit_id` は、`ref` のコミットから辿って、そのパスを最後に変えたコミット）。
+ * 本文（`content`）はアプリが読まないので返さない
+ */
+function fileMeta(remote: FakeRemote, path: string, commitSha: string): Response {
+  const hit = remote.files(commitSha).get(path)
+  if (!hit) throw new RemoteError('not_found', '404 File Not Found')
+  return json(200, {
+    file_name: path.split('/').pop(),
+    file_path: path,
+    size: remote.getBlob(hit.sha).length,
+    encoding: 'base64',
+    ref: commitSha,
+    blob_id: hit.sha,
+    commit_id: commitSha,
+    last_commit_id: remote.lastCommitForPath(commitSha, path),
+  })
+}
+
+interface ActionInput {
+  action?: unknown
+  file_path?: unknown
+  content?: unknown
+  encoding?: unknown
+  last_commit_id?: unknown
+}
+
+/** パスの途中の `.`・`..` を解決する（GitLab は途中の `..` を拒否せず黙って解決する。C10） */
+function normalizePath(raw: string): string {
+  if (raw === '..' || raw.startsWith('../') || raw.startsWith('/')) {
+    throw new CommitRejected('Path cannot include directory traversal')
+  }
+  const out: string[] = []
+  for (const seg of raw.split('/')) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') out.pop()
+    else out.push(seg)
+  }
+  return out.join('/')
+}
+
+/**
+ * `POST /repository/commits`。actions を今の先端（空リポジトリなら空）のファイル集合に順に当て、
+ * 1 コミットを積む。`start_sha`・`start_branch`・`force` は受けない（アプリは付けない）
+ */
+function commitActions(remote: FakeRemote, rawBody: string | undefined): Response {
+  const body = (rawBody ? JSON.parse(rawBody) : {}) as {
+    branch?: unknown
+    commit_message?: unknown
+    actions?: unknown
+    start_sha?: unknown
+    start_branch?: unknown
+    force?: unknown
+  }
+  if (body.start_sha !== undefined || body.start_branch !== undefined || body.force !== undefined) {
+    throw new UnhandledRouteError('POST', 'commits with start_sha/start_branch/force')
+  }
+  const branch = String(body.branch ?? '')
+  const actions = Array.isArray(body.actions) ? (body.actions as ActionInput[]) : []
+  const head = remote.headOf(branch)
+  try {
+    if (!head && !remote.isEmpty()) {
+      // 実機では未実測（アプリは既定ブランチにしか送らない）
+      throw new CommitRejected('You can only create or edit files when you are on a branch')
+    }
+    const files = new Map(head ? remote.files(head) : [])
+    // 1 周目: 全 action の `last_commit_id` を、どの action も当てる前に照合する（GitLab の
+    // `Files::MultiService#validate!` → `validate_file_status!`。照合の拒否は「無い」「既にある」より先に返る）
+    for (const a of actions) {
+      if (typeof a.last_commit_id !== 'string') continue
+      const path = normalizePath(String(a.file_path ?? ''))
+      // 先端でそのパスの最終コミットが見つからなければ照合しない（GitLab の `file_has_changed?` は false）
+      const last = head ? remote.lastCommitForPath(head, path) : null
+      if (last !== null && last !== a.last_commit_id) {
+        throw new CommitRejected(`The file has changed since you started editing it: ${path}`)
+      }
+    }
+    // 2 周目: 先頭から順に当てる
+    // 親がファイルだったために落とした create（あとでその親が消えなければ 400）
+    const dropped: string[] = []
+    for (const a of actions) {
+      const path = normalizePath(String(a.file_path ?? ''))
+      const exists = files.has(path)
+      switch (a.action) {
+        case 'delete':
+          if (!exists) throw new CommitRejected("A file with this name doesn't exist")
+          files.delete(path)
+          break
+        case 'update':
+          if (!exists) throw new CommitRejected("A file with this name doesn't exist")
+          files.set(path, { mode: files.get(path)!.mode, sha: blobOf(remote, a) })
+          break
+        case 'create': {
+          if (exists) throw new CommitRejected('A file with this name already exists')
+          const segs = path.split('/')
+          const fileAncestor = segs
+            .slice(1)
+            .map((_, i) => segs.slice(0, i + 1).join('/'))
+            .find((p) => files.has(p))
+          if (fileAncestor) {
+            dropped.push(fileAncestor)
+            break
+          }
+          // 今ディレクトリのパス: 下のファイルを黙って消して、ファイルにする（C4）
+          for (const p of [...files.keys()]) if (p.startsWith(`${path}/`)) files.delete(p)
+          files.set(path, { mode: '100644', sha: blobOf(remote, a) })
+          break
+        }
+        default:
+          throw new UnhandledRouteError('POST', `commits action ${String(a.action)}`)
+      }
+    }
+    if (dropped.some((p) => files.has(p))) {
+      throw new CommitRejected('13:writing tree writing tree: exit status 128.')
+    }
+    const commit = remote.commitOnBranch(branch, files, String(body.commit_message ?? ''))
+    return json(201, {
+      id: commit.sha,
+      short_id: commit.sha.slice(0, 8),
+      title: commit.message,
+      message: commit.message,
+      parent_ids: commit.parents,
+      committed_date: commit.committer.date,
+    })
+  } catch (e) {
+    if (e instanceof CommitRejected) return json(400, { message: e.message })
+    throw e
+  }
+}
+
+/** action の内容から blob を作る（`content` を省くと空ファイル。C20） */
+function blobOf(remote: FakeRemote, a: ActionInput): string {
+  const content = typeof a.content === 'string' ? a.content : ''
+  const bytes =
+    a.encoding === 'base64' ? Buffer.from(content, 'base64') : Buffer.from(content, 'utf8')
+  return remote.createBlob(new Uint8Array(bytes))
 }
 
 /** ref（コミット SHA かブランチ名）をコミット SHA にする。解決できなければ null */
@@ -287,7 +458,7 @@ function errorResponse(e: RemoteError): Response {
     case 'not_found':
       return json(404, { message: e.message.startsWith('404') ? e.message : '404 Not Found' })
     default:
-      // Push 系（422・409 など）は PR 9 で GitLab の形（400）を足す
+      // GitLab の Commits API の失敗は `commitActions` の中で 400 にする。ここに来るのはモデルの想定外の失敗
       return json(400, { message: e.message })
   }
 }
