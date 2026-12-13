@@ -12,15 +12,16 @@ A popup displayed on first access.
 
 - **Auto language detection**: Displays in Japanese or English based on browser language settings
 - **Responsive**: Buttons automatically arrange vertically on mobile
-- Tap "Get Started" to go to home screen
+- Tap "Later" to go to home screen
 
 ### Options
 
-| Button           | Description                          |
-| ---------------- | ------------------------------------ |
-| **Get Started**  | Start without GitHub integration     |
-| **GitHub Setup** | Open settings for GitHub integration |
-| **Setup Guide**  | Open setup guide in new tab          |
+The message reads "To save your notes, set up GitHub or GitLab."
+
+| Button            | Description                                     |
+| ----------------- | ----------------------------------------------- |
+| **Open Settings** | Open settings to set up sync (GitHub or GitLab) |
+| **Later**         | Close without setting up                        |
 
 ---
 
@@ -30,11 +31,11 @@ Shows hints in tooltips near buttons during first-time operations.
 
 ### When Displayed
 
-| Condition                       | Tooltip Content                    |
-| ------------------------------- | ---------------------------------- |
-| When note count is 0            | "Click here to create a note"      |
-| When leaf count is 0            | "Click here to create a leaf"      |
-| When editing for the first time | "Save to GitHub to keep your data" |
+| Condition                       | Tooltip Content                              |
+| ------------------------------- | -------------------------------------------- |
+| When note count is 0            | "Click here to create a note"                |
+| When leaf count is 0            | "Click here to create a leaf"                |
+| When editing for the first time | "Save to GitHub or GitLab to keep your data" |
 
 ### How to Dismiss Tooltips
 

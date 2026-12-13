@@ -16,15 +16,16 @@ On your first visit, a **welcome popup** will appear. It will display in Japanes
 
 ---
 
-## 2. Set Up GitHub Integration
+## 2. Set Up Sync (GitHub or GitLab)
 
-**Important**: You need to set up GitHub integration before you can create notes or leaves.
+**Important**: You need to set up sync with GitHub or GitLab before you can create notes or leaves.
 
 1. Tap the **gear icon** (Settings) in the top right corner
-2. In the **GitHub Integration** section, enter your repository URL and token
-3. Tap the "Pull" button to verify the connection
+2. In the **Sync** section, enter your repository URL first (once a URL is entered, the heading changes to "GitHub Integration" or "GitLab Integration" and the token field becomes editable)
+3. Enter your token
+4. Tap the "Pull" button to verify the connection
 
-For detailed instructions → [GitHub Integration Setup](./github-setup.md)
+For detailed instructions → [GitHub Integration Setup](./github-setup.md) / [GitLab Integration Setup](./gitlab-setup.md)
 
 ---
 

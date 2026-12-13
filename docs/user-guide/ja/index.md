@@ -11,15 +11,15 @@
 5分でAgasteerを使い始めましょう。
 
 - デモサイトを開く
-- GitHub連携を設定する
+- 同期先（GitHub か GitLab）を設定する
 - 最初のノートを作る
 - 最初のリーフを作る
 
-### [2. GitHub連携セットアップ](./github-setup.md)
+### [2. GitHub連携セットアップ](./github-setup.md)／[GitLab連携セットアップ](./gitlab-setup.md)
 
-ノートを作成するために必要なGitHub連携の詳しい手順。
+ノートを作成するために必要な、同期先（GitHub か GitLab）との連携の詳しい手順。
 
-- リポジトリの作成
+- リポジトリ（GitLab ではプロジェクト）の作成
 - トークンの取得
 - Agasteerでの設定
 

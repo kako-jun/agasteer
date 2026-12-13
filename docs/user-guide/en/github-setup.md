@@ -1,6 +1,6 @@
 # GitHub Integration Setup Guide
 
-Agasteer uses GitHub as the storage location for your notes. Without GitHub integration, you can only use temporary offline notes in your browser (notes will be deleted if you clear browser data).
+Agasteer uses GitHub or GitLab as the storage location for your notes (this page covers GitHub; for GitLab, see the [GitLab Integration Setup Guide](./gitlab-setup.md)). Without sync set up, you can only use temporary offline notes in your browser (notes will be deleted if you clear browser data).
 
 With GitHub integration:
 
@@ -129,8 +129,8 @@ You can narrow the permissions, but you must **create the `{your-repo-name}-medi
 ## 3. Configure in Agasteer
 
 1. Open Agasteer's settings screen
-2. Enter the copied token in "GitHub Token" (left field)
-3. Paste the repository page URL into "Repository URL" (right field, e.g., `https://github.com/kako-jun/memo`; the `kako-jun/memo` form also works)
+2. Paste the repository page URL into "Repository URL" (right field, e.g., `https://github.com/kako-jun/memo`; the `kako-jun/memo` form also works). When you confirm the URL (click outside the field or press Enter), the heading changes to "GitHub Integration" and the token field on the left becomes editable (before a URL is entered, the heading is "Sync" and the token field is disabled)
+3. Enter the copied token in "GitHub Token" (left field)
 4. Test the connection with the "Test Connection" button
 
 If the settings are correct, your notes will sync with GitHub.
