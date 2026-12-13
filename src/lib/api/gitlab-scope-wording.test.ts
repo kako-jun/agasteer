@@ -189,3 +189,43 @@ describe('権限不足の 403 の固定文言（GitLab）', () => {
     expect(translateGitHubMessage('settings.other', t)).toBe('settings.other')
   })
 })
+
+describe('GitLab だけの失敗のトーストの文面（本物の ja.json・en.json）', () => {
+  afterEach(async () => {
+    const { setI18nProvider } = await import('../i18n/provider-name')
+    setI18nProvider(null)
+  })
+
+  it.each(['ja', 'en'] as const)(
+    '%s: 保護ブランチは (E-1016/403)、名前の重なりは (E-1017) で、{provider} などの差し込み記号が残らない',
+    async (lang) => {
+      const { get } = await import('svelte/store')
+      const { _, initI18n } = await import('../i18n')
+      const { setI18nProvider } = await import('../i18n/provider-name')
+      await initI18n(lang)
+      setI18nProvider('gitlab')
+      const t = get(_)
+      const cases = [
+        translateGitHubMessage('github.protectedBranch', t, undefined, undefined, 'E-1016', 403),
+        translateGitHubMessage('github.duplicatePath', t, undefined, undefined, 'E-1017'),
+        translateGitHubMessage(
+          'settings.gitlab.scopeMissing',
+          t,
+          undefined,
+          undefined,
+          'E-1002',
+          403
+        ),
+      ]
+      expect(cases[0].endsWith(' (E-1016/403)')).toBe(true)
+      expect(cases[1].endsWith(' (E-1017)')).toBe(true)
+      expect(cases[2].endsWith(' (E-1002/403)')).toBe(true)
+      for (const msg of cases) {
+        expect(msg).not.toMatch(/\{\w+\}/)
+        // キーのまま出ていない（翻訳された）
+        expect(msg.startsWith('github.')).toBe(false)
+        expect(msg.startsWith('settings.')).toBe(false)
+      }
+    }
+  )
+})
