@@ -101,6 +101,26 @@ export const DIAG_SCHEMA = {
     retryStatus: 'int',
     retryReason: ['validation-failed', 'git-rpc', 'other', 'unreadable'],
   },
+  /**
+   * GitLab の Push の `POST /repository/commits` が成功しなかった、または同時 Push に負けた（#381）。
+   * reason は応答の固定分類（本文・パスは記録しない）: file-changed = `last_commit_id` の照合で拒否、
+   * already-exists = 既にあるパスへの create、ref-moved = ブランチの更新の比較で拒否（真に同時）、
+   * head-moved = 送る直前の読み直しで先端が動いていた（送っていない）、
+   * parent-moved = 成功したが親が Push の開始時の先端と違う（他端末のコミットの上に積まれた）、
+   * protected = 保護ブランチで拒否、other = それ以外。httpStatus は応答があったときだけ
+   */
+  'commit-failed': {
+    httpStatus: 'int',
+    reason: [
+      'file-changed',
+      'already-exists',
+      'ref-moved',
+      'head-moved',
+      'parent-moved',
+      'protected',
+      'other',
+    ],
+  },
   /** Pull の開始（実際に取得を始める直前。staleStatus は事前の stale 判定の状態） */
   'pull-start': {
     initialStartup: 'bool',

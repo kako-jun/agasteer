@@ -35,12 +35,15 @@ export interface RemoteRequestOptions {
  * - `truncated`: tree が大きすぎて全件を読めなかった
  * - `malformed`: 応答は返ったが、必要な値を取り出せなかった（本文が壊れている）
  * - `treeMissing`: コミットの tree が読めず、空 tree でもない
+ * - `headMoved`: Push の送信の直前にブランチの先端を読み直したら、Push の開始時（H0）から動いていた。
+ *   何も送っていない。`commitTree` が `raced: true` と一緒にだけ返す（GitLab。設計書 §1.2）
  */
 export type RemoteFailure =
   | { kind: 'http'; httpStatus: number; rateLimitInfo?: RateLimitInfo; insufficientScope?: true }
   | { kind: 'truncated' }
   | { kind: 'malformed'; httpStatus?: number }
   | { kind: 'treeMissing'; httpStatus: number }
+  | { kind: 'headMoved' }
 
 /** 失敗がレート制限か */
 export function isRateLimitedFailure(
@@ -113,8 +116,16 @@ export type CommitInfoResult =
   | { kind: 'ok'; parentSha: string | null; committedAt: string | undefined }
   | { kind: 'failed'; failure: RemoteFailure }
 
+/**
+ * 空リポジトリの初期化の結果。
+ * - `ok`: 初期コミットを作った（GitHub。Contents API でルートの `.gitkeep` を置く）
+ * - `deferred`: 初期コミットは作らない。続く `commitTree` の 1 コミットが全部を作る（GitLab。設計書 §1.4）。
+ *   呼び出し側は基準コミットを null とし、tree を読まず、GitHub の初期化が置くルートの `.gitkeep` を目標に足す
+ *   （できあがるファイルの集合を GitHub と同じにする）
+ */
 export type InitEmptyRepoResult =
   | { kind: 'ok'; commitSha: string }
+  | { kind: 'deferred' }
   | { kind: 'failed'; failure: RemoteFailure }
 
 /**
@@ -133,8 +144,8 @@ export type CommitStage = 'upload' | 'commit' | 'finalize'
  * - `baseCommitSha`: Push 開始時に読んだ先端。null は空リポジトリ（親なしの最初のコミット）
  * - `entries`: 目標のファイル集合（blob のみ）。`sha` があれば既存の blob の再利用、`content` があれば新しい内容。
  *   GitHub 版は全件をそのまま送って tree を作り直す。順序は意味を持つ（応答の tree の順序に影響しないが、通信を変えない）
- * - `baseEntries`: `baseCommitSha` の tree の全件（`readTree` の結果）。差分の actions を出す同期先（GitLab）が使う。
- *   GitHub は目標の tree を丸ごと送るので使わない（渡さなくてよい）
+ * - `baseEntries`: `baseCommitSha` の tree の全件（`readTree` の結果。空 tree・空リポジトリは空配列）。
+ *   差分の actions を出す同期先（GitLab）が使う。GitHub は目標の tree を丸ごと送るので使わない
  * - `startedAt`: Push の開始時刻（再送してよいかの判定に使う）
  */
 export interface CommitTreePlan {
@@ -161,7 +172,11 @@ export type CommitTreeResult =
       kind: 'failed'
       stage: 'tree' | 'commit' | 'ref'
       failure: RemoteFailure
-      /** 先端の更新が非 fast-forward で拒否された＝同時 Push で他の端末が先に着地した（#387） */
+      /**
+       * 同時 Push で他の端末が先に着地した（#387）。GitHub は先端の更新が非 fast-forward で拒否されたとき。
+       * GitLab は、送る直前の読み直しで先端が動いていた（`headMoved`。何も送っていない）か、
+       * 送ったコミットが同時 Push で拒否された（400。§1.2・C14・C22）とき
+       */
       raced?: true
     }
 
@@ -198,7 +213,8 @@ export interface SyncRemote {
   getCommitInfo(commitSha: string, options?: RemoteRequestOptions): Promise<CommitInfoResult>
   /**
    * 空リポジトリを Git オブジェクトの API が使える状態にする最初のコミット（GitHub のみ必要）。
-   * 続く `readTree`（`push`）が初期コミットの tree を使えるよう、GitHub 版は内部で覚える
+   * 続く `readTree`（`push`）が初期コミットの tree を使えるよう、GitHub 版は内部で覚える。
+   * GitLab は初期コミットを作らず `deferred` を返す（最初の `commitTree` が全部を作る）
    */
   initEmptyRepo(): Promise<InitEmptyRepoResult>
   /** Push の本体（目標の tree を作り、コミットし、先端を進める） */

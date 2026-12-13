@@ -37,7 +37,9 @@ import {
   createSyncRemote,
   isRateLimitedFailure,
   type CommitStage,
+  type ReadTreeResult,
   type RemoteFailure,
+  type RemoteTreeEntry,
 } from './remote'
 import { normalizeMetadata, normalizePulledMetadata, detectChanges } from './github/metadata'
 import { buildPushMetadata, buildTreeItems } from './github/push-tree'
@@ -393,6 +395,8 @@ export async function pushAllWithTreeAPI(
     }
 
     let currentCommitSha: string | null = null
+    // 3〜4 で保持するファイル（.agasteer/ 以外）
+    const preserveItems: Array<{ path: string; mode: string; type: string; sha: string }> = []
     // 空のリポジトリ（ブランチがまだない場合）は、最初のファイルを作って Git オブジェクトの API が使える状態にする
     if (head.kind === 'empty') {
       const init = await remote.initEmptyRepo()
@@ -405,7 +409,19 @@ export async function pushAllWithTreeAPI(
           httpStatus: init.failure.httpStatus,
         }
       }
-      currentCommitSha = init.commitSha
+      if (init.kind === 'deferred') {
+        // 初期コミットを作らない同期先（GitLab）: 基準コミットは無く、読む tree も無い。
+        // GitHub の初期化がルートに置く空の .gitkeep を目標に足して、できあがるファイルの集合を揃える（#381）。
+        // GitHub は deferred を返さないので、GitHub の手順は変わらない
+        preserveItems.push({
+          path: '.gitkeep',
+          mode: '100644',
+          type: 'blob',
+          sha: await calculateGitBlobSha(''),
+        })
+      } else {
+        currentCommitSha = init.commitSha
+      }
     } else {
       currentCommitSha = head.commitSha
       // ステージ4: base commit / 現行 tree 取得
@@ -414,15 +430,20 @@ export async function pushAllWithTreeAPI(
     }
 
     // 3〜4. 現在のコミットの tree を全件読む（空リポジトリの初期化直後は、初期コミットの tree）
-    const preserveItems: Array<{ path: string; mode: string; type: string; sha: string }> = []
     const existingNotesFiles = new Map<string, string>() // path -> sha (for .agasteer/notes/)
     const existingArchiveFiles = new Map<string, string>() // path -> sha (for .agasteer/archive/)
+    // H0 の tree の全件（差分の actions を出す同期先＝GitLab が使う。GitHub は使わない）
+    let baseEntries: RemoteTreeEntry[] = []
 
-    // 空 tree の取得は 404 になり得る。保持するファイルは無いので、取得せず続行する（#326）
-    const baseTree = await remote.readTree(currentCommitSha!, {
-      ...pushExtras,
-      purpose: 'push',
-    })
+    // 空 tree の取得は 404 になり得る。保持するファイルは無いので、取得せず続行する（#326）。
+    // 初期コミットを作らない同期先の空リポジトリ（基準コミットが無い）は読まない
+    const baseTree: ReadTreeResult =
+      currentCommitSha === null
+        ? { kind: 'empty' }
+        : await remote.readTree(currentCommitSha, {
+            ...pushExtras,
+            purpose: 'push',
+          })
     if (baseTree.kind === 'failed') {
       if (baseTree.stage === 'commit') {
         return pushFailure(baseTree.failure, 'github.commitFetchFailed', 'E-1007', 'E-1006')
@@ -445,6 +466,7 @@ export async function pushAllWithTreeAPI(
           httpStatus: baseTree.httpStatus,
         }
       }
+      baseEntries = baseTree.entries
       for (const entry of baseTree.entries) {
         if (entry.type === 'blob') {
           if (entry.path.startsWith(`${NOTES_PATH}/`)) {
@@ -615,29 +637,47 @@ export async function pushAllWithTreeAPI(
     const committed = await remote.commitTree({
       branch,
       baseCommitSha: currentCommitSha,
+      baseEntries,
       entries: treeItems,
       startedAt: pushStartedAt,
       onStage: (stage) => notifyStage(COMMIT_STAGE_TO_PUSH_STAGE[stage]),
     })
     if (committed.kind === 'failed') {
+      // 「同時 Push で負けた」競合（#387）。GitHub は非 fast-forward の 422（段階は ref）だけ。
+      // GitLab は送る直前の読み直しで先端が動いていた（応答なし）か、送ったコミットの 400（段階は commit）。
+      // どの段階でも、取得し直して比較の流れに乗せる（GitHub は段階が ref だけなので、先に判定しても同じ結果）
+      if (committed.raced) {
+        return {
+          success: false,
+          message: 'github.pushRaced',
+          errorCode: 'E-1016',
+          ...(committed.failure.kind === 'http'
+            ? { httpStatus: committed.failure.httpStatus }
+            : {}),
+          raced: true,
+          parentSha: currentCommitSha ?? undefined,
+        }
+      }
       if (committed.stage === 'tree') {
         return pushFailure(committed.failure, 'github.treeCreateFailed', 'E-1012', 'E-1011')
       }
       if (committed.stage === 'commit') {
         return pushFailure(committed.failure, 'github.commitCreateFailed', 'E-1014', 'E-1013')
       }
-      // #387: 非 fast-forward の 422 は「同時 Push で負けた」競合
-      if (committed.raced && committed.failure.kind === 'http') {
-        return {
-          success: false,
-          message: 'github.pushRaced',
-          errorCode: 'E-1016',
-          httpStatus: committed.failure.httpStatus,
-          raced: true,
-          parentSha: currentCommitSha ?? undefined,
-        }
-      }
       return pushFailure(committed.failure, 'github.branchUpdateFailed', 'E-1016', 'E-1015')
+    }
+    // できたコミットの親が Push の開始時の先端（H0）でなければ、成功扱いにしない（設計書 §1.2）。
+    // 読み直しから送信までの間に他端末が進めた（GitLab）。lastKnownCommitSha を H0 のまま据え置くため、
+    // 同時 Push で負けたときと同じ結果にする（取得し直し、次の stale 判定が先端を検出して比較・マージに回す）。
+    // GitHub は fast-forward のみで、親は常に H0 なので、ここには来ない
+    if (committed.parentSha !== currentCommitSha) {
+      return {
+        success: false,
+        message: 'github.pushRaced',
+        errorCode: 'E-1016',
+        raced: true,
+        parentSha: currentCommitSha ?? undefined,
+      }
     }
     const newCommitSha = committed.commitSha
 
