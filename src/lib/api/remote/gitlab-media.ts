@@ -5,10 +5,12 @@
  * リクエストは `PRIVATE-TOKEN` だけを付け、`https://gitlab.com/api/v4` にしか送らない（トークンを別ホストへ送らない）。
  * タイムアウトと本文の読み方は GitHub 版と同じ（`media/timeouts.ts`・`media/http.ts`。チェーン経路の本文は上限つき）。
  *
- * - `ensureRepo`: `GET /projects/:media`（no-store）→ 404 なら、ノートのプロジェクトの `namespace.id` を読み、
+ * - `ensureRepo`: `GET /projects/:media`（no-store）→ 404 なら、ノートのプロジェクトの `namespace.id` を読み
+ *   （応答の `path_with_namespace` がノートのパスと大文字小文字を区別せずに一致するときだけ）、
  *   `POST /projects`（`name`・`path`・`namespace_id`・`visibility: private`・`initialize_with_readme: true`）。
  *   作成が失敗したら、ステータスによらず `GET /projects/:media` で存在を確かめ、あれば成功（行 11。「同名あり」の
- *   ステータスに依存しない）
+ *   ステータスに依存しない）。作成・確かめ直しの応答の `path_with_namespace` が読めてメディアのパスと違えば失敗。
+ *   namespace が読めない・パスが違うときは `unexpected`（HTTP は成功しているので、ステータスを持たない）
  * - `exists`: `HEAD /repository/files/:file?ref=<既定ブランチ>`（200 ある・404 無い）
  * - `upload`: Commits API の `create` 1 件（応答の `id` が `MediaMutation.commitSha`、`treeSha` は null）。
  *   失敗したら存在を確かめ、あれば成功（行 38。同名＝同内容なので、並行の作成・応答だけ失われた作成を回収する）
@@ -47,6 +49,7 @@ import type {
   MediaMutationResult,
   MediaRemote,
   MediaTreeEntry,
+  MediaUnexpectedResponse,
   MediaUploadFile,
 } from './media-types'
 
@@ -67,12 +70,22 @@ interface ProjectInfo {
   defaultBranch: string | null
   emptyRepo: boolean
   namespaceId: number | null
+  /** `path_with_namespace`（読めなければ null） */
+  pathWithNamespace: string | null
 }
 
 type ProjectRead = { kind: 'ok'; info: ProjectInfo; httpStatus: number } | MediaHttpFailure
 
 function failed(httpStatus: number): MediaHttpFailure {
   return { kind: 'failed', httpStatus }
+}
+
+/** HTTP は成功したが、応答の中身が想定と違う（確保で作成先を決められない・作ったものが置き場と違う） */
+const UNEXPECTED: MediaUnexpectedResponse = { kind: 'unexpected' }
+
+/** GitLab のパスは大文字小文字を区別しない（`Group/Notes` と `group/notes` は同じプロジェクト） */
+function samePath(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase()
 }
 
 /** `namespace/…/project-media` から、ノートのプロジェクトのパス（`-media` を外したもの）を作る */
@@ -88,11 +101,13 @@ function projectInfoOf(json: unknown): ProjectInfo {
     default_branch?: unknown
     empty_repo?: unknown
     namespace?: { id?: unknown } | null
+    path_with_namespace?: unknown
   } | null
   return {
     defaultBranch: typeof d?.default_branch === 'string' ? d.default_branch : null,
     emptyRepo: d?.empty_repo === true,
     namespaceId: typeof d?.namespace?.id === 'number' ? d.namespace.id : null,
+    pathWithNamespace: typeof d?.path_with_namespace === 'string' ? d.path_with_namespace : null,
   }
 }
 
@@ -180,17 +195,26 @@ export class GitLabMediaFiles implements MediaFileRemote {
     if (existing.kind === 'ok') return this.markEnsured(repoPath, existing.info)
     const notesPath = notesProjectOf(repoPath)
     if (existing.httpStatus !== 404 || notesPath === null) return existing
-    // 作成先の namespace は、ノートのプロジェクトの namespace（サブグループを含む。§1.10 行 11）
+    // 作成先の namespace は、ノートのプロジェクトの namespace（サブグループを含む。§1.10 行 11）。
+    // 応答のプロジェクトが URL から読んだノートのパスと同じと確かめてから使う（違う namespace に作らない）。
+    // namespace が読めない・パスが違うときは、HTTP は成功しているので、ステータスを持たない失敗にする
     const notes = await this.readProject(notesPath)
     if (notes.kind === 'failed') return notes
-    if (notes.info.namespaceId === null) return failed(notes.httpStatus)
+    const notesInfo = notes.info
+    if (
+      notesInfo.namespaceId === null ||
+      notesInfo.pathWithNamespace === null ||
+      !samePath(notesInfo.pathWithNamespace, notesPath)
+    ) {
+      return UNEXPECTED
+    }
     const name = repoPath.slice(repoPath.lastIndexOf('/') + 1)
     const createRes = await this.request(`${GITLAB_API}/projects`, {
       method: 'POST',
       body: JSON.stringify({
         name,
         path: name,
-        namespace_id: notes.info.namespaceId,
+        namespace_id: notesInfo.namespaceId,
         visibility: 'private',
         initialize_with_readme: true,
         description: 'Agasteer media attachments',
@@ -205,7 +229,14 @@ export class GitLabMediaFiles implements MediaFileRemote {
     return failed(createRes.status)
   }
 
+  /**
+   * 確保できたことにする。応答の `path_with_namespace` が読めて置き場と違えば（大文字小文字は区別しない）、
+   * 別のプロジェクトなので確保しない。読めない（作成の応答が JSON でない）ときは 2xx を信じる
+   */
   private markEnsured(repoPath: string, info: ProjectInfo): MediaEnsureRepoResult {
+    if (info.pathWithNamespace !== null && !samePath(info.pathWithNamespace, repoPath)) {
+      return UNEXPECTED
+    }
     ensuredMediaProjects.add(repoPath)
     rememberBranch(repoPath, info)
     return { kind: 'ok' }

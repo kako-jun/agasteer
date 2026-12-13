@@ -147,6 +147,10 @@ export async function ensureMediaRepo(
     if (ensured.kind === 'unsupported') {
       return { ok: false, errorKind: 'not_configured' }
     }
+    if (ensured.kind === 'unexpected') {
+      // HTTP は成功していて、ステータスでは表せない（GitLab の確保で応答の中身が想定と違う）
+      return { ok: false, errorKind: 'repo_unavailable' }
+    }
     return { ok: false, errorKind: 'repo_unavailable', httpStatus: ensured.httpStatus }
   } catch (error) {
     console.error('ensureMediaRepo failed:', error)

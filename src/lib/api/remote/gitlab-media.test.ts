@@ -43,6 +43,13 @@ function calledUrls(): string[] {
   return fetchMock.mock.calls.map((c) => String(c[0]))
 }
 
+/** POST の呼び出しの init（作成・コミット） */
+function posted(): RequestInit[] {
+  return fetchMock.mock.calls
+    .map((c) => c[1] as RequestInit)
+    .filter((init) => init.method === 'POST')
+}
+
 describe('GitLabMediaFiles.list', () => {
   it('次ページの Link が GitLab の API の外を指したら追わずに失敗（トークンを別ホストへ送らない）', async () => {
     handler = (url) => {
@@ -140,11 +147,75 @@ describe('GitLabMediaFiles.ensureRepo', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('ノートのプロジェクトの namespace が読めなければ作らない', async () => {
+  it('ノートのプロジェクトの namespace が読めなければ作らない（ステータスを持たない unexpected。200 の failed にしない）', async () => {
     handler = (url) =>
-      url === MEDIA_URL ? json(404, {}) : json(200, { default_branch: 'main', namespace: {} })
-    expect(await (await files()).ensureRepo(MEDIA)).toEqual({ kind: 'failed', httpStatus: 200 })
-    expect(fetchMock.mock.calls.some((c) => (c[1] as RequestInit).method === 'POST')).toBe(false)
+      url === MEDIA_URL
+        ? json(404, {})
+        : json(200, { default_branch: 'main', path_with_namespace: 'group/notes', namespace: {} })
+    expect(await (await files()).ensureRepo(MEDIA)).toEqual({ kind: 'unexpected' })
+    expect(posted()).toEqual([])
+  })
+
+  it.each([
+    ['別の namespace のプロジェクト', 'other/notes'],
+    ['-media の付いたパス', 'group/notes-media'],
+    ['空文字', ''],
+  ])(
+    'ノートのプロジェクトの応答のパスが URL から読んだパスと違えば作らない（%s）',
+    async (_label, pathWithNamespace) => {
+      handler = (url) =>
+        url === MEDIA_URL
+          ? json(404, {})
+          : json(200, { ...PROJECT, path_with_namespace: pathWithNamespace })
+      expect(await (await files()).ensureRepo(MEDIA)).toEqual({ kind: 'unexpected' })
+      expect(posted()).toEqual([])
+    }
+  )
+
+  it('ノートのプロジェクトの応答にパスが無ければ作らない', async () => {
+    handler = (url) => (url === MEDIA_URL ? json(404, {}) : json(200, PROJECT))
+    expect(await (await files()).ensureRepo(MEDIA)).toEqual({ kind: 'unexpected' })
+    expect(posted()).toEqual([])
+  })
+
+  it('ノートのパスの照合は大文字小文字を区別しない（Group/Notes でも、その namespace に作る）', async () => {
+    handler = (url, init) => {
+      if (init.method === 'POST') {
+        return json(201, { ...PROJECT, path_with_namespace: 'Group/Notes-media' })
+      }
+      return url === MEDIA_URL
+        ? json(404, {})
+        : json(200, { ...PROJECT, path_with_namespace: 'Group/Notes' })
+    }
+    const media = await files()
+    expect(await media.ensureRepo(MEDIA)).toEqual({ kind: 'ok' })
+    expect(posted()).toHaveLength(1)
+    expect(JSON.parse(String(posted()[0].body)).namespace_id).toBe(7)
+  })
+
+  it('作成の応答のパスがメディアの置き場と違えば失敗（確認済みにしない）', async () => {
+    handler = (url, init) => {
+      if (init.method === 'POST') return json(201, { ...PROJECT, path_with_namespace: 'group/x' })
+      return url === MEDIA_URL
+        ? json(404, {})
+        : json(200, { ...PROJECT, path_with_namespace: 'group/notes' })
+    }
+    const media = await files()
+    expect(await media.ensureRepo(MEDIA)).toEqual({ kind: 'unexpected' })
+    const before = fetchMock.mock.calls.length
+    await media.ensureRepo(MEDIA)
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(before)
+  })
+
+  it('作成が失敗し、確かめ直しの応答のパスがメディアの置き場と違えば失敗', async () => {
+    let reads = 0
+    handler = (url, init) => {
+      if (init.method === 'POST') return json(400, { message: 'taken' })
+      if (url !== MEDIA_URL) return json(200, { ...PROJECT, path_with_namespace: 'group/notes' })
+      reads++
+      return reads === 1 ? json(404, {}) : json(200, { ...PROJECT, path_with_namespace: 'g/other' })
+    }
+    expect(await (await files()).ensureRepo(MEDIA)).toEqual({ kind: 'unexpected' })
   })
 
   it('-media で終わらない置き場は作らない', async () => {

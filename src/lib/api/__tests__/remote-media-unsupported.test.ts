@@ -165,6 +165,20 @@ describe('ensureMediaRepo（本物の窓口）', () => {
   })
 })
 
+describe('ensureMediaRepo と、HTTP では表せない確保の失敗（unexpected。#383 PR 11b）', () => {
+  it('確保が unexpected なら repo_unavailable で、httpStatus を持たない（200 などを付けない）', async () => {
+    const remote = makeFakeRemote({
+      ensureRepo: vi.fn(async () => ({ kind: 'unexpected' as const })),
+    })
+    const { media } = await loadWithRemote(remote)
+    const res = await media.ensureMediaRepo(makeSettings())
+    expect(res).toEqual({ ok: false, errorKind: 'repo_unavailable' })
+    expect('httpStatus' in res).toBe(false)
+    expect(fetchFn).not.toHaveBeenCalled()
+    expectSilent()
+  })
+})
+
 // ============================================
 // uploadMedia（背景アップロード）
 // ============================================

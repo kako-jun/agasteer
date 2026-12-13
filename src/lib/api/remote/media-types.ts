@@ -30,8 +30,20 @@ export interface MediaUnsupported {
   kind: 'unsupported'
 }
 
+/**
+ * HTTP は成功したが、応答の中身が想定と違う（HTTP ステータスでは表せない失敗）。今は GitLab の確保だけ:
+ * 作成先の namespace を読めない・応答のプロジェクトのパスが置き場と違う。上の層は repo_unavailable（ステータスなし）
+ */
+export interface MediaUnexpectedResponse {
+  kind: 'unexpected'
+}
+
 /** メディアリポの確保（無ければ作る） */
-export type MediaEnsureRepoResult = { kind: 'ok' } | MediaHttpFailure | MediaUnsupported
+export type MediaEnsureRepoResult =
+  | { kind: 'ok' }
+  | MediaHttpFailure
+  | MediaUnexpectedResponse
+  | MediaUnsupported
 
 /** ファイルがリポにあるか（内容アドレスの重複排除と、畳み込みの後の確かめに使う） */
 export type MediaExistsResult =

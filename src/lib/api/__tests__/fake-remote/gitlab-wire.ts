@@ -46,7 +46,7 @@
  *   受け、README 付きの最初のコミットを作る（`initialize_with_readme`）。既にあれば 400
  *   `{"message":{"name":["has already been taken"],"path":["has already been taken"]}}`（未実測。アプリは本文を読まない）。
  *   `GET /projects/:id?statistics=true` は `statistics.repository_size` に、保存している全 blob のバイト数を返す
- *   （履歴にしか無いものも含む。実機は遅れて更新される。C12）。ノートの `GET /projects/:id` は `namespace.id` を返す
+ *   （履歴にしか無いものも含む。実機は遅れて更新される。C12）。ノートの `GET /projects/:id` は `namespace.id` と、そのプロジェクトのパス（`path_with_namespace`）を返す
  *
  * テスト基盤のみ。
  */
@@ -182,7 +182,15 @@ export function createGitLabWire(options: GitLabWireOptions): GitLabWire {
 
       const response = route.media
         ? await executeMedia(remote, options, route, token, rawBody)
-        : await execute(remote, route, token, rawBody, options.archive, options.namespaceId)
+        : await execute(
+            remote,
+            route,
+            token,
+            rawBody,
+            options.archive,
+            options.namespaceId,
+            project
+          )
 
       if (fault?.kind === 'drop') {
         call.fault = `drop ${fault.mode}`
@@ -281,7 +289,8 @@ function execute(
   token: string | undefined,
   rawBody: string | undefined,
   archiveOptions: GitLabArchiveOptions | undefined,
-  namespaceId: number = DEFAULT_NAMESPACE_ID
+  namespaceId: number = DEFAULT_NAMESPACE_ID,
+  projectPath = 'fake/repo'
 ): Response | Promise<Response> {
   try {
     remote.checkToken(token)
@@ -291,7 +300,7 @@ function execute(
     switch (route.op) {
       case 'getRepo':
         return json(200, {
-          path_with_namespace: 'fake/repo',
+          path_with_namespace: projectPath,
           default_branch: remote.defaultBranch,
           empty_repo: remote.isEmpty(),
           repository_object_format: 'sha1',
@@ -376,7 +385,7 @@ function executeMedia(
   const media = options.media!.remote
   const namespaceId = options.namespaceId ?? DEFAULT_NAMESPACE_ID
   if (route.op !== 'createRepo') {
-    return execute(media, route, token, rawBody, undefined, namespaceId)
+    return execute(media, route, token, rawBody, undefined, namespaceId, `${options.project}-media`)
   }
   try {
     notes.checkToken(token)
