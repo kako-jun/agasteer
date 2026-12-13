@@ -36,6 +36,34 @@ describe('repoInfoPullFailure', () => {
     })
   })
 
+  it('GitLab の 401 は invalidToken。コードは noPermission、無ければ failed のまま（§4.14 の直し 1）', () => {
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 401 }, HOME, 'gitlab')).toStrictEqual({
+      success: false,
+      message: 'settings.gitlab.invalidToken',
+      errorCode: 'E-2003',
+      httpStatus: 401,
+    })
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 401 }, ARCHIVE, 'gitlab')).toStrictEqual(
+      {
+        success: false,
+        message: 'settings.gitlab.invalidToken',
+        errorCode: 'E-4004',
+        httpStatus: 401,
+      }
+    )
+  })
+
+  it('GitHub の 401 は今までどおり（Home は noPermission、アーカイブは repoFetchFailed）', () => {
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 401 }, HOME, 'github')).toMatchObject({
+      message: 'github.noPermission',
+      errorCode: 'E-2003',
+    })
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 401 }, ARCHIVE)).toMatchObject({
+      message: 'github.repoFetchFailed',
+      errorCode: 'E-4004',
+    })
+  })
+
   it('レート制限は rateLimited で、制限の情報を添える', () => {
     expect(
       repoInfoPullFailure({ kind: 'http', httpStatus: 403, rateLimitInfo }, HOME)
