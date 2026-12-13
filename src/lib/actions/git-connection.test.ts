@@ -32,7 +32,7 @@ beforeEach(() => {
 })
 
 describe('handleTestConnection のトースト', () => {
-  it('期限が読めたら、成功の文言のあとに期限の 1 文を添えて少し長く出す', async () => {
+  it('期限が読めたら、成功の文言と期限を 1 つの翻訳キーでつないで少し長く出す', async () => {
     mocks.testGitHubConnection.mockResolvedValue({
       success: true,
       message: 'github.connectionOk',
@@ -41,7 +41,7 @@ describe('handleTestConnection のトースト', () => {
     await handleTestConnection()
     expect(mocks.showPullToast).toHaveBeenCalledTimes(1)
     expect(mocks.showPullToast).toHaveBeenCalledWith(
-      'github.connectionOk settings.gitlab.tokenExpires({"date":"2027-03-01"})',
+      'settings.gitlab.tokenExpires({"message":"github.connectionOk","date":"2027-03-01"})',
       'success',
       4000
     )

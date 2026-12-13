@@ -129,7 +129,7 @@
       "tokenPlaceholder": "glpat-...",
       "repoPlaceholder": "https://gitlab.com/group/project",
       "tokenNote": "Create a fine-grained token. See \"Token permissions\" in the manual for which projects to include and which permissions it needs. Tokens expire after at most one year.",
-      "tokenExpires": "Token expires on {date}",
+      "tokenExpires": "{message}. Token expires on {date}.",
       "invalidToken": "The token is invalid or has expired.",
       "scopeMissing": "The token does not have enough permissions. See \"Token permissions\" in the manual.",
       "mediaHistoryNote": "GitLab keeps deleted media in the repository history, so deleting media does not free space (current size, approx.: {size}).",
