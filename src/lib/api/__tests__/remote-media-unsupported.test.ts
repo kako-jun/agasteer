@@ -242,7 +242,23 @@ describe('uploadMedia と未対応の操作', () => {
     expect(res).toEqual({ ok: false, errorKind: 'not_configured' })
     expect(mediaStore.fns.putPendingMedia).not.toHaveBeenCalled()
     expect(fetchFn).not.toHaveBeenCalled()
-    expectSilent()
+    // 組み立ての例外は黙って捨てず warn を 1 回残す（file_unreadable の error ではない）
+    expect(console.error).not.toHaveBeenCalled()
+    expect(console.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('窓口の作成（createMediaRemote）の例外は not_configured に化けさせず、今までどおり file_unreadable', async () => {
+    vi.doMock('../remote/media-remote', () => ({
+      createMediaRemote: () => {
+        throw new Error('broken settings')
+      },
+    }))
+    const media = await import('../media')
+    const res = await media.uploadMedia(makeFile('x.png', 'data'), makeSettings())
+    expect(res).toEqual({ ok: false, errorKind: 'file_unreadable' })
+    expect(mediaStore.fns.putPendingMedia).not.toHaveBeenCalled()
+    expect(fetchFn).not.toHaveBeenCalled()
+    expect(console.error).toHaveBeenCalledTimes(1)
   })
 
   it('本物の GitLab 版（11a）が窓口から返っても、アップロード・一覧・削除はどれも not_configured', async () => {
@@ -266,7 +282,9 @@ describe('uploadMedia と未対応の操作', () => {
     })
     expect(mediaStore.fns.putPendingMedia).not.toHaveBeenCalled()
     expect(fetchFn).not.toHaveBeenCalled()
-    expectSilent()
+    // warn はアップロードの buildUrl の例外の 1 回だけ（一覧・削除は「未対応」で黙って返る）
+    expect(console.error).not.toHaveBeenCalled()
+    expect(console.warn).toHaveBeenCalledTimes(1)
   })
 })
 

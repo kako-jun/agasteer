@@ -22,6 +22,7 @@ import { validateMedia } from './media/validation'
 import { shouldCacheMediaSize, selectCacheEvictions } from './media/lru'
 import { boundIdb } from './media/timeouts'
 import { createMediaRemote } from './remote/media-remote'
+import type { MediaRemote } from './remote/media-types'
 import {
   putPendingMedia,
   getPendingMedia,
@@ -164,24 +165,29 @@ export async function uploadMedia(file: File, settings: Settings): Promise<Media
 
   // File 実体の読み取り段階。サンドボックス（Flatpak 版ブラウザのドラッグ/貼り付け等）では
   // File の実体を読めず NotFoundError になる。IndexedDB の失敗とは別物なので区別する（#354）
+  // 窓口の作成（設定の読み取り）は、移す前の URL の組み立て（`getSyncTarget`）と同じくこの try の中に置く。
+  // ここでの例外は今までどおり file_unreadable になる
   let data: ArrayBuffer
   let filename: string
+  let remote: MediaRemote
   try {
     data = await file.arrayBuffer()
     const hash = await sha256Hex(data)
     filename = buildMediaFileName(new Date(), hash, file.name)
+    remote = createMediaRemote(settings)
   } catch (error) {
     console.error('Media file read failed:', error)
     return { ok: false, errorKind: 'file_unreadable' }
   }
 
-  // URL の組み立ては File の読み取りと分ける。URL を作れない同期先（GitLab は PR 11b まで。
+  // `buildUrl` の呼び出しだけを分ける。URL を作れない同期先（GitLab は PR 11b まで。
   // `GitLabMedia.buildUrl` は例外を投げる）は、他の操作の「未対応」と同じく not_configured にする
   // （file_unreadable に化けさせない）。GitHub の組み立ては文字列の連結だけで投げない
   let url: string
   try {
-    url = createMediaRemote(settings).buildUrl(filename)
-  } catch {
+    url = remote.buildUrl(filename)
+  } catch (error) {
+    console.warn('Media URL build failed:', error)
     return { ok: false, errorKind: 'not_configured' }
   }
   const item: MediaPendingItem = {
