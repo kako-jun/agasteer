@@ -173,3 +173,51 @@ describe('トークンの表示切替', () => {
     expect(input().type).toBe('password')
   })
 })
+
+describe('同期先ごとの見出しとトークン欄（#384・設計書 §3.3）', () => {
+  function renderWith(settings: Record<string, unknown>, onSettingsChange = vi.fn()) {
+    comp = mount(GitHubSettings, {
+      target,
+      props: {
+        settings: { repoHistory: [], ...settings } as any,
+        onSettingsChange,
+        onTestConnection: () => {},
+      },
+    })
+    return onSettingsChange
+  }
+  const heading = () => target.querySelector('h3')!.textContent
+
+  it('URL が未入力なら中立の見出し。トークン欄は GitHub のまま', async () => {
+    renderWith({ token: '', repoName: '' })
+    await tick()
+    expect(heading()).toBe('settings.sync.title')
+    expect(target.querySelector('#github-token')).not.toBeNull()
+  })
+
+  it('GitHub の URL なら GitHub の見出しと token の欄', async () => {
+    renderWith({ token: 'ghp_x', gitlabToken: 'glpat-y', repoName: 'https://github.com/a/b' })
+    await tick()
+    expect(heading()).toBe('settings.github.title')
+    expect(input().value).toBe('ghp_x')
+    expect(input().placeholder).toBe('settings.github.tokenPlaceholder')
+  })
+
+  it('GitLab の URL なら gitlabToken の欄。打った値は gitlabToken に書く', async () => {
+    const onChange = renderWith({
+      token: 'ghp_x',
+      gitlabToken: 'glpat-y',
+      repoName: 'https://gitlab.com/g/sub/p',
+    })
+    await tick()
+    expect(heading()).toBe('settings.github.title')
+    const gl = target.querySelector<HTMLInputElement>('#gitlab-token')!
+    expect(target.querySelector('#github-token')).toBeNull()
+    expect(gl.value).toBe('glpat-y')
+    expect(gl.placeholder).toBe('settings.gitlab.tokenPlaceholder')
+    expect(target.querySelector(`label[for="gitlab-token"]`)).not.toBeNull()
+    gl.value = 'glpat-z'
+    gl.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(onChange).toHaveBeenCalledWith({ gitlabToken: 'glpat-z' })
+  })
+})

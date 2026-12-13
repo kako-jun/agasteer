@@ -62,15 +62,23 @@ const NEW_KEY_EXPECTED_GITHUB_OUTPUT: Record<string, string> = {
 /**
  * GitLab のときだけ使う新しいキー（#380・#383・#384。GitHub の画面には出ず、`{provider}` も持たない）。
  * `mediaHistoryNote*` は設定のメディアの項目の一言（設計書 E-1）。`github.protectedBranch`（保護ブランチ）・
- * `github.duplicatePath`（名前の置き換えでパスが重なる）は、GitLab の Push だけが返す失敗の文言（#384）
+ * `github.duplicatePath`（名前の置き換えでパスが重なる）は、GitLab の Push だけが返す失敗の文言（#384）。
+ * `settings.gitlab.tokenPlaceholder` は同期先が GitLab のときのトークン欄の例（#384）
  */
 const GITLAB_ONLY_NEW_KEYS = [
   'settings.gitlab.scopeMissing',
   'settings.gitlab.mediaHistoryNote',
   'settings.gitlab.mediaHistoryNoteNoSize',
+  'settings.gitlab.tokenPlaceholder',
   'github.protectedBranch',
   'github.duplicatePath',
 ]
+
+/**
+ * 同期先が決まる前（URL 未入力・未認識）だけ出す、中立の新しいキー（#384・設計書 §3.3）。
+ * GitHub の利用者にも、URL を入れる前は見える（設定の見出し「GitHub連携」の代わり）
+ */
+const NEUTRAL_NEW_KEYS = ['settings.sync.title']
 
 /**
  * 「GitHub」「github.com」を含むが `{provider}` にしないキー。理由つき。
@@ -97,12 +105,18 @@ describe.each(['ja', 'en'] as const)('文言の差し込み（%s）', (lang) => 
     expect(Object.keys(base).filter((k) => !(k in now))).toEqual([])
   })
 
-  it('増えたキーは、直書きだった英語の 4 キーと、GitLab 専用の固定文言だけ', () => {
+  it('増えたキーは、直書きだった英語の 4 キーと、GitLab 専用の固定文言と、認識前の中立の見出しだけ', () => {
     expect(
       Object.keys(now)
         .filter((k) => !(k in base))
         .sort()
-    ).toEqual([...Object.keys(NEW_KEY_EXPECTED_GITHUB_OUTPUT), ...GITLAB_ONLY_NEW_KEYS].sort())
+    ).toEqual(
+      [
+        ...Object.keys(NEW_KEY_EXPECTED_GITHUB_OUTPUT),
+        ...GITLAB_ONLY_NEW_KEYS,
+        ...NEUTRAL_NEW_KEYS,
+      ].sort()
+    )
   })
 
   it('`{provider}` を含むキーは、対象一覧と一致する（漏れ・余りがない）', () => {

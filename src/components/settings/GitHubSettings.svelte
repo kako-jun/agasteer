@@ -30,7 +30,7 @@
 
   let { settings, onSettingsChange, isTesting = false, onTestConnection }: Props = $props()
 
-  type TextSettingKey = 'token'
+  type TextSettingKey = 'token' | 'gitlabToken'
 
   const SETUP_GUIDE_BASE = 'https://github.com/kako-jun/agasteer/blob/main/docs/user-guide'
 
@@ -47,19 +47,33 @@
     onSettingsChange({ [key]: value } as Partial<Settings>)
   }
 
+  /**
+   * 保存済みのリポジトリ欄から決まる同期先（認識前は null）。見出し・トークン欄・案内の出し分けに使う
+   * （§3.3・§3.5。入力途中の文字では切り替えない＝確定した値だけを見る）
+   */
+  let provider = $derived(getSyncTarget(settings).provider)
+  /** トークンを書く設定のキー。同期先ごとに別に持つ（GitHub は token、GitLab は gitlabToken。§1.9） */
+  let tokenField = $derived<TextSettingKey>(provider === 'gitlab' ? 'gitlabToken' : 'token')
+  let tokenValue = $derived(settings[tokenField] ?? '')
+  let tokenInputId = $derived(provider === 'gitlab' ? 'gitlab-token' : 'github-token')
+
+  /** 手順書（GitLab の手順書は gitlab-setup.md。見出しのアンカーは手順書を書くときに合わせる） */
+  let guideFile = $derived(provider === 'gitlab' ? 'gitlab-setup.md' : 'github-setup.md')
+
   let setupGuideUrl = $derived(
     (() => {
       const lang = $locale?.startsWith('ja') ? 'ja' : 'en'
-      return `${SETUP_GUIDE_BASE}/${lang}/github-setup.md`
+      return `${SETUP_GUIDE_BASE}/${lang}/${guideFile}`
     })()
   )
 
   let tokenGuideUrl = $derived(
     (() => {
       const lang = $locale?.startsWith('ja') ? 'ja' : 'en'
+      if (provider === 'gitlab') return `${SETUP_GUIDE_BASE}/${lang}/${guideFile}`
       const anchor =
         lang === 'ja' ? '#2-personal-access-tokenを取得する' : '#2-obtain-a-personal-access-token'
-      return `${SETUP_GUIDE_BASE}/${lang}/github-setup.md${anchor}`
+      return `${SETUP_GUIDE_BASE}/${lang}/${guideFile}${anchor}`
     })()
   )
 
@@ -181,9 +195,15 @@
     }
   }
 
-  // トークンが空になったら（全消し）平文表示を解除する。次に貼ったトークンが平文で出ないように
+  // トークンが空になったら（全消し）平文表示を解除する。次に貼ったトークンが平文で出ないように。
+  // 同期先が変わって欄の中身が別のトークンになったときも解除する（下の $effect）
   $effect(() => {
-    if (!settings.token) tokenVisible = false
+    if (!tokenValue) tokenVisible = false
+  })
+  let shownTokenField: TextSettingKey | null = null
+  $effect(() => {
+    if (shownTokenField !== null && shownTokenField !== tokenField) tokenVisible = false
+    shownTokenField = tokenField
   })
 
   function hideTokenWhenPageHidden() {
@@ -191,9 +211,9 @@
   }
 
   async function copyToken() {
-    if (!settings.token) return
+    if (!tokenValue) return
     try {
-      await navigator.clipboard.writeText(settings.token)
+      await navigator.clipboard.writeText(tokenValue)
       tokenCopied = true
       setTimeout(() => {
         tokenCopied = false
@@ -208,12 +228,13 @@
 <svelte:document onvisibilitychange={hideTokenWhenPageHidden} />
 
 <div class="github-settings">
-  <h3>{$_('settings.github.title')}</h3>
+  <!-- 認識前（未入力・未認識）は中立の見出し。認識後は {provider}連携（§3.3） -->
+  <h3>{provider === null ? $_('settings.sync.title') : $_('settings.github.title')}</h3>
   <div class="form-row">
     <!-- Token field (LEFT) -->
     <div class="form-field">
       <div class="label-with-help">
-        <label for="github-token"
+        <label for={tokenInputId}
           >{$_('settings.github.token')} <span class="required">*</span></label
         >
         <a
@@ -242,17 +263,19 @@
       </div>
       <div class="input-with-button">
         <input
-          id="github-token"
+          id={tokenInputId}
           type={tokenVisible ? 'text' : 'password'}
           autocomplete="off"
           spellcheck="false"
           autocapitalize="off"
           autocorrect="off"
-          value={settings.token}
-          oninput={(e) => handleTextInput('token', e)}
-          placeholder={$_('settings.github.tokenPlaceholder')}
+          value={tokenValue}
+          oninput={(e) => handleTextInput(tokenField, e)}
+          placeholder={provider === 'gitlab'
+            ? $_('settings.gitlab.tokenPlaceholder')
+            : $_('settings.github.tokenPlaceholder')}
         />
-        {#if settings.token}
+        {#if tokenValue}
           <button
             type="button"
             class="copy-button token-visibility-button"
