@@ -514,6 +514,11 @@ export async function pushAllWithTreeAPI(
       // metadata.jsonが既存treeに存在する → Blob APIで取得（同一commitから読み取り）
       const metadataBlob = await remote.readBlob(metadataJsonSha, pushExtras)
       if (metadataBlob.kind === 'failed' && metadataBlob.failure.kind === 'http') {
+        // 権限不足の 403（GitLab だけ）は E-1009 のまま文言だけ `settings.gitlab.scopeMissing`（#384）。
+        // それ以外は従来どおり（レート制限も E-1009 の metadataFetchFailed のまま。pushFailure には通さない）
+        if (metadataBlob.failure.insufficientScope) {
+          return pushFailure(metadataBlob.failure, 'github.metadataFetchFailed', 'E-1009', 'E-1009')
+        }
         return {
           success: false,
           message: 'github.metadataFetchFailed',
@@ -898,6 +903,8 @@ export async function pullFromGitHub(
     // リーフを並列取得（コールバック付き）
     // 失敗したリーフのパスを追跡
     const failedLeafPaths: string[] = []
+    // 権限不足の 403（GitLab だけ）で読めなかった本文があれば、その HTTP ステータス（#384）
+    let scopeMissingStatus: number | undefined
 
     const leaves = await runWithConcurrency(
       sortedTargets,
@@ -925,6 +932,9 @@ export async function pullFromGitHub(
         if (contentRes.kind === 'failed') {
           // 失敗を記録
           failedLeafPaths.push(target.relativePath)
+          if (contentRes.failure.kind === 'http' && contentRes.failure.insufficientScope) {
+            scopeMissingStatus = contentRes.failure.httpStatus
+          }
           console.error(
             `Failed to fetch leaf: ${target.relativePath} (status: ${
               'httpStatus' in contentRes.failure ? contentRes.failure.httpStatus : undefined
@@ -958,6 +968,18 @@ export async function pullFromGitHub(
         `Pull incomplete: ${failedLeafPaths.length} leaves failed to fetch:`,
         failedLeafPaths
       )
+      // 権限不足の 403（GitLab だけ）が混ざっていれば、E-2008 のまま文言だけマニュアルへの誘導にする（#384）
+      if (scopeMissingStatus !== undefined) {
+        return {
+          success: false,
+          message: 'settings.gitlab.scopeMissing',
+          notes: [],
+          leaves: [],
+          metadata: defaultMetadata,
+          errorCode: 'E-2008',
+          httpStatus: scopeMissingStatus,
+        }
+      }
       return {
         success: false,
         message: 'github.pullIncomplete',

@@ -122,6 +122,8 @@ export async function prepareArchiveRead(params: {
         .map((t) => ({ path: t.entry.path, sha: t.entry.sha })),
     })
     const failedLeafPaths: string[] = []
+    // 権限不足の 403（GitLab だけ）で読めなかった本文があれば、その HTTP ステータス（#384）
+    let scopeMissingStatus: number | undefined
     const leaves = await runWithConcurrency(
       leafTargets,
       CONTENT_FETCH_CONCURRENCY,
@@ -140,6 +142,9 @@ export async function prepareArchiveRead(params: {
         })
         if (content.kind === 'failed') {
           failedLeafPaths.push(target.relativePath)
+          if (content.failure.kind === 'http' && content.failure.insufficientScope) {
+            scopeMissingStatus = content.failure.httpStatus
+          }
           console.error(
             `Failed to fetch archive leaf: ${target.relativePath} (status: ${
               'httpStatus' in content.failure ? content.failure.httpStatus : undefined
@@ -158,6 +163,18 @@ export async function prepareArchiveRead(params: {
         `Archive pull incomplete: ${failedLeafPaths.length} leaves failed to fetch:`,
         failedLeafPaths
       )
+      // 権限不足の 403（GitLab だけ）が混ざっていれば、E-4008 のまま文言だけマニュアルへの誘導にする（#384）
+      if (scopeMissingStatus !== undefined) {
+        return {
+          ok: false,
+          failure: {
+            success: false,
+            message: 'settings.gitlab.scopeMissing',
+            errorCode: 'E-4008',
+            httpStatus: scopeMissingStatus,
+          },
+        }
+      }
       return {
         ok: false,
         failure: {

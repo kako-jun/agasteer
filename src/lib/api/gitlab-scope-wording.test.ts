@@ -46,6 +46,110 @@ describe('権限不足の 403 の固定文言（GitLab）', () => {
     })
   })
 
+  /** 本文のあるリポ（metadata.json とリーフ 2 件、アーカイブにもリーフ 1 件） */
+  function setupWithLeaves() {
+    const fake = new FakeRemote({ now: () => 0, tokens: [TOKEN] })
+    fake.seed([
+      {
+        '.agasteer/notes/metadata.json': '{"version":1,"notes":{},"leaves":{}}',
+        '.agasteer/notes/Work/a.md': 'a\n',
+        '.agasteer/notes/Work/b.md': 'b\n',
+        '.agasteer/archive/metadata.json': '{"version":1,"notes":{},"leaves":{}}',
+        '.agasteer/archive/Old/c.md': 'c\n',
+      },
+    ])
+    vi.stubGlobal('fetch', createGitLabWire({ remote: fake, project: 'g/p' }).fetch)
+    return fake
+  }
+  /** n 回目以降の getBlob を権限不足の 403 にする */
+  function scopeFromNthBlob(fake: FakeRemote, nth: number) {
+    let n = 0
+    fake.onBefore('getBlob', () => {
+      if (++n >= nth) fake.failNext('getBlob', 403, 'insufficient_granular_scope')
+    })
+  }
+
+  it('Pull: ブランチの読み取りは E-2011 のまま scopeMissing', async () => {
+    setup().failNext('getRef', 403, 'insufficient_granular_scope')
+    expect(await pullFromGitHub(settings)).toMatchObject({
+      success: false,
+      message: 'settings.gitlab.scopeMissing',
+      errorCode: 'E-2011',
+      httpStatus: 403,
+    })
+  })
+
+  it('Pull: metadata.json の blob の読み取りは E-2015 のまま scopeMissing', async () => {
+    scopeFromNthBlob(setupWithLeaves(), 1)
+    expect(await pullFromGitHub(settings)).toMatchObject({
+      success: false,
+      message: 'settings.gitlab.scopeMissing',
+      errorCode: 'E-2015',
+      httpStatus: 403,
+    })
+  })
+
+  it('Pull: 本文の読み取りは E-2008 のまま scopeMissing（pullIncomplete にしない）', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      scopeFromNthBlob(setupWithLeaves(), 2)
+      expect(await pullFromGitHub(settings)).toMatchObject({
+        success: false,
+        message: 'settings.gitlab.scopeMissing',
+        errorCode: 'E-2008',
+        httpStatus: 403,
+      })
+    } finally {
+      errSpy.mockRestore()
+    }
+  })
+
+  it('Pull: 本文の素の 403 は今までどおり pullIncomplete（E-2008・HTTP ステータスなし）', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const fake = setupWithLeaves()
+      let n = 0
+      fake.onBefore('getBlob', () => {
+        if (++n >= 2) fake.failNext('getBlob', 403, 'Forbidden')
+      })
+      const r = await pullFromGitHub(settings)
+      expect(r).toMatchObject({
+        success: false,
+        message: 'github.pullIncomplete',
+        errorCode: 'E-2008',
+      })
+      expect(r.httpStatus).toBeUndefined()
+    } finally {
+      errSpy.mockRestore()
+    }
+  })
+
+  it('アーカイブ: ツリーの読み取りは E-4006 のまま scopeMissing', async () => {
+    setupWithLeaves().failNext('getTree', 403, 'insufficient_granular_scope')
+    expect(await pullArchive(settings)).toMatchObject({
+      success: false,
+      message: 'settings.gitlab.scopeMissing',
+      errorCode: 'E-4006',
+      httpStatus: 403,
+    })
+  })
+
+  it('アーカイブ: 本文の読み取りは E-4008 のまま scopeMissing', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      // 1 件目は archive/metadata.json。2 件目からアーカイブの本文
+      scopeFromNthBlob(setupWithLeaves(), 2)
+      expect(await pullArchive(settings)).toMatchObject({
+        success: false,
+        message: 'settings.gitlab.scopeMissing',
+        errorCode: 'E-4008',
+        httpStatus: 403,
+      })
+    } finally {
+      errSpy.mockRestore()
+    }
+  })
+
   it('アーカイブ: プロジェクトの読み取りは E-4004 のまま scopeMissing', async () => {
     setup().failNext('getRepo', 403, 'insufficient_granular_scope')
     expect(await pullArchive(settings)).toMatchObject({
