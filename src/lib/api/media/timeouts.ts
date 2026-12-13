@@ -86,7 +86,7 @@ export function raceWithTimeout<T>(
 
 /**
  * IndexedDB 操作を MEDIA_IDB_TIMEOUT_MS で有限化する省略形（#261）。
- * メディア同期層（media.ts / media-library.ts）の全 IDB 呼び出しはこれを通す。
+ * メディア同期層（media/upload.ts・media/fetch-cache.ts・media-library.ts）の全 IDB 呼び出しはこれを通す。
  * 根拠と orphan 継続の無害性は raceWithTimeout / MEDIA_IDB_TIMEOUT_MS の
  * docstring と docs/development/storage.md の mediaPending 節を参照。
  */
