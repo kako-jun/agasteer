@@ -98,6 +98,14 @@ describe('MediaOptimizeToggle の GitLab の一言', () => {
     expect(mediaLibrary.readMediaRepositorySize).toHaveBeenCalledTimes(1)
   })
 
+  it('容量が 1 GiB 以上なら GB で出す（「10240 MB」にしない）', async () => {
+    state.provider = 'gitlab'
+    state.size = async () => 10 * 1024 * 1024 * 1024
+    render()
+    await flush()
+    expect(note()).toBe('settings.gitlab.mediaHistoryNote{size=10 GB}')
+  })
+
   it('GitLab で容量が読めなければ、数字なしの文', async () => {
     state.provider = 'gitlab'
     render()

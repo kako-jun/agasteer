@@ -2,10 +2,10 @@
  * メディアライブラリの純粋層の、GitLab に関わる部分（#383 PR 11b。設計書 §4.12）
  *
  * GitHub の挙動（一覧の変換・孤児検出のスキャン・大きさの表示）は `library.test.ts` が固定している（期待値は変えない）。
- * ここでは GitLab で足したもの（参照の照合キー）を固定する。
+ * ここでは GitLab で足したもの（参照の照合キー・GB の単位）を固定する。
  */
 import { describe, expect, it } from 'vitest'
-import { collectMediaReferenceKeys, mediaReferenceKey } from './library'
+import { collectMediaReferenceKeys, formatMediaSize, mediaReferenceKey } from './library'
 import { GITLAB_MEDIA_URL_FORMAT } from './media-url'
 import { buildRawMediaUrl } from './naming'
 
@@ -45,5 +45,25 @@ describe('collectMediaReferenceKeys', () => {
     expect([...keys].sort()).toEqual(
       [GITLAB_MEDIA_URL_FORMAT.build('group/notes-media', FILE), github].sort()
     )
+  })
+})
+
+describe('formatMediaSize の GB（GitLab のメディアの容量の目安）', () => {
+  const MiB = 1024 * 1024
+  const GiB = 1024 * MiB
+
+  it.each([
+    [GiB - 1, '1024 MB'],
+    [GiB, '1.0 GB'],
+    [1.5 * GiB, '1.5 GB'],
+    [10 * GiB, '10 GB'],
+    [123.4 * GiB, '123 GB'],
+  ])('%d バイトは %s', (bytes, text) => {
+    expect(formatMediaSize(bytes)).toBe(text)
+  })
+
+  it('GitHub のメディアの上限（100MB）までの表示は MB のまま', () => {
+    expect(formatMediaSize(100 * MiB)).toBe('100 MB')
+    expect(formatMediaSize(1023 * MiB)).toBe('1023 MB')
   })
 })

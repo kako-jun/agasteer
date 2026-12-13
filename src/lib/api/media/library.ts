@@ -137,8 +137,9 @@ export function collectMediaReferenceKeys(contents: readonly string[]): Set<stri
 }
 
 /**
- * バイト数を人間可読な単位（B/KB/MB）にする（表示専用の純粋関数）。
+ * バイト数を人間可読な単位（B/KB/MB/GB）にする（表示専用の純粋関数）。
  * 10 未満は小数第 1 位まで、10 以上は整数に丸める（セル幅に収める）。
+ * 1 GiB 以上は GB（GitLab のメディアの容量の目安。GitHub の 1 ファイルは上限 100MB なので MB まで）。
  * 大きさが分からない（null。GitLab の一覧）ときは空文字（表示しない）
  */
 export function formatMediaSize(bytes: number | null): string {
@@ -147,5 +148,7 @@ export function formatMediaSize(bytes: number | null): string {
   const kb = bytes / 1024
   if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`
   const mb = kb / 1024
-  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`
+  if (mb < 1024) return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`
+  const gb = mb / 1024
+  return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`
 }
