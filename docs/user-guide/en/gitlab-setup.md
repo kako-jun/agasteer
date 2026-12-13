@@ -83,7 +83,7 @@ During Agasteer's development, the following set of permissions was **confirmed 
 | **Personal Access Token: Read**      | User (optional) | Showing the token's expiration date in the connection test. Without it, no date is shown; everything else works |
 
 - This is a set that was **confirmed to work**. Whether fewer permissions would do (whether each one is required on its own) has not been checked.
-- **Branch: Create, Branch: Delete and User: Read were not needed for syncing notes** (Agasteer only writes to the existing main branch).
+- **Branch: Create, Branch: Delete and User: Read were not needed for the API calls Agasteer makes to sync notes** (Agasteer only writes to the existing main branch).
 - If a permission is missing, Agasteer shows "The token does not have enough permissions. See "Token permissions" in the manual." It does not say which permission is missing. Compare your token with this table.
 
 ### If you use attachments
