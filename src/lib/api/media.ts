@@ -164,23 +164,33 @@ export async function uploadMedia(file: File, settings: Settings): Promise<Media
 
   // File 実体の読み取り段階。サンドボックス（Flatpak 版ブラウザのドラッグ/貼り付け等）では
   // File の実体を読めず NotFoundError になる。IndexedDB の失敗とは別物なので区別する（#354）
-  let item: MediaPendingItem
+  let data: ArrayBuffer
+  let filename: string
   try {
-    const data = await file.arrayBuffer()
+    data = await file.arrayBuffer()
     const hash = await sha256Hex(data)
-    const filename = buildMediaFileName(new Date(), hash, file.name)
-    const url = createMediaRemote(settings).buildUrl(filename)
-    item = {
-      filename,
-      url,
-      data,
-      size: data.byteLength,
-      mimeType: file.type,
-      enqueuedAt: Date.now(),
-    }
+    filename = buildMediaFileName(new Date(), hash, file.name)
   } catch (error) {
     console.error('Media file read failed:', error)
     return { ok: false, errorKind: 'file_unreadable' }
+  }
+
+  // URL の組み立ては File の読み取りと分ける。URL を作れない同期先（GitLab は PR 11b まで。
+  // `GitLabMedia.buildUrl` は例外を投げる）は、他の操作の「未対応」と同じく not_configured にする
+  // （file_unreadable に化けさせない）。GitHub の組み立ては文字列の連結だけで投げない
+  let url: string
+  try {
+    url = createMediaRemote(settings).buildUrl(filename)
+  } catch {
+    return { ok: false, errorKind: 'not_configured' }
+  }
+  const item: MediaPendingItem = {
+    filename,
+    url,
+    data,
+    size: data.byteLength,
+    mimeType: file.type,
+    enqueuedAt: Date.now(),
   }
 
   try {

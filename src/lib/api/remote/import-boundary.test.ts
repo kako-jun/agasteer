@@ -43,6 +43,9 @@ const toRel = (file: string) => relative(SRC, file).split(sep).join('/')
 /** 低水準の部品（GitHub のリクエスト・再送）。`lib/api/hosting`・`lib/api/github/create-tree` */
 const RESTRICTED = [/^lib\/api\/hosting(\/|$)/, /^lib\/api\/github\/create-tree$/]
 
+/** メディアの上の層が `api/remote` から import してよいもの（窓口と型だけ） */
+const MEDIA_UPPER_ALLOWED = ['lib/api/remote/media-remote', 'lib/api/remote/media-types']
+
 /** 低水準の部品を import してよいファイル */
 const ALLOWED_IMPORTERS = [
   /^lib\/api\/remote\//,
@@ -64,21 +67,25 @@ describe('同期先の低水準の部品は api/remote/ の外から import し�
 
   it('メディアの上の層は、同期先の低水準の部品と GitHub 版のメディアの手順を import しない（#383）', () => {
     // メディアの通信は `api/remote` の窓口（`createMediaRemote`・`SyncRemote.media`）だけを通す。
-    // 同期の本体（tree・Push・まとめ取り）を読み込まないよう、上の層は `remote/media-remote` から取る
+    // 同期の本体（tree・Push・まとめ取り・jszip）を読み込まないよう、上の層は `remote/media-remote`
+    // （と型の `remote/media-types`）から取る。`api/remote` の index は `github-remote`（同期の本体）を
+    // 再公開しているので、窓口として許さない
     const mediaUpper = files
       .map(toRel)
       .filter((rel) => /^lib\/api\/media(\.ts|-library\.ts|\/)/.test(rel))
     expect(mediaUpper).toContain('lib/api/media.ts')
+    // import 先の正規化が効いている（窓口の import を拾えている）ことを先に確かめる
+    expect(importTargets(join(SRC, 'lib/api/media.ts'))).toContain('lib/api/remote/media-remote')
     const forbidden = [
       /^lib\/api\/hosting(\/|$)/,
       /^lib\/api\/github(\/|\.ts$|$)/,
-      /^lib\/api\/remote\/./,
+      /^lib\/api\/remote(\/|$)/,
     ]
     const violations: string[] = []
     for (const rel of mediaUpper) {
       for (const target of importTargets(join(SRC, rel))) {
-        // 窓口（`api/remote` の index と `media-remote`）は許す。個々の実装ファイルは許さない
-        if (target === 'lib/api/remote' || target === 'lib/api/remote/media-remote') continue
+        // 窓口（`media-remote`）と型（`media-types`）だけ許す。index と個々の実装ファイルは許さない
+        if (MEDIA_UPPER_ALLOWED.includes(target)) continue
         if (forbidden.some((re) => re.test(target))) violations.push(`${rel} -> ${target}`)
       }
     }

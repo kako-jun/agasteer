@@ -13,6 +13,8 @@
  * - `collapseHistory`: 11b のあとも `'unsupported'`（親なしコミットもブランチの付け替えも API が無い。E-1）
  *
  * 11a では、上の層がメディアを GitHub の設定でしか動かさない（`isMediaConfigured`）ので、ここには到達しない。
+ * 到達しても、上の層は `buildUrl` の例外（`uploadMedia`）と各操作の `unsupported` を not_configured にする
+ * （一覧・削除は `list`・`remove` の `unsupported` で、`buildUrl` を呼ぶ前に返る）。
  */
 
 import { getMediaRepoFullName } from '../media/naming'
