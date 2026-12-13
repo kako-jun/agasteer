@@ -299,6 +299,31 @@ describe('fetchArchiveBlobs', () => {
       warn.mockRestore()
     }
   })
+
+  it.each([
+    [429, true],
+    [403, false],
+    [500, false],
+  ])(
+    'zip の応答が %i: 空の Map にし、警告に rate limited を付けるのは 429 のときだけ',
+    async (status, limited) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response('{"message":"x"}', { status }))
+      )
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const out = await fetchArchiveBlobs(client, request)
+        expect(out.size).toBe(0)
+        expect(warn).toHaveBeenCalledTimes(1)
+        const message = String(warn.mock.calls[0][0])
+        expect(message).toContain(`status ${status}`)
+        expect(message.includes('rate limited')).toBe(limited)
+      } finally {
+        warn.mockRestore()
+      }
+    }
+  )
 })
 
 describe('openGitLabBlobBatch: 429 で待つか（waitOnRateLimit）', () => {

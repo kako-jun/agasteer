@@ -35,12 +35,15 @@ export function stripArchiveRoot(names: string[]): Map<string, string> | null {
 }
 
 /**
- * zip を展開し、リポジトリ内のパス → バイト列にする。`scopePath`（`.agasteer/notes` など）の下のものだけを返す。
- * zip として読めない・形が想定外のときは null（例外は投げない）
+ * zip を展開し、リポジトリ内のパス → バイト列にする。`scopePath`（`.agasteer/notes` など）の下で、
+ * かつ `wantedPaths`（これから取る本文の tree の path）に入っているエントリだけを伸長して返す。
+ * 形の確かめ（全エントリに共通の先頭 1 段）は、欲しいかどうかに関係なく全エントリの名前で行う。
+ * zip として読めない・形が想定外・欲しいエントリの伸長に失敗したときは null（例外は投げない）
  */
 export async function extractArchive(
   zipBytes: Uint8Array,
-  scopePath: string
+  scopePath: string,
+  wantedPaths: ReadonlySet<string>
 ): Promise<Map<string, Uint8Array> | null> {
   let zip: JSZip
   try {
@@ -55,13 +58,13 @@ export async function extractArchive(
   const out = new Map<string, Uint8Array>()
   try {
     for (const [name, path] of stripped) {
-      if (!path.startsWith(prefix)) continue
+      if (!path.startsWith(prefix) || !wantedPaths.has(path)) continue
       const entry = zip.files[name]
       if (!entry || entry.dir) continue
       out.set(path, await entry.async('uint8array'))
     }
   } catch {
-    // 中身が壊れたエントリ（伸長の失敗）がある zip は、まとめて使わない
+    // 欲しいエントリに中身が壊れたもの（伸長の失敗）がある zip は、まとめて使わない
     return null
   }
   return out

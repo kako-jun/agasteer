@@ -12,12 +12,7 @@
  *   単発の読み取りは、この窓口を通らないので待たない
  */
 
-import {
-  GITLAB_RATE_LIMIT_WAIT_SECONDS,
-  gitlabFailure,
-  gitlabGet,
-  type GitLabClient,
-} from './gitlab-http'
+import { GITLAB_RATE_LIMIT_WAIT_SECONDS, gitlabGet, type GitLabClient } from './gitlab-http'
 import { extractArchive, matchArchiveBlobs } from './gitlab-archive'
 import {
   isRateLimitedFailure,
@@ -144,19 +139,23 @@ export async function fetchArchiveBlobs(
   options?: RemoteRequestOptions
 ): Promise<Map<string, Uint8Array>> {
   const scopePath = SCOPE_PATHS[request.scope]
+  const wantedPaths = new Set(request.files.map((f) => f.path))
   const url =
     `${client.projectUrl}/repository/archive.zip?sha=${encodeURIComponent(request.commitSha)}` +
     `&path=${encodeURIComponent(scopePath)}`
   try {
     const res = await gitlabGet(client, url, options)
     if (!res.ok) {
-      const failure = await gitlabFailure(res)
       console.warn(
-        `GitLab archive.zip failed (status ${res.status}${isRateLimitedFailure(failure) ? ', rate limited' : ''}); fetching one by one`
+        `GitLab archive.zip failed (status ${res.status}${res.status === 429 ? ', rate limited' : ''}); fetching one by one`
       )
       return new Map()
     }
-    const extracted = await extractArchive(new Uint8Array(await res.arrayBuffer()), scopePath)
+    const extracted = await extractArchive(
+      new Uint8Array(await res.arrayBuffer()),
+      scopePath,
+      wantedPaths
+    )
     if (!extracted) {
       console.warn('GitLab archive.zip is unreadable; fetching one by one')
       return new Map()
