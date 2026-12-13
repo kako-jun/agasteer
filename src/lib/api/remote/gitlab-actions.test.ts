@@ -9,8 +9,8 @@ import {
   verifyGitLabActions,
   type GitLabAction,
 } from './gitlab-actions'
-import { calculateGitBlobSha } from '../github/sha'
-import { encodeContent } from '../github/encoding'
+import { calculateGitBlobSha, calculateGitBlobShaFromBytes } from '../github/sha'
+import { decodeBase64ToBytes, encodeContent } from '../github/encoding'
 import type { TreeItem } from '../github/push-tree'
 import type { RemoteTreeEntry } from './types'
 
@@ -401,4 +401,130 @@ describe('verifyGitLabActions（GitLab の適用規則で検算）', () => {
       reason: 'unsafe path',
     })
   })
+})
+
+describe('buildGitLabActions・verifyGitLabActions の境界（観点表 T-A1〜A7）', () => {
+  it('接頭辞の外の新しいパス（README.md）に内容のある目標は create になり、検算も通る', async () => {
+    const b = await base({ [`${N}/a.md`]: 'a' })
+    const t = await target({ [`${N}/a.md`]: 'a', 'README.md': '# r\n' }, [`${N}/a.md`])
+    const actions = await buildOk(b, t)
+    expect(actions).toEqual([
+      {
+        action: 'create',
+        file_path: 'README.md',
+        encoding: 'base64',
+        content: encodeContent('# r\n'),
+      },
+    ])
+    expect(await verifyGitLabActions(b, actions, t)).toEqual({ kind: 'ok' })
+  })
+
+  it('内容も SHA も無い目標で、H0 に無いパスは self-check で送らない', async () => {
+    const t: TreeItem[] = [{ path: `${N}/a.md`, mode: '100644', type: 'blob' }]
+    expect(await buildGitLabActions([], t)).toEqual({
+      kind: 'error',
+      code: 'self-check',
+      reason: 'new path without content',
+    })
+  })
+
+  it('H0 で空でない範囲内のファイルを、空の blob の SHA だけの目標にすると update（content は空）で、検算も通る', async () => {
+    const b = await base({ [`${N}/n/.gitkeep`]: 'not empty' })
+    const t: TreeItem[] = [{ path: `${N}/n/.gitkeep`, mode: '100644', type: 'blob', sha: EMPTY }]
+    const actions = await buildOk(b, t)
+    expect(actions).toEqual([
+      { action: 'update', file_path: `${N}/n/.gitkeep`, encoding: 'base64', content: '' },
+    ])
+    expect(await verifyGitLabActions(b, actions, t)).toEqual({ kind: 'ok' })
+  })
+
+  it('接頭辞の境界: notes（スラッシュなし）・notes-old/・archives/ は目標に無くても delete せず、notes/ の下だけ delete する', async () => {
+    const b = await base({
+      '.agasteer/notes': 'a file named notes',
+      '.agasteer/notes-old/x.md': 'x',
+      '.agasteer/archives/y.md': 'y',
+      [`${N}/x.md`]: 'x',
+    })
+    const t = await target(
+      {
+        '.agasteer/notes': 'a file named notes',
+        '.agasteer/notes-old/x.md': 'x',
+        '.agasteer/archives/y.md': 'y',
+      },
+      ['.agasteer/notes', '.agasteer/notes-old/x.md', '.agasteer/archives/y.md']
+    )
+    const actions = await buildOk(b, t)
+    expect(summary(actions)).toEqual([`delete ${N}/x.md`])
+
+    // 範囲の外は、目標から落としても delete を出さない（検算で目標と合わず、送らずに止まる）
+    const dropped = await buildOk(b, [])
+    expect(summary(dropped)).toEqual([`delete ${N}/x.md`])
+    expect(await verifyGitLabActions(b, dropped, [])).toMatchObject({
+      kind: 'error',
+      code: 'self-check',
+    })
+  })
+
+  it.each([
+    ['0 件', {}, []],
+    ['1 件', { [`${N}/a.md`]: 'a2' }, [`update ${N}/a.md`]],
+    ['2 件', { [`${N}/a.md`]: 'a2', [`${N}/b.md`]: 'b' }, [`update ${N}/a.md`, `create ${N}/b.md`]],
+  ])('actions が %s のときも検算が通る', async (_n, changes, expected) => {
+    const b = await base({ [`${N}/a.md`]: 'a' })
+    const t = await target(
+      { [`${N}/a.md`]: 'a', ...changes },
+      changes[`${N}/a.md`] ? [] : [`${N}/a.md`]
+    )
+    const actions = await buildOk(b, t)
+    expect(summary(actions)).toEqual(expected)
+    expect(await verifyGitLabActions(b, actions, t)).toEqual({ kind: 'ok' })
+  })
+
+  it.each([
+    [
+      'update',
+      { action: 'update', file_path: `${N}/a.md`, encoding: 'base64', content: '!!!not base64!!!' },
+    ],
+    ['create', { action: 'create', file_path: `${N}/b.md`, encoding: 'base64', content: '%%%' }],
+  ] as const)(
+    'base64 でない内容の %s を検算に渡すと、例外を投げずに self-check の失敗を返す',
+    async (_n, action) => {
+      const b = await base({ [`${N}/a.md`]: 'a' })
+      const t = await target({ [`${N}/a.md`]: 'x', [`${N}/b.md`]: 'y' })
+      await expect(verifyGitLabActions(b, [action as GitLabAction], t)).resolves.toEqual({
+        kind: 'error',
+        code: 'self-check',
+        reason: 'content is not base64',
+      })
+    }
+  )
+
+  it.each([
+    ['BOM', '﻿with bom\n'],
+    ['CRLF', 'line1\r\nline2\r\n'],
+    ['絵文字', '🍣🧑‍💻 ノート\n'],
+    ['0 文字', ''],
+    ['1 文字', 'a'],
+  ])(
+    '%s の内容でも create・update の検算が通り、action を戻した SHA が目標の SHA と一致する',
+    async (_n, content) => {
+      const b = await base({ [`${N}/exists.md`]: 'old' })
+      const t: TreeItem[] = [
+        { path: `${N}/exists.md`, mode: '100644', type: 'blob', content },
+        { path: `${N}/new.md`, mode: '100644', type: 'blob', content },
+      ]
+      const actions = await buildOk(b, t)
+      expect(summary(actions)).toEqual([`update ${N}/exists.md`, `create ${N}/new.md`])
+      expect(await verifyGitLabActions(b, actions, t)).toEqual({ kind: 'ok' })
+      const want = await calculateGitBlobSha(content)
+      for (const a of actions) {
+        if (a.action === 'delete') throw new Error('unexpected delete')
+        const sha =
+          a.content === undefined || a.content === ''
+            ? EMPTY
+            : await calculateGitBlobShaFromBytes(decodeBase64ToBytes(a.content))
+        expect(sha).toBe(want)
+      }
+    }
+  )
 })
