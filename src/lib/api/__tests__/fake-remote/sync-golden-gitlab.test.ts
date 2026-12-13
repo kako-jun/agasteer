@@ -118,9 +118,12 @@ afterEach(() => {
  * GitLab 形式で流すシナリオ。外したものと理由（どれも、シナリオの中身が GitHub の通信の形に依存している）:
  * - ref の更新（`updateRef`・`PATCH`）で止める・落とす・数える: T29・T30・T31 系・T34 系・T35
  * - GitHub の操作名で故障・429 を差し込む（`createTree` など）、GitHub の数え方を確かめる: T13（`POST` の数）・
- *   T20・T22-ok（ref の確認の回数）・T41-stale・T41-push
+ *   T20・T22-ok（ref の確認の回数）・T41-push
+ * - レート制限の応答の形が違う（GitHub は 403 と reset、GitLab は 429 と Retry-After）ので、トーストの
+ *   「何分後」と HTTP ステータスが GitHub のゴールデンと一致しない: T41-stale
  * - GitHub の tree の `truncated`（GitLab はページで最後まで読む）: T40-pull・T40-push
- * - 保存キーを GitHub の形（`owner/repo`）で読む: T42
+ *
+ * 外したもののうち、同時 Push・応答の消失・orphan・レート制限は、GitLab の期待値で `sync-gitlab-only.test.ts` に書いた。
  */
 const GITLAB_SCENARIO_IDS = [
   'T01',
@@ -165,6 +168,7 @@ const GITLAB_SCENARIO_IDS = [
   'T33',
   'T36',
   'T41-compare',
+  'T42',
   'T43',
 ]
 
@@ -182,6 +186,12 @@ describe('2 端末の通しシナリオ（GitLab 形式）', () => {
       const golden = (await scenario.run({ world, repoName: GITLAB_URL })) as unknown as GoldenLike
       expect(comparable(golden)).toEqual(comparable(githubGolden(id)))
       expect(uiRecorder.pending()).toEqual({ choices: 0, confirms: 0 })
+      // 通信はすべて gitlab.com の API へ。GitHub の認証ヘッダ（Authorization）は送らない（トークンの取り違えがない）
+      expect(world.wire.calls.length).toBeGreaterThan(0)
+      expect(
+        world.wire.calls.filter((c) => !c.url.startsWith('https://gitlab.com/api/v4/'))
+      ).toEqual([])
+      expect(world.wire.calls.filter((c) => 'authorization' in c.headers)).toEqual([])
     },
     SCENARIO_TIMEOUT_MS
   )
