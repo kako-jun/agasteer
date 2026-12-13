@@ -31,12 +31,19 @@ export function nextLink(res: Response): string | null {
   return null
 }
 
-/** `https://gitlab.com/api/v4/` 配下の絶対 URL か（相対・他ホスト・http・`..` で抜けるものは false） */
+/**
+ * `https://gitlab.com/api/v4/` 配下の絶対 URL か。トークンを付けて送ってよいかの判定なので、書き方も厳格に見る:
+ * 相対・他ホスト・http・ポートの明示（`:443` も）・大文字のホスト・userinfo（`https://u:p@gitlab.com/…`）・
+ * `..` で API の外へ抜けるものは false
+ */
 export function isGitLabApiUrl(raw: string): boolean {
+  if (!raw.startsWith(`${GITLAB_API}/`)) return false
   try {
     const u = new URL(raw)
     return (
       u.protocol === 'https:' &&
+      u.username === '' &&
+      u.password === '' &&
       u.origin === new URL(GITLAB_API).origin &&
       u.pathname.startsWith(new URL(GITLAB_API).pathname + '/')
     )
