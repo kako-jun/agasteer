@@ -76,9 +76,10 @@ const GITLAB_ONLY_NEW_KEYS = [
 
 /**
  * 同期先が決まる前（URL 未入力・未認識）だけ出す、中立の新しいキー（#384・設計書 §3.3）。
- * GitHub の利用者にも、URL を入れる前は見える（設定の見出し「GitHub連携」の代わり）
+ * GitHub の利用者にも、URL を入れる前は見える（設定の見出し「GitHub連携」の代わり、
+ * 無効にしたトークン欄の下の「先にリポジトリの URL を入れてください」）
  */
-const NEUTRAL_NEW_KEYS = ['settings.sync.title']
+const NEUTRAL_NEW_KEYS = ['settings.sync.title', 'settings.sync.enterUrlFirst']
 
 /**
  * 「GitHub」「github.com」を含むが `{provider}` にしないキー。理由つき。

@@ -56,6 +56,13 @@
   let tokenField = $derived<TextSettingKey>(provider === 'gitlab' ? 'gitlabToken' : 'token')
   let tokenValue = $derived(settings[tokenField] ?? '')
   let tokenInputId = $derived(provider === 'gitlab' ? 'gitlab-token' : 'github-token')
+  /**
+   * 認識前（未入力・未認識）はトークン欄を無効にする（§3.3）。先にトークンを貼ると、どちらの同期先の
+   * トークンか決まらないまま GitHub の `token` に書いてしまう（GitLab の `glpat-` を GitHub のキーに保存する・
+   * GitHub から移る人が GitHub のトークンを上書きして失う）ので、リポジトリ欄を先に入れてもらう。
+   * 既に保存されている値は消さない（欄には伏せたまま出す。平文表示・コピーのボタンは出さない）
+   */
+  let tokenDisabled = $derived(provider === null)
 
   /** 手順書（GitLab の手順書は gitlab-setup.md。見出しのアンカーは手順書を書くときに合わせる） */
   let guideFile = $derived(provider === 'gitlab' ? 'gitlab-setup.md' : 'github-setup.md')
@@ -198,7 +205,7 @@
   // トークンが空になったら（全消し）平文表示を解除する。次に貼ったトークンが平文で出ないように。
   // 同期先が変わって欄の中身が別のトークンになったときも解除する（下の $effect）
   $effect(() => {
-    if (!tokenValue) tokenVisible = false
+    if (!tokenValue || tokenDisabled) tokenVisible = false
   })
   let shownTokenField: TextSettingKey | null = null
   $effect(() => {
@@ -264,7 +271,9 @@
       <div class="input-with-button">
         <input
           id={tokenInputId}
-          type={tokenVisible ? 'text' : 'password'}
+          type={tokenVisible && !tokenDisabled ? 'text' : 'password'}
+          disabled={tokenDisabled}
+          aria-describedby={tokenDisabled ? 'token-hint' : undefined}
           autocomplete="off"
           spellcheck="false"
           autocapitalize="off"
@@ -275,7 +284,7 @@
             ? $_('settings.gitlab.tokenPlaceholder')
             : $_('settings.github.tokenPlaceholder')}
         />
-        {#if tokenValue}
+        {#if tokenValue && !tokenDisabled}
           <button
             type="button"
             class="copy-button token-visibility-button"
@@ -329,6 +338,10 @@
           </button>
         {/if}
       </div>
+      {#if tokenDisabled}
+        <!-- 認識前は、何を先にすればよいかを 1 行で出す（§3.3。欄を隠さない） -->
+        <div class="field-note" id="token-hint">{$_('settings.sync.enterUrlFirst')}</div>
+      {/if}
     </div>
 
     <!-- Repository field (RIGHT) with combo-box -->
@@ -654,6 +667,18 @@
     background: #27ae60;
     color: white;
     border-color: #27ae60;
+  }
+
+  .field-note {
+    margin-top: 0.5rem;
+    color: var(--text);
+    font-size: 0.85rem;
+    opacity: 0.7;
+  }
+
+  input:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
   }
 
   .token-visibility-icon {

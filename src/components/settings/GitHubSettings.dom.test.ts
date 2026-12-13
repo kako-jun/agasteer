@@ -188,11 +188,16 @@ describe('同期先ごとの見出しとトークン欄（#384・設計書 §3.3
   }
   const heading = () => target.querySelector('h3')!.textContent
 
-  it('URL が未入力なら中立の見出し。トークン欄は GitHub のまま', async () => {
+  it('URL が未入力なら中立の見出し。トークン欄は無効で、先に URL を入れる案内を出す（GitHub の利用者にも見える変化）', async () => {
     renderWith({ token: '', repoName: '' })
     await tick()
     expect(heading()).toBe('settings.sync.title')
-    expect(target.querySelector('#github-token')).not.toBeNull()
+    const el = target.querySelector<HTMLInputElement>('#github-token')!
+    expect(el.disabled).toBe(true)
+    expect(el.getAttribute('aria-describedby')).toBe('token-hint')
+    expect(target.querySelector('#token-hint')!.textContent?.trim()).toBe(
+      'settings.sync.enterUrlFirst'
+    )
   })
 
   it('GitHub の URL なら GitHub の見出しと token の欄', async () => {
@@ -220,4 +225,120 @@ describe('同期先ごとの見出しとトークン欄（#384・設計書 §3.3
     gl.dispatchEvent(new Event('input', { bubbles: true }))
     expect(onChange).toHaveBeenCalledWith({ gitlabToken: 'glpat-z' })
   })
+})
+
+describe('認識前のトークン欄（#384・設計書 §3.3）', () => {
+  function renderWith(settings: Record<string, unknown>, onSettingsChange = vi.fn()) {
+    comp = mount(GitHubSettings, {
+      target,
+      props: {
+        settings: { repoHistory: [], ...settings } as any,
+        onSettingsChange,
+        onTestConnection: () => {},
+      },
+    })
+    return onSettingsChange
+  }
+
+  it('未認識の値（保存済み）でも無効になり、案内を出す', async () => {
+    renderWith({ token: '', repoName: 'https://example.com/a/b' })
+    await tick()
+    expect(target.querySelector<HTMLInputElement>('#github-token')!.disabled).toBe(true)
+    expect(target.querySelector('#token-hint')).not.toBeNull()
+  })
+
+  it('GitHub・GitLab と認識していれば有効で、案内は出ない（既存の GitHub の利用者の画面は変わらない）', async () => {
+    for (const repoName of ['a/b', 'https://github.com/a/b', 'https://gitlab.com/g/p']) {
+      renderWith({ token: 'ghp_x', gitlabToken: 'glpat-y', repoName })
+      await tick()
+      const el = target.querySelector<HTMLInputElement>('#github-token, #gitlab-token')!
+      expect(el.disabled).toBe(false)
+      expect(el.hasAttribute('aria-describedby')).toBe(false)
+      expect(target.querySelector('#token-hint')).toBeNull()
+      unmount(comp)
+    }
+  })
+
+  it('保存済みのトークンは消さず伏せたまま出し、目・コピーのボタンは出さない', async () => {
+    const onChange = renderWith({ token: 'ghp_saved', repoName: '' })
+    await tick()
+    const el = target.querySelector<HTMLInputElement>('#github-token')!
+    expect(el.value).toBe('ghp_saved')
+    expect(el.type).toBe('password')
+    expect(eye()).toBeNull()
+    expect(copy()).toBeUndefined()
+    expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ token: '' }))
+  })
+})
+
+describe('コピー・目のボタンは表示中の欄の値で決まる（#384）', () => {
+  function renderWith(settings: Record<string, unknown>) {
+    comp = mount(GitHubSettings, {
+      target,
+      props: {
+        settings: { repoHistory: [], ...settings } as any,
+        onSettingsChange: () => {},
+        onTestConnection: () => {},
+      },
+    })
+  }
+
+  it('GitLab の URL で GitHub の token だけがあれば、目もコピーも出ない', async () => {
+    renderWith({ token: 'ghp_x', repoName: 'https://gitlab.com/g/p' })
+    await tick()
+    expect(eye()).toBeNull()
+    expect(copy()).toBeUndefined()
+  })
+
+  it('GitLab の URL で gitlabToken があれば、コピーは glpat- だけを書く', async () => {
+    const write = vi.fn(async (_t: string) => {})
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: write },
+      configurable: true,
+    })
+    renderWith({ token: 'ghp_x', gitlabToken: 'glpat-y', repoName: 'https://gitlab.com/g/p' })
+    await tick()
+    expect(eye()).not.toBeNull()
+    copy()!.click()
+    await tick()
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenCalledWith('glpat-y')
+  })
+
+  it('GitHub の URL で gitlabToken だけがあれば、目もコピーも出ない', async () => {
+    renderWith({ token: '', gitlabToken: 'glpat-y', repoName: 'https://github.com/a/b' })
+    await tick()
+    expect(eye()).toBeNull()
+    expect(copy()).toBeUndefined()
+  })
+})
+
+describe('手順書のリンク（#384）', () => {
+  const BASE = 'https://github.com/kako-jun/agasteer/blob/main/docs/user-guide'
+  function links(repoName: string) {
+    comp = mount(GitHubSettings, {
+      target,
+      props: {
+        settings: { token: '', repoName, repoHistory: [] } as any,
+        onSettingsChange: () => {},
+        onTestConnection: () => {},
+      },
+    })
+    return Array.from(target.querySelectorAll<HTMLAnchorElement>('.help-icon')).map((a) => a.href)
+  }
+
+  it('GitLab ならトークン・リポの 2 つとも gitlab-setup.md（アンカーなし）', async () => {
+    const [token, repo] = links('https://gitlab.com/g/p')
+    expect(token).toBe(`${BASE}/en/gitlab-setup.md`)
+    expect(repo).toBe(`${BASE}/en/gitlab-setup.md`)
+  })
+
+  it.each(['https://github.com/a/b', ''])(
+    'GitHub と未入力（%j）は今と同じ github-setup.md と、トークンの節のアンカー',
+    async (repoName) => {
+      const [token, repo] = links(repoName)
+      expect(token).toBe(`${BASE}/en/github-setup.md#2-obtain-a-personal-access-token`)
+      expect(repo).toBe(`${BASE}/en/github-setup.md`)
+    }
+  )
 })

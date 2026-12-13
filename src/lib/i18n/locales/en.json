@@ -118,6 +118,7 @@
     "qrCodeDescription": "QR Code for Mobile",
     "sync": {
       "title": "Sync",
+      "enterUrlFirst": "Enter the repository URL first.",
       "unrecognizedUrl": "Enter a URL like https://github.com/owner/repo.",
       "unsupportedHost": "The supported host is github.com.",
       "credentialsInUrl": "Do not include credentials in the URL. Enter the token in the token field."
