@@ -7,7 +7,7 @@
  *
  * 注意: 値に ArrayBuffer を含むため、storage.ts の toPlain()（JSON ラウンドトリップ）は
  * 使えない。ArrayBuffer は structured clone 可能なのでそのまま put する。
- * 保存する値は media.ts が組み立てるプレーンオブジェクトで、$state proxy は通らない。
+ * 保存する値は `api/media/upload.ts`（保留キュー）と `api/media/fetch-cache.ts`（キャッシュ）が組み立てるプレーンオブジェクトで、$state proxy は通らない。
  */
 
 import { getCurrentDb, MEDIA_PENDING_STORE, MEDIA_CACHE_STORE } from './storage'

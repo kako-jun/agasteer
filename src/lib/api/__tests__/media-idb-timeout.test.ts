@@ -7,8 +7,8 @@
  * 同型の head-of-line blocking / retryInFlight の恒久ウェッジが再発する。
  * 各経路が MEDIA_IDB_TIMEOUT_MS で「失敗に落ちて前進する」ことを固定する。
  *
- * media.ts はモジュールレベル状態（uploadChain / ensuredMediaRepos / retryInFlight）を
- * 持つため、vi.resetModules() + 動的 import で毎テスト素にする。
+ * `media/upload.ts`（uploadChain / retryInFlight）と `remote/github-media.ts`（ensuredMediaRepos）は
+ * モジュールレベル状態を持つため、vi.resetModules() + 動的 import で毎テスト素にする。
  */
 
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'

@@ -222,7 +222,7 @@ agasteer/
 │   │   │   │   ├── github-media-history.ts # 履歴を残さないコミット方式（#250。旧 api/media/history.ts）
 │   │   │   │   ├── gitlab-media.ts      # GitLab 版のメディアの操作（-media プロジェクト・Commits API・files/raw・容量。#383 PR 11b）
 │   │   │   │   ├── gitlab-url.ts        # GitLab の API の URL の部品（import なし。メディアの境界から読める）
-│   │   │   │   └── import-boundary.test.ts # api/hosting・create-tree を remote/ の外から import しない静的検査
+│   │   │   │   └── import-boundary.test.ts # api/hosting・create-tree を remote/ の外から import しない静的検査（メディアの本体の import の向きも。#417）
 │   │   │   ├── hosting/                  # #360 ホスティング層（URL・認証ヘッダの組み立てを集約）
 │   │   │   │   ├── types.ts             # HostingProvider インターフェース（fetch は実行せず { url, init } を返す）
 │   │   │   │   ├── github-provider.ts   # GitHub REST API 実装（従来の URL・ヘッダをそのまま移したもの）

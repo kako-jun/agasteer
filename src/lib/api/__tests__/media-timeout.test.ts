@@ -6,7 +6,7 @@
  * チェーン経路（ensureMediaRepo の GET/POST・存在チェック GET・アップロード PUT）の
  * タイムアウトで、ストールが「false（pending 残置）→ チェーン前進」に落ちることを固定する。
  *
- * media.ts はモジュールレベル状態（uploadChain / ensuredMediaRepos）を持つため、
+ * `media/upload.ts`（uploadChain）と `remote/github-media.ts`（ensuredMediaRepos）はモジュールレベル状態を持つため、
  * characterization テストと同じく vi.resetModules() + 動的 import で毎テスト素にする。
  */
 

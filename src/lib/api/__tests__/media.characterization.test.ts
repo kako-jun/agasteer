@@ -1,5 +1,5 @@
 /**
- * Characterization テスト（#242）— メディア同期層（media.ts）
+ * Characterization テスト（#242）— メディア同期層（入口 media.ts。本体は #417 で media/ の config・upload・fetch-cache へ分けた）
  *
  * 対象: uploadMedia / ensureMediaRepo / retryPendingUploads /
  *       initMediaOnlineRetry / fetchMedia / resolveMedia / cacheMedia 配線
@@ -7,7 +7,7 @@
  * 本番コードは変更しない。fetch は github/__tests__ の fetch-mock で、
  * IndexedDB アクセサ（media-storage）は in-memory Map でモックする。
  *
- * media.ts はモジュールレベル状態（ensuredMediaRepos / retryInFlight）を持つため、
+ * `remote/github-media.ts`（ensuredMediaRepos）と `media/upload.ts`（retryInFlight）はモジュールレベル状態を持つため、
  * テストごとに vi.resetModules() + 動的 import で素の状態から始める。
  * また Node には navigator が無い（uploadMedia が常時オフライン扱いになる）ため、
  * navigator.onLine を明示的にスタブする。

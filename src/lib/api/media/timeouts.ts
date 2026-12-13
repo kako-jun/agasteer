@@ -3,7 +3,7 @@
  *
  * #247 のグローバル直列化（uploadChain）は、チェーン内のどれか 1 つの fetch が
  * 永久 pending になると以後の背景アップロードが全て止まる（head-of-line blocking）。
- * media.ts はチェーン経路の全 fetch にこの閾値でタイムアウトを掛ける。
+ * `media/upload.ts` はチェーン経路の全 fetch にこの閾値でタイムアウトを掛ける。
  *
  * 配置: media サブシステム専用の閾値なので sync/constants.ts（Push/Pull/stale の
  * 同期フロー用）ではなく media/ の純粋層に置く（naming/validation/lru と同列）。
