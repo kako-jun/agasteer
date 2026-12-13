@@ -112,6 +112,8 @@ export interface TestResult {
   errorCode?: string
   /** HTTPレスポンスのステータスコード（レスポンスが取得できた場合のみ） */
   httpStatus?: number
+  /** トークンの有効期限（`YYYY-MM-DD`。GitLab の接続テストが成功し、読めたときだけ。#384 PR 12b） */
+  tokenExpiresAt?: string
 }
 
 export interface PullResult {
@@ -358,6 +360,19 @@ function pushFailure(
 }
 
 /**
+ * GitLab の Push の最初のプロジェクトの読み取りの失敗の文言（§3.4。§4.14 の直し 1）。E コードはその段階の E-1002 のまま。
+ * - 401: トークンが無効か期限切れ（GitLab の 401 は認証の失敗だけ。トークンには最長 1 年の期限がある）
+ * - 404: プロジェクトが無いか、アクセス権が無い（GitLab は見えないプロジェクトにも 404 を返す）
+ * それ以外（権限不足の 403・429 など）は null で、`pushFailure` に任せる。GitHub では呼ばない
+ */
+function gitlabRepoInfoWording(failure: RemoteFailure & { kind: 'http' }): string | null {
+  if (failure.insufficientScope) return null
+  if (failure.httpStatus === 401) return 'settings.gitlab.invalidToken'
+  if (failure.httpStatus === 404) return 'github.repoNotFoundOrNoAccess'
+  return null
+}
+
+/**
  * Push の最初の metadata.json の読み取りの HTTP の失敗（E-1009）。
  * レート制限も E-1009 の `github.metadataFetchFailed` のまま（pushFailure の rateLimited には通さない）。
  * 権限不足の 403（GitLab だけ）は E-1009 のまま文言だけ `settings.gitlab.scopeMissing`（#384）
@@ -444,6 +459,11 @@ export async function pushAllWithTreeAPI(
     // 1. デフォルトブランチを取得
     const repoInfo = await remote.getRepoInfo({ ...pushExtras, cache: 'no-store' })
     if (repoInfo.kind === 'failed') {
+      const f = repoInfo.failure
+      const wording = remote.id === 'gitlab' && f.kind === 'http' ? gitlabRepoInfoWording(f) : null
+      if (wording && f.kind === 'http') {
+        return { success: false, message: wording, errorCode: 'E-1002', httpStatus: f.httpStatus }
+      }
       return pushFailure(repoInfo.failure, 'github.repoFetchFailed', 'E-1002', 'E-1001')
     }
     const branch = repoInfo.branch
@@ -799,7 +819,7 @@ export async function pullFromGitHub(
     if (repoInfo.kind === 'failed') {
       const f = repoInfo.failure
       if (f.kind !== 'http') throw new Error(`Unexpected remote failure: ${f.kind}`)
-      const failure = repoInfoPullFailure(f, HOME_REPO_INFO_CODES)
+      const failure = repoInfoPullFailure(f, HOME_REPO_INFO_CODES, remote.id)
       return { ...failure, notes: [], leaves: [], metadata: defaultMetadata }
     }
     const defaultBranch = repoInfo.branch
@@ -1157,8 +1177,18 @@ export async function testGitHubConnection(settings: Settings): Promise<TestResu
   }
 
   try {
-    const result = await createSyncRemote(settings).checkConnection({ cache: 'no-store' })
-    if (result.kind === 'ok') return { success: true, message: 'github.connectionOk' }
+    const remote = createSyncRemote(settings)
+    const result = await remote.checkConnection({ cache: 'no-store' })
+    if (result.kind === 'ok') {
+      // GitLab だけ: トークンの有効期限を読めたら添える（読めなければ出さない。§1.9・§3.3）
+      const tokenExpiresAt = await remote.readTokenExpiry?.({ cache: 'no-store' })
+      return {
+        success: true,
+        message: 'github.connectionOk',
+        ...(tokenExpiresAt ? { tokenExpiresAt } : {}),
+      }
+    }
+    const gitlab = remote.id === 'gitlab'
 
     const f = result.failure
     if (f.kind !== 'http') throw new Error(`Unexpected remote failure: ${f.kind}`)
@@ -1174,16 +1204,30 @@ export async function testGitHubConnection(settings: Settings): Promise<TestResu
     })
     if (result.stage === 'user') {
       // 認証確認
-      if (f.httpStatus === 401) return fail('github.invalidToken', 'E-3002')
+      // GitLab のトークンには有効期限がある（最長 1 年）ので、期限切れの可能性も添える（§3.4）
+      if (f.httpStatus === 401) {
+        return fail(gitlab ? 'settings.gitlab.invalidToken' : 'github.invalidToken', 'E-3002')
+      }
       if (isRateLimitedFailure(f)) return rateLimited('E-3003')
       return fail('github.userFetchFailed', 'E-3004')
     }
     // リポジトリ参照確認
     // トークンの権限不足（GitLab の 403 `insufficient_granular_scope`）は固定文言でマニュアルへ誘導する（権限名は出さない）
     if (f.insufficientScope) return fail('settings.gitlab.scopeMissing', 'E-3008')
-    if (f.httpStatus === 404) return fail('github.repoNotFound', 'E-3005')
+    // GitLab は見えないプロジェクトにも 404 を返す（権限が無いのか、無いのかを区別できない。§3.4）。
+    // プロジェクトが読めたあとのツリーの 404 はプロジェクトの有無を意味しないので、以前の文言のまま（§4.14）
+    if (f.httpStatus === 404) {
+      const projectMissing = gitlab && result.step !== 'tree'
+      return fail(
+        projectMissing ? 'github.repoNotFoundOrNoAccess' : 'github.repoNotFound',
+        'E-3005'
+      )
+    }
     if (isRateLimitedFailure(f)) return rateLimited('E-3006')
-    if (f.httpStatus === 401) return fail('github.noPermission', 'E-3007')
+    // GitLab のツリーの 401 も、トークンが無効か期限切れ（GitLab の 401 は認証の失敗だけ。Pull の 401 と揃える。§4.14）
+    if (f.httpStatus === 401) {
+      return fail(gitlab ? 'settings.gitlab.invalidToken' : 'github.noPermission', 'E-3007')
+    }
     return fail('github.repoFetchFailed', 'E-3008')
   } catch (error) {
     console.error('GitHub test error:', error)
@@ -1261,7 +1305,7 @@ export async function pullArchive(
     if (repoInfo.kind === 'failed') {
       const f = repoInfo.failure
       if (f.kind !== 'http') throw new Error(`Unexpected remote failure: ${f.kind}`)
-      const failure = repoInfoPullFailure(f, ARCHIVE_REPO_INFO_CODES)
+      const failure = repoInfoPullFailure(f, ARCHIVE_REPO_INFO_CODES, remote.id)
       return { ...failure, notes: [], leaves: [], metadata: defaultMetadata }
     }
     const defaultBranch = repoInfo.branch

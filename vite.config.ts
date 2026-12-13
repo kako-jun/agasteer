@@ -16,7 +16,7 @@ export default defineConfig({
       manifest: {
         name: 'Agasteer',
         short_name: 'Agasteer',
-        description: 'A simple markdown note-taking app with GitHub sync',
+        description: 'A simple markdown note-taking app that syncs with GitHub or GitLab',
         theme_color: '#1a1a1a',
         background_color: '#46B278',
         display: 'standalone',

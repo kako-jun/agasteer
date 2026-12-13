@@ -18,9 +18,9 @@
 
 **A:** はい、レスポンシブデザインでスマホでも快適に編集できます。PWA対応なので、ホーム画面に追加すればネイティブアプリのように使えます。
 
-### Q: GitHub連携は必須ですか？
+### Q: GitHub か GitLab との連携は必須ですか？
 
-**A:** はい、ノートやリーフを作成するにはGitHub連携が必要です。設定画面でリポジトリの URL とトークンを入力し、Pullを実行してから使い始めてください。
+**A:** はい、ノートやリーフを作成するには、GitHub か GitLab との連携が必要です。設定画面でリポジトリの URL とトークンを入力し（URL が先です）、Pullを実行してから使い始めてください。
 
 ---
 
@@ -66,7 +66,7 @@
 
 ### Q: 通信量や費用はどれくらいですか？
 
-**A:** GitHubは無料プランで十分です。
+**A:** GitHub も GitLab も無料プランで十分です。
 
 | 利用パターン | Pull/Push回数 | 費用     |
 | ------------ | ------------- | -------- |
@@ -74,7 +74,7 @@
 | 通常利用     | 〜100回/月    | **無料** |
 | ヘビー利用   | 〜300回/月    | **無料** |
 
-GitHub APIのレート制限（5,000回/時間）内であれば費用は発生しません。
+GitHub APIのレート制限（5,000回/時間）内であれば費用は発生しません。GitLab（gitlab.com の無料プラン）は、1 分に 100 回までの上限があります。超えたときは少し待ってから再試行になるだけで、費用は発生しません。
 
 ---
 
@@ -105,9 +105,9 @@ GitHub APIのレート制限（5,000回/時間）内であれば費用は発生�
 
 以下を確認してください:
 
-1. GitHub Tokenが正しいか
-2. トークンにノートのリポジトリへの書き込み権限があるか（Fine-grained なら Contents: Read and write、Classic なら `repo` スコープ）
-3. リポジトリの URL（`https://github.com/owner/repo`。`owner/repo` 形式も読めます）が正しいか
+1. トークン（GitHubトークン／GitLabトークン）が正しいか
+2. トークンにノートのリポジトリへの書き込み権限があるか（GitHub の Fine-grained なら Contents: Read and write、Classic なら `repo` スコープ。GitLab は [GitLab連携セットアップガイドの「トークンの権限」](./gitlab-setup.md#3-トークンの権限)）
+3. リポジトリの URL（GitHub は `https://github.com/owner/repo`。`owner/repo` 形式も読めます。GitLab は `https://gitlab.com/group/project`）が正しいか
 4. トークンの有効期限が切れていないか
 
 > **📎 添付が失敗する場合**: 添付は別リポジトリ `{リポジトリ名}-media` に保存され、最小権限の Fine-grained トークンでは自動作成できず `HTTP 403` になります。トークンの選び方は [GitHub連携セットアップガイド](./github-setup.md#2-personal-access-tokenを取得する) を参照してください。
@@ -116,7 +116,7 @@ GitHub APIのレート制限（5,000回/時間）内であれば費用は発生�
 
 以下を確認してください:
 
-1. GitHub Tokenが正しいか
+1. トークン（GitHubトークン／GitLabトークン）が正しいか
 2. リポジトリの URL が正しいか
 3. リポジトリが存在するか
 
@@ -186,3 +186,4 @@ GitHub Sponsorsで支援できます。設定画面の最下部にあるハー�
 - [クイックスタート](./quick-start.md)
 - [基本操作](./basic-usage.md)
 - [GitHub連携セットアップ](./github-setup.md)
+- [GitLab連携セットアップ](./gitlab-setup.md)

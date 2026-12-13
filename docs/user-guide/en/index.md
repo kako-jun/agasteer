@@ -11,17 +11,19 @@
 Get started with Agasteer in 5 minutes.
 
 - Open the demo site
-- Set up GitHub integration
+- Set up sync with GitHub or GitLab™
 - Create your first note
 - Create your first leaf
 
-### [2. GitHub Integration Setup](./github-setup.md)
+### [2. GitHub Integration Setup](./github-setup.md) / [GitLab Integration Setup](./gitlab-setup.md)
 
-Detailed instructions for GitHub integration required to create notes.
+Detailed instructions for setting up sync with GitHub or GitLab, required to create notes.
 
-- Creating a repository
+- Creating a repository (a project on GitLab)
 - Getting a token
 - Configuring Agasteer
+
+> GITLAB is a trademark of GitLab Inc. in the United States and other countries and regions.
 
 ---
 

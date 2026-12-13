@@ -30,6 +30,7 @@ import {
 } from './gitlab-http'
 import { RateLimitRetry, defaultSleep, openGitLabBlobBatch, type Sleep } from './gitlab-bulk'
 import { GitLabMedia } from './gitlab-media'
+import { readGitLabTokenExpiry } from './gitlab-token-expiry'
 import type { MediaRemote } from './media-types'
 import type {
   BlobBatch,
@@ -358,8 +359,15 @@ export class GitLabRemote implements SyncRemote {
       `${this.projectUrl}/repository/tree?ref=${encodeURIComponent(branch)}&per_page=1`,
       options
     )
-    if (!res.ok) return { kind: 'failed', stage: 'repo', failure: await gitlabFailure(res) }
+    if (!res.ok) {
+      return { kind: 'failed', stage: 'repo', step: 'tree', failure: await gitlabFailure(res) }
+    }
     return { kind: 'ok' }
+  }
+
+  /** トークンの有効期限（手順は `gitlab-token-expiry.ts`。読めない・時間切れ・打ち切りは null。§1.9・§4.14） */
+  readTokenExpiry(options?: RemoteRequestOptions): Promise<string | null> {
+    return readGitLabTokenExpiry(this.client, options)
   }
 }
 

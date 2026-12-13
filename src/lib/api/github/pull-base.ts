@@ -98,12 +98,17 @@ export interface RepoInfoErrorCodes {
 
 /**
  * Pull の最初のリポジトリ情報の読み取りの HTTP の失敗（純粋関数）。
- * 404 は repoNotFound、レート制限は rateLimited、401 は（コードがあれば）noPermission、それ以外は repoFetchFailed。
- * 権限不足の 403（GitLab だけ）は `failed` のコードのまま固定文言 `settings.gitlab.scopeMissing`（#384）
+ * 404 は repoNotFound（GitLab は repoNotFoundOrNoAccess）、レート制限は rateLimited、401 は（コードがあれば）
+ * noPermission（GitLab は `settings.gitlab.invalidToken`）、それ以外は repoFetchFailed。
+ * 権限不足の 403（GitLab だけ）は `failed` のコードのまま固定文言 `settings.gitlab.scopeMissing`（#384）。
+ * GitLab は見えないプロジェクトにも 404 を返すので、404 の文言に「アクセス権がない」も含める（§3.4。#384 PR 12b）。
+ * GitLab の 401 はトークンが無効か期限切れ（最長 1 年）のときだけなので、コードは同じまま（`noPermission`、無ければ
+ * `failed`）文言だけ「無効か期限切れ」にする（§4.14 の直し 1）
  */
 export function repoInfoPullFailure(
   failure: Extract<RemoteFailure, { kind: 'http' }>,
-  codes: RepoInfoErrorCodes
+  codes: RepoInfoErrorCodes,
+  provider: 'github' | 'gitlab' = 'github'
 ): PullFailure {
   const fail = (message: string, errorCode: string): PullFailure => ({
     success: false,
@@ -112,12 +117,18 @@ export function repoInfoPullFailure(
     httpStatus: failure.httpStatus,
   })
   if (failure.insufficientScope) return fail('settings.gitlab.scopeMissing', codes.failed)
-  if (failure.httpStatus === 404) return fail('github.repoNotFound', codes.notFound)
+  if (failure.httpStatus === 404) {
+    const message = provider === 'gitlab' ? 'github.repoNotFoundOrNoAccess' : 'github.repoNotFound'
+    return fail(message, codes.notFound)
+  }
   if (isRateLimitedFailure(failure)) {
     return {
       ...fail('github.rateLimited', codes.rateLimited),
       rateLimitInfo: failure.rateLimitInfo,
     }
+  }
+  if (failure.httpStatus === 401 && provider === 'gitlab') {
+    return fail('settings.gitlab.invalidToken', codes.noPermission ?? codes.failed)
   }
   if (failure.httpStatus === 401 && codes.noPermission) {
     return fail('github.noPermission', codes.noPermission)

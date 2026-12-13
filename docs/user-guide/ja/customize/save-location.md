@@ -6,16 +6,16 @@
 
 ## 一覧
 
-| 設定項目         | 保存先                       |
-| ---------------- | ---------------------------- |
-| テーマ           | LocalStorage + 同期先        |
-| 言語             | LocalStorage + 同期先        |
-| 罫線モード       | LocalStorage                 |
-| Vimモード        | LocalStorage                 |
-| カスタムフォント | IndexedDB（ブラウザのみ）    |
-| 背景画像         | IndexedDB（ブラウザのみ）    |
-| GitHub Token     | LocalStorage（ブラウザのみ） |
-| リポジトリ履歴   | LocalStorage（ブラウザのみ） |
+| 設定項目                  | 保存先                       |
+| ------------------------- | ---------------------------- |
+| テーマ                    | LocalStorage + 同期先        |
+| 言語                      | LocalStorage + 同期先        |
+| 罫線モード                | LocalStorage                 |
+| Vimモード                 | LocalStorage                 |
+| カスタムフォント          | IndexedDB（ブラウザのみ）    |
+| 背景画像                  | IndexedDB（ブラウザのみ）    |
+| GitHub・GitLab のトークン | LocalStorage（ブラウザのみ） |
+| リポジトリ履歴            | LocalStorage（ブラウザのみ） |
 
 ---
 

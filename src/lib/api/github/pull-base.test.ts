@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// jsdom が要る: pull-base が読み込む先の stores（core-state.svelte.ts）が、import の時点で localStorage を読む（#384 PR 12b で確かめた）
 import { describe, expect, it } from 'vitest'
 import { repoInfoPullFailure, type RepoInfoErrorCodes } from './pull-base'
 
@@ -18,6 +19,48 @@ describe('repoInfoPullFailure', () => {
       message: 'github.repoNotFound',
       errorCode: 'E-2001',
       httpStatus: 404,
+    })
+  })
+
+  it('GitLab の 404 は repoNotFoundOrNoAccess（コードは同じ。#384 PR 12b）', () => {
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 404 }, ARCHIVE, 'gitlab')).toStrictEqual(
+      {
+        success: false,
+        message: 'github.repoNotFoundOrNoAccess',
+        errorCode: 'E-4002',
+        httpStatus: 404,
+      }
+    )
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 404 }, HOME, 'github')).toMatchObject({
+      message: 'github.repoNotFound',
+    })
+  })
+
+  it('GitLab の 401 は invalidToken。コードは noPermission、無ければ failed のまま（§4.14 の直し 1）', () => {
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 401 }, HOME, 'gitlab')).toStrictEqual({
+      success: false,
+      message: 'settings.gitlab.invalidToken',
+      errorCode: 'E-2003',
+      httpStatus: 401,
+    })
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 401 }, ARCHIVE, 'gitlab')).toStrictEqual(
+      {
+        success: false,
+        message: 'settings.gitlab.invalidToken',
+        errorCode: 'E-4004',
+        httpStatus: 401,
+      }
+    )
+  })
+
+  it('GitHub の 401 は今までどおり（Home は noPermission、アーカイブは repoFetchFailed）', () => {
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 401 }, HOME, 'github')).toMatchObject({
+      message: 'github.noPermission',
+      errorCode: 'E-2003',
+    })
+    expect(repoInfoPullFailure({ kind: 'http', httpStatus: 401 }, ARCHIVE)).toMatchObject({
+      message: 'github.repoFetchFailed',
+      errorCode: 'E-4004',
     })
   })
 

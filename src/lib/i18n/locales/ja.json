@@ -21,7 +21,9 @@
   },
   "header": {
     "pullIconLabel": "Pull from {provider}",
+    "pullIconLabelNeutral": "Pull",
     "pushIconLabel": "Push to {provider}",
+    "pushIconLabelNeutral": "Push",
     "settings": "設定を開く",
     "help": "使い方を見る",
     "pull": "Pullする",
@@ -119,12 +121,16 @@
     "sync": {
       "title": "同期先との連携",
       "enterUrlFirst": "先にリポジトリの URL を入れてください。",
-      "unrecognizedUrl": "https://github.com/owner/repo の形で入れてください。",
-      "unsupportedHost": "対応している同期先は github.com です。",
+      "unrecognizedUrl": "https://github.com/owner/repo か https://gitlab.com/group/project の形で入れてください。",
+      "unsupportedHost": "対応している同期先は github.com と gitlab.com です。",
       "credentialsInUrl": "URL に認証情報を含めないでください。トークンはトークン欄に入れてください。"
     },
     "gitlab": {
       "tokenPlaceholder": "glpat-...",
+      "repoPlaceholder": "https://gitlab.com/group/project",
+      "tokenNote": "Fine-grained token（細粒度のトークン）を作ってください。対象にするプロジェクトと必要な権限は、マニュアルの「トークンの権限」を見てください。有効期限は最長 1 年です。",
+      "tokenExpires": "{message}。トークンの有効期限は {date} です。",
+      "invalidToken": "トークンが無効か、有効期限が切れています。",
       "scopeMissing": "トークンの権限が足りません。マニュアルの「トークンの権限」を確認してください。",
       "mediaHistoryNote": "GitLab ではメディアの履歴を整理できないため、削除したメディアも容量に残ります（現在の目安: {size}）。",
       "mediaHistoryNoteNoSize": "GitLab ではメディアの履歴を整理できないため、削除したメディアも容量に残ります。"
@@ -137,7 +143,7 @@
       "repoPlaceholder": "https://github.com/owner/repo",
       "repoHelp": {
         "title": "リポジトリの URL の確認方法",
-        "description": "GitHub でリポジトリを開き、ブラウザのアドレス欄の URL をそのまま貼ってください。"
+        "description": "GitHub か GitLab でリポジトリを開き、ブラウザのアドレス欄の URL をそのまま貼ってください。"
       },
       "token": "{provider}トークン",
       "tokenPlaceholder": "ghp_...",
@@ -474,12 +480,13 @@
   },
   "github": {
     "tokenNotSet": "トークンが未設定です",
-    "invalidRepoName": "リポジトリの URL が不正です（https://github.com/owner/repo の形で入れてください）",
+    "invalidRepoName": "リポジトリの URL が不正です（https://github.com/owner/repo か https://gitlab.com/group/project の形で入れてください）",
     "rateLimited": "LIMIT BREAK! 約{minutes}分後に再試行してください",
     "rateLimitedNoTime": "LIMIT BREAK! しばらく待ってから再試行してください",
     "invalidToken": "トークンが無効です",
     "userFetchFailed": "ユーザー情報取得に失敗しました",
     "repoNotFound": "リポジトリが見つかりません",
+    "repoNotFoundOrNoAccess": "リポジトリが見つからないか、アクセス権がありません。",
     "noPermission": "リポジトリへの権限がありません",
     "repoFetchFailed": "リポジトリ確認に失敗しました",
     "treeFetchFailed": "ツリー取得に失敗しました",
@@ -492,7 +499,7 @@
     "metadataUnreadable": "metadata.json を正しく読み取れませんでした。再試行しても直らない場合は、リポジトリの .agasteer/ 内の metadata.json の内容を確認してください",
     "networkError": "ネットワークエラー",
     "protectedBranch": "ブランチが保護されていて書き込めません。GitLab のプロジェクトの「保護ブランチ」の設定を確認してください。",
-    "duplicatePath": "名前の記号の置き換えと、連続する空白を 1 つにまとめた結果、同じ保存先になるノートかリーフがあるため Push できません。記号（\\ / : * ? \" < > | #）・連続する空白・長い名前を含むものを、ほかと重ならない名前に変えてください。",
+    "duplicatePath": "名前の記号の置き換えと、空白・タブ・改行（違いや連続）を 1 つの空白にまとめた結果、同じ保存先になるノートかリーフがあるため Push できません。記号（\\ / : * ? \" < > | #）・空白やタブ・長い名前を含むものを、ほかと重ならない名前に変えてください。",
     "connectionOk": "接続OK（認証・リポジトリ参照に成功）",
     "pullOk": "Pullしました",
     "pullMetadataRepaired": "リモートの metadata.json が壊れていました。手元に並び順・バッジがあればそれを残しました。次の Push で修復されます",
@@ -505,7 +512,7 @@
   },
   "welcome": {
     "title": "Agasteerに\n興味をもってくれてありがとう！",
-    "message1": "ノートを保存するために、GitHubの設定が必要です。",
+    "message1": "ノートを保存するために、GitHub か GitLab の設定が必要です。",
     "message2": "設定画面でリポジトリとトークンを設定してください。",
     "openSettings": "設定を開く",
     "later": "後で"
@@ -513,7 +520,7 @@
   "guide": {
     "createNote": "ここをクリックしてノートを作成",
     "createLeaf": "ここをクリックしてリーフを作成",
-    "saveToGitHub": "GitHubに保存してデータを残しましょう"
+    "saveToGitHub": "GitHub か GitLab に保存してデータを残しましょう"
   },
   "install": {
     "message": "アプリとしてインストールできます",

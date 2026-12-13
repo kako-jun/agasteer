@@ -64,7 +64,7 @@
    */
   let tokenDisabled = $derived(provider === null)
 
-  /** 手順書（GitLab の手順書は gitlab-setup.md。見出しのアンカーは手順書を書くときに合わせる） */
+  /** 手順書（GitLab の手順書は gitlab-setup.md。トークンのリンクのアンカーは手順書の「2.」の見出しに合わせる） */
   let guideFile = $derived(provider === 'gitlab' ? 'gitlab-setup.md' : 'github-setup.md')
 
   let setupGuideUrl = $derived(
@@ -77,9 +77,14 @@
   let tokenGuideUrl = $derived(
     (() => {
       const lang = $locale?.startsWith('ja') ? 'ja' : 'en'
-      if (provider === 'gitlab') return `${SETUP_GUIDE_BASE}/${lang}/${guideFile}`
       const anchor =
-        lang === 'ja' ? '#2-personal-access-tokenを取得する' : '#2-obtain-a-personal-access-token'
+        provider === 'gitlab'
+          ? lang === 'ja'
+            ? '#2-personal-access-token-を作る'
+            : '#2-create-a-personal-access-token'
+          : lang === 'ja'
+            ? '#2-personal-access-tokenを取得する'
+            : '#2-obtain-a-personal-access-token'
       return `${SETUP_GUIDE_BASE}/${lang}/${guideFile}${anchor}`
     })()
   )
@@ -273,7 +278,11 @@
           id={tokenInputId}
           type={tokenVisible && !tokenDisabled ? 'text' : 'password'}
           disabled={tokenDisabled}
-          aria-describedby={tokenDisabled ? 'token-hint' : undefined}
+          aria-describedby={tokenDisabled
+            ? 'token-hint'
+            : provider === 'gitlab'
+              ? 'gitlab-token-note'
+              : undefined}
           autocomplete="off"
           spellcheck="false"
           autocapitalize="off"
@@ -341,6 +350,9 @@
       {#if tokenDisabled}
         <!-- 認識前は、何を先にすればよいかを 1 行で出す（§3.3。欄を隠さない） -->
         <div class="field-note" id="token-hint">{$_('settings.sync.enterUrlFirst')}</div>
+      {:else if provider === 'gitlab'}
+        <!-- GitLab のときだけ: トークンの種類・対象・期限の 1 行（§3.3 の 4・§3.4 の tokenNote） -->
+        <div class="field-note" id="gitlab-token-note">{$_('settings.gitlab.tokenNote')}</div>
       {/if}
     </div>
 
@@ -384,7 +396,9 @@
             onblur={commitRepo}
             onkeydown={handleRepoKeydown}
             aria-describedby={repoHint ? 'repo-hint' : undefined}
-            placeholder={$_('settings.github.repoPlaceholder')}
+            placeholder={provider === 'gitlab'
+              ? $_('settings.gitlab.repoPlaceholder')
+              : $_('settings.github.repoPlaceholder')}
           />
           {#if repoHistory.length > 0}
             <button

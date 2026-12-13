@@ -22,6 +22,15 @@ export async function handleTestConnection(): Promise<void> {
       result.httpStatus
     )
 
+    // GitLab のトークンの有効期限は、読めたときだけ結果に添える（§3.3。#384 PR 12b）。
+    // 区切り（en の「. 」、ja の「。」）は言語で違うので、つなぎ方ごと翻訳キーに持たせる（§4.14 の直し 5）
+    if (result.success && result.tokenExpiresAt) {
+      const combined = $_('settings.gitlab.tokenExpires', {
+        values: { message, date: result.tokenExpiresAt },
+      })
+      showPullToast(combined, 'success', 4000)
+      return
+    }
     showPullToast(message, result.success ? 'success' : 'error')
   } catch (e) {
     showPullToast($_('github.networkError'), 'error')

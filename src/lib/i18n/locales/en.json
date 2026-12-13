@@ -21,7 +21,9 @@
   },
   "header": {
     "pullIconLabel": "Pull from {provider}",
+    "pullIconLabelNeutral": "Pull",
     "pushIconLabel": "Push to {provider}",
+    "pushIconLabelNeutral": "Push",
     "settings": "Open settings",
     "help": "How to use",
     "pull": "Pull",
@@ -119,12 +121,16 @@
     "sync": {
       "title": "Sync",
       "enterUrlFirst": "Enter the repository URL first.",
-      "unrecognizedUrl": "Enter a URL like https://github.com/owner/repo.",
-      "unsupportedHost": "The supported host is github.com.",
+      "unrecognizedUrl": "Enter a URL like https://github.com/owner/repo or https://gitlab.com/group/project.",
+      "unsupportedHost": "Supported hosts are github.com and gitlab.com.",
       "credentialsInUrl": "Do not include credentials in the URL. Enter the token in the token field."
     },
     "gitlab": {
       "tokenPlaceholder": "glpat-...",
+      "repoPlaceholder": "https://gitlab.com/group/project",
+      "tokenNote": "Create a fine-grained token. See \"Token permissions\" in the manual for which projects to include and which permissions it needs. Tokens expire after at most one year.",
+      "tokenExpires": "{message}. Token expires on {date}.",
+      "invalidToken": "The token is invalid or has expired.",
       "scopeMissing": "The token does not have enough permissions. See \"Token permissions\" in the manual.",
       "mediaHistoryNote": "GitLab keeps deleted media in the repository history, so deleting media does not free space (current size, approx.: {size}).",
       "mediaHistoryNoteNoSize": "GitLab keeps deleted media in the repository history, so deleting media does not free space."
@@ -137,7 +143,7 @@
       "repoPlaceholder": "https://github.com/owner/repo",
       "repoHelp": {
         "title": "How to Find the Repository URL",
-        "description": "Open your repository on GitHub and paste the URL from the browser's address bar."
+        "description": "Open your repository on GitHub or GitLab and paste the URL from the browser's address bar."
       },
       "token": "{provider} Token",
       "tokenPlaceholder": "ghp_...",
@@ -461,12 +467,13 @@
   },
   "github": {
     "tokenNotSet": "Token not set",
-    "invalidRepoName": "Invalid repository URL (use a URL like https://github.com/owner/repo)",
+    "invalidRepoName": "Invalid repository URL (use a URL like https://github.com/owner/repo or https://gitlab.com/group/project)",
     "rateLimited": "LIMIT BREAK! Please retry in ~{minutes} min",
     "rateLimitedNoTime": "LIMIT BREAK! Please wait and try again later",
     "invalidToken": "Invalid token",
     "userFetchFailed": "Failed to fetch user info",
     "repoNotFound": "Repository not found",
+    "repoNotFoundOrNoAccess": "The repository was not found, or you do not have access to it.",
     "noPermission": "No permission to access repository",
     "repoFetchFailed": "Failed to fetch repository",
     "treeFetchFailed": "Failed to fetch tree",
@@ -479,7 +486,7 @@
     "metadataUnreadable": "Could not read metadata.json correctly. If retrying does not fix it, check the contents of metadata.json under .agasteer/ in the repository",
     "networkError": "Network error",
     "protectedBranch": "The branch is protected and cannot be written. Check the project's protected branch settings on GitLab.",
-    "duplicatePath": "Some notes or leaves end up with the same file path after the symbols in their names are replaced and runs of spaces are collapsed into one, so they cannot be pushed. Rename the ones whose names contain symbols (\\ / : * ? \" < > | #), runs of spaces, or are very long so that they no longer overlap.",
+    "duplicatePath": "Some notes or leaves end up with the same file path after the symbols in their names are replaced and any spaces, tabs, or line breaks (single or in a run) are collapsed into one space, so they cannot be pushed. Rename the ones whose names contain symbols (\\ / : * ? \" < > | #), spaces or tabs, or are very long so that they no longer overlap.",
     "connectionOk": "Connection OK (auth and repo access successful)",
     "pullOk": "Pulled successfully",
     "pullMetadataRepaired": "metadata.json in the remote was broken. The order and badges on this device were kept where there are any. The next Push will repair it",
@@ -504,7 +511,7 @@
   },
   "welcome": {
     "title": "Thank you for your interest in Agasteer!",
-    "message1": "To save your notes, GitHub configuration is required.",
+    "message1": "To save your notes, set up GitHub or GitLab.",
     "message2": "Please set up your repository and token in settings.",
     "openSettings": "Open Settings",
     "later": "Later"
@@ -512,7 +519,7 @@
   "guide": {
     "createNote": "Click here to create a note",
     "createLeaf": "Click here to create a leaf",
-    "saveToGitHub": "Save to GitHub to keep your data"
+    "saveToGitHub": "Save to GitHub or GitLab to keep your data"
   },
   "install": {
     "message": "Install app for a better experience",

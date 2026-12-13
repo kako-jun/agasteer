@@ -18,9 +18,9 @@
 
 **A:** Yes, with responsive design it works comfortably on smartphones. With PWA support, you can add it to your home screen and use it like a native app.
 
-### Q: Is GitHub integration required?
+### Q: Is sync with GitHub or GitLab required?
 
-**A:** Yes, GitHub integration is required to create notes and leaves. Enter your repository URL and token in the settings screen and perform a Pull to get started.
+**A:** Yes, sync with GitHub or GitLab is required to create notes and leaves. Enter your repository URL and token in the settings screen (the URL first) and perform a Pull to get started.
 
 ---
 
@@ -66,7 +66,7 @@
 
 ### Q: How much does it cost?
 
-**A:** GitHub's free plan is sufficient.
+**A:** The free plan on GitHub or GitLab is sufficient.
 
 | Usage Pattern | Pull/Push Count | Cost     |
 | ------------- | --------------- | -------- |
@@ -74,7 +74,7 @@
 | Normal usage  | ~100/month      | **Free** |
 | Heavy usage   | ~300/month      | **Free** |
 
-No cost as long as you stay within GitHub API rate limits (5,000 requests/hour).
+No cost as long as you stay within GitHub API rate limits (5,000 requests/hour). GitLab (the gitlab.com free plan) allows up to 100 requests per minute. If you go over, you just wait a moment and retry; there is no cost.
 
 ---
 
@@ -105,9 +105,9 @@ Methods:
 
 Check the following:
 
-1. Is the GitHub Token correct?
-2. Does the token have write access to your notes repository? (Contents: Read and write for a fine-grained token, or the `repo` scope for a classic token)
-3. Is the repository URL correct (`https://github.com/owner/repo`; the `owner/repo` form is also accepted)?
+1. Is the token (GitHub Token / GitLab Token) correct?
+2. Does the token have write access to your notes repository? (On GitHub: Contents: Read and write for a fine-grained token, or the `repo` scope for a classic token. For GitLab, see ["Token permissions" in the GitLab Integration Setup Guide](./gitlab-setup.md#3-token-permissions))
+3. Is the repository URL correct (on GitHub, `https://github.com/owner/repo`; the `owner/repo` form is also accepted. On GitLab, `https://gitlab.com/group/project`)?
 4. Has the token expired?
 
 > **📎 If attachments fail**: Attachments are stored in a separate repository `{your-repo-name}-media`, which a minimal fine-grained token cannot auto-create, resulting in `HTTP 403`. For how to choose a token, see the [GitHub Integration Setup Guide](./github-setup.md#2-obtain-a-personal-access-token).
@@ -116,7 +116,7 @@ Check the following:
 
 Check the following:
 
-1. Is the GitHub Token correct?
+1. Is the token (GitHub Token / GitLab Token) correct?
 2. Is the repository URL correct?
 3. Does the repository exist?
 
@@ -186,3 +186,4 @@ You can support via GitHub Sponsors. Access it from the heart icon link at the b
 - [Quick Start](./quick-start.md)
 - [Basic Operations](./basic-usage.md)
 - [GitHub Integration Setup](./github-setup.md)
+- [GitLab Integration Setup](./gitlab-setup.md)

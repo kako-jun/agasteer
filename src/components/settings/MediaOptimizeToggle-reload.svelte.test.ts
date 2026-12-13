@@ -176,6 +176,29 @@ describe('読み直しの順序と、読まない場面', () => {
     expect(read).toHaveBeenCalledTimes(1)
   })
 
+  it('読み直しの待ちの間に画面を閉じたら（unmount）、あとで時間が来ても読まない', async () => {
+    const props = $state({
+      settings: {
+        token: '',
+        gitlabToken: 'glpat-a',
+        repoName: 'https://gitlab.com/g/p',
+      } as Settings,
+      onSettingsChange: () => {},
+    })
+    comp = mount(MediaOptimizeToggle, { target, props })
+    await flush()
+    const read = vi.mocked(mediaLibrary.readMediaRepositorySize)
+    expect(read).toHaveBeenCalledTimes(1)
+    props.settings = { ...props.settings, gitlabToken: 'glpat-b' }
+    await flush()
+    vi.advanceTimersByTime(200)
+    unmount(comp)
+    comp = null
+    vi.advanceTimersByTime(1000)
+    await flush()
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
   it('GitLab で gitlabToken が空なら、通信せずに数字なしの文', async () => {
     const actual = await vi.importActual<typeof import('../../lib/api/media-library')>(
       '../../lib/api/media-library'

@@ -122,7 +122,7 @@ Delete a file with its delete button (🗑️). A confirmation dialog asks wheth
 
 ## About Storage Size
 
-The media repository uses a **history-less storage scheme**. Unlike a normal Git repository, past versions do not accumulate:
+On GitHub, the media repository uses a **history-less storage scheme**. Unlike a normal Git repository, past versions do not accumulate:
 
 - Storage is only the total of the files that currently exist
 - **Deleting a file actually frees its space** (nothing lingers in history)
@@ -130,10 +130,13 @@ The media repository uses a **history-less storage scheme**. Unlike a normal Git
 
 > **📝 Note**: GitHub's displayed repository size may update with a delay, due to GitHub-side cleanup timing.
 
+**On GitLab, deleting media does not reduce storage size.** GitLab's API offers no way to fold history (remove past versions), so deleted files stay in the history and still count toward the project's storage size. The media section of the settings shows this explanation (and an estimate of the current size when it can be read).
+
 ---
 
 ## Note
 
 - The media repository is private, so opening the inserted URL directly in a browser will not display it (authentication with the sync destination is required). The preview fetches it with authentication and displays it as described above
 - The media repository (`{your-repo-name}-media`) is auto-created on the first attachment, but that requires a token that can create new repositories. A minimal **fine-grained token** (selected repositories only, Contents permission only) cannot create it, so the attachment fails with `HTTP 403 Resource not accessible by personal access token`. For how to choose a token when using attachments (let a classic token auto-create it, or create the media repo yourself with a fine-grained token), see [Section 2 "Obtain a Personal Access Token" in the GitHub Integration Setup Guide](../github-setup.md#2-obtain-a-personal-access-token)
+- On GitLab, the media project (`{project-name}-media`) is also auto-created on the first attachment. For the token permissions needed to create and read it, and what happens if you limit the token to a single project, see ["If you use attachments" in the GitLab Integration Setup Guide](../gitlab-setup.md#if-you-use-attachments)
 - "Download/Share as image" includes attached images, but video and audio are not captured

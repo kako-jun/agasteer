@@ -6,11 +6,11 @@
 
 ## データの保存場所
 
-| データ       | 保存先                            |
-| ------------ | --------------------------------- |
-| GitHub Token | LocalStorage（AES-GCM暗号化）     |
-| ノート内容   | IndexedDB + 同期先（HTTPS暗号化） |
-| 設定情報     | LocalStorage                      |
+| データ                    | 保存先                            |
+| ------------------------- | --------------------------------- |
+| GitHub・GitLab のトークン | LocalStorage（AES-GCM暗号化）     |
+| ノート内容                | IndexedDB + 同期先（HTTPS暗号化） |
+| 設定情報                  | LocalStorage                      |
 
 ---
 

@@ -6,7 +6,7 @@ How to save to your sync destination (Push) and retrieve from it (Pull).
 
 ## Saving to the Sync Destination (Push)
 
-If you've set up GitHub integration, you can save your edits to the sync destination.
+If you've set up sync with GitHub or GitLab, you can save your edits to the sync destination.
 
 ### How to Save
 
@@ -34,7 +34,7 @@ After editing, if you're idle for **42 seconds**, changes are automatically push
 
 ### Auto-push and Remote Check Intervals
 
-You can change both in Settings under GitHub Integration, in the two fields below the connection test. The two do not affect each other. These settings belong to this device only and are not synced to the sync destination.
+You can change both in Settings under GitHub Integration (GitLab Integration on GitLab), in the two fields below the connection test. The two do not affect each other. These settings belong to this device only and are not synced to the sync destination.
 
 | Item                        | Range               | Default |
 | --------------------------- | ------------------- | ------- |
