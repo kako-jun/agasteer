@@ -1,8 +1,8 @@
 /**
  * 窓口 `createMediaRemote` の同期先の振り分け（#383 PR 11a・11b）
  *
- * GitLab は `parseSyncUrl` が認識する PR 12 まで画面から到達しないので、`create-sync-remote.test.ts` と
- * 同じく `getSyncTarget` の結果を差し替えて、振り分けとメディアリポのパスの配線を固定する。
+ * `create-sync-remote.test.ts` と同じく `getSyncTarget` の結果を差し替えて、振り分けとメディアリポのパス・
+ * トークンの配線を固定する（URL の解析とは切り離して、窓口の振り分けだけを見る）。
  */
 import { describe, expect, it, vi } from 'vitest'
 
@@ -70,9 +70,19 @@ describe('createMediaRemote の振り分け', () => {
     expect((init.headers as Record<string, string>)['PRIVATE-TOKEN']).toBe('glpat-s')
   })
 
-  it('設定の同期先が gitlab で引数なしなら、トークンは getSyncTarget の token', () => {
+  it('設定の同期先が gitlab で引数なしなら、トークンは getSyncTarget の token（settings.gitlabToken ではない）', async () => {
     target.value = { provider: 'gitlab', token: 'glpat-x', repoName: 'g/p' }
     const media = createMediaRemote(settings)
     expect(media.buildUrl('a.png')).toBe('https://gitlab.com/g/p-media/-/raw/main/a.png')
+    const fetchFn = vi.fn(async () => new Response('{}', { status: 404 }))
+    vi.stubGlobal('fetch', fetchFn)
+    try {
+      await media.fetchFile({ repoPath: media.repoPath, path: 'a.png' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://gitlab.com/api/v4/projects/g%2Fp-media')
+    expect((init.headers as Record<string, string>)['PRIVATE-TOKEN']).toBe('glpat-x')
   })
 })
