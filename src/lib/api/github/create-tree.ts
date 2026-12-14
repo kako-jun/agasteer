@@ -1,8 +1,10 @@
 /**
  * `POST /git/trees` の送信（副作用層・#326）
  *
- * 422 のときだけ、同じリクエスト内容で 1 回だけ送り直す。tree の作成は ref を
- * 動かさないので、送り直してもブランチは変わらない。422 の原因は未確定。
+ * 422 のときだけ、1 回だけ送り直す。tree の作成は ref を動かさないので、送り直してもブランチは変わらない。
+ * 送り直す本文は、全エントリ（`base_tree` なし）で送っていたときは同じ内容。`base_tree` ＋差分で送っていたときは、
+ * 全エントリ（`retryRequest`）に切り替える（#426。差分が未知の理由で拒否されても、旧方式と同じ結果の tree を作る。
+ * できる tree はどちらでも同じ）。422 の原因は未確定。
  */
 
 import { recordDiag } from '../../diagnostics/record'
@@ -28,6 +30,8 @@ async function inspect422(res: Response): Promise<Tree422Reason> {
  * （422 の応答は本文を読み終えているので、呼び出し側は status と headers だけを使う）。
  *
  * @param request provider.createTree() で組み立てたリクエスト（url・headers・body）
+ * @param retryRequest 送り直しに使うリクエスト。省略時は `request` と同じ内容を送り直す。
+ *   `base_tree` ＋差分の本文のときに、全エントリの本文を渡す（#426）
  * @param pushStartedAt Push の開始時刻。Push 全体のタイムアウトを過ぎていたら送り直さない。
  *   送り直した tree の作成成功が、タイムアウト後に届いた場合は、1 回目の 422 を返して
  *   commit に進ませない（UI は応答待ちをやめてロックを解除しているため、再試行で
@@ -35,11 +39,10 @@ async function inspect422(res: Response): Promise<Tree422Reason> {
  */
 export async function postTreeWithRetry(
   request: HostingRequest,
-  pushStartedAt: number
+  pushStartedAt: number,
+  retryRequest?: HostingRequest
 ): Promise<Response> {
-  const send = () => fetch(request.url, request.init)
-
-  const first = await send()
+  const first = await fetch(request.url, request.init)
   if (first.status !== 422) return first
   const reason = await inspect422(first)
 
@@ -48,11 +51,14 @@ export async function postTreeWithRetry(
     return first
   }
 
+  // 送り直しを全エントリに切り替えたことを残す（同じ内容の送り直しでは付けない）
+  const retryBody = retryRequest ? { retryBody: 'full' as const } : {}
+  const again = retryRequest ?? request
   let second: Response
   try {
-    second = await send()
+    second = await fetch(again.url, again.init)
   } catch (e) {
-    recordDiag('tree-unprocessable', { reason, retry: 'rejected' })
+    recordDiag('tree-unprocessable', { reason, retry: 'rejected', ...retryBody })
     throw e
   }
   const retryReason = second.status === 422 ? await inspect422(second) : undefined
@@ -62,6 +68,7 @@ export async function postTreeWithRetry(
     retry: expired ? 'expired' : second.ok ? 'success' : 'failed',
     retryStatus: second.status,
     retryReason,
+    ...retryBody,
   })
   return expired ? first : second
 }

@@ -26,12 +26,13 @@ vi.mock('../../github/tree-diff', async (importOriginal) => {
 })
 // ref 検証（記録専用）は通信を増やすので止める
 vi.mock('../../../diagnostics/ref-verify', () => ({ recordRefVerification: vi.fn(async () => {}) }))
-vi.mock('../../../diagnostics/record', () => ({ recordDiag: vi.fn() }))
+const diag = vi.hoisted(() => ({ fn: vi.fn() }))
+vi.mock('../../../diagnostics/record', () => ({ recordDiag: diag.fn }))
 
 import { buildPath, getNotePath } from '../../github/paths'
 import { type FakeRemote } from './fake-remote'
 import type { Leaf, Note } from '../../../types'
-import { type LocalState, makeEnv, id, note, leaf, push, N1, N2, base } from './push-kit'
+import { type Env, type LocalState, makeEnv, id, note, leaf, push, N1, N2, base } from './push-kit'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -282,5 +283,54 @@ describe('Push の同値性（旧方式＝全エントリ／新方式＝base_tre
     // ほぼ毎回 Push が起き（変更なしで終わる遷移は少ない）、ノート名が .md で終わらないので、全部を差分で送る
     expect(r.treePosts).toBeGreaterThanOrEqual(20)
     expect(r.baseTreePosts).toBe(r.treePosts)
+  })
+})
+
+describe('差分の本文が 422 のときの送り直し（#426）', () => {
+  const edited: LocalState = {
+    notes: base.notes,
+    leaves: [leaf('11', '1', 'todo', 'edited\n'), base.leaves[1]],
+  }
+  const treePosts = (calls: Env['calls']) =>
+    calls.filter((c) => c.method === 'POST' && c.url.endsWith('/git/trees'))
+
+  it('通常は 1 回で通る（送り直さない）', async () => {
+    const env = makeEnv('github')
+    expect((await push(env, base)).success).toBe(true)
+    const before = treePosts(env.calls).length
+    expect((await push(env, edited)).success).toBe(true)
+    expect(treePosts(env.calls).length - before).toBe(1)
+  })
+
+  it('差分が 422 なら全エントリで送り直して成功し、旧方式と同じ tree になる', async () => {
+    const full = await runOnce([base, edited], true)
+    mode.forceFull = false
+    diag.fn.mockClear()
+    const env = makeEnv('github')
+    expect((await push(env, base)).success).toBe(true)
+    env.fake.rejectBaseTree(1)
+    const before = treePosts(env.calls).length
+    const r = await push(env, edited)
+    expect(r.success).toBe(true)
+    const posts = treePosts(env.calls).slice(before)
+    expect(posts.map((c) => c.status)).toEqual([422, 201])
+    expect(posts[0].body).toHaveProperty('base_tree')
+    expect(posts[1].body).not.toHaveProperty('base_tree')
+    expect(env.fake.resolveTreeish(env.fake.headOf()!)).toBe(full.trees[1])
+    expect(diag.fn).toHaveBeenCalledWith(
+      'tree-unprocessable',
+      expect.objectContaining({ retry: 'success', retryBody: 'full' })
+    )
+  })
+
+  it('差分も全エントリも 422 なら、従来どおり E-1012（ブランチは動かない）', async () => {
+    const env = makeEnv('github')
+    expect((await push(env, base)).success).toBe(true)
+    const head = env.fake.headOf()
+    env.fake.failNext('createTree', 422, 'Validation Failed', 2)
+    const r = await push(env, edited)
+    expect(r.success).toBe(false)
+    expect(r.errorCode).toBe('E-1012')
+    expect(env.fake.headOf()).toBe(head)
   })
 })

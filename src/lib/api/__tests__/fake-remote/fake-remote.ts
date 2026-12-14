@@ -169,6 +169,8 @@ export class FakeRemote {
   /** ref 更新前の値（`refReadLag` 用）と、返すべき残り回数 */
   private lag: { branch: string; staleSha: string | null; remaining: number } | null = null
   private pendingLag = 0
+  /** `rejectBaseTree` の残り回数 */
+  private baseTreeRejects = 0
 
   private repoExists = true
   private readonly faults = new Map<RemoteOp, FaultEntry[]>()
@@ -400,6 +402,10 @@ export class FakeRemote {
 
   /** `createTree` の `base_tree` あり（#426）。振る舞いは `createTree` の説明 */
   private createTreeOnBase(items: TreeInput[], baseTree: string): string {
+    if (this.baseTreeRejects > 0) {
+      this.baseTreeRejects--
+      throw new RemoteError('unprocessable', 'GitRPC::BadObjectState (injected: base_tree)')
+    }
     if (!this.trees.has(baseTree)) {
       throw new RemoteError('unprocessable', 'base_tree is not a valid tree')
     }
@@ -752,7 +758,16 @@ export class FakeRemote {
     }
   }
 
+  /**
+   * 次の n 回、`base_tree` 付きの `createTree` だけを 422 にする（#426。`base_tree` なしの本文は通す）。
+   * 差分の本文が未知の理由で拒否されたとき、送り直しが全エントリに切り替わることの確認に使う
+   */
+  rejectBaseTree(times = 1): void {
+    this.baseTreeRejects = times
+  }
+
   clearFaults(): void {
+    this.baseTreeRejects = 0
     this.faults.clear()
     this.holds.splice(0).forEach((h) => {
       h.open = true

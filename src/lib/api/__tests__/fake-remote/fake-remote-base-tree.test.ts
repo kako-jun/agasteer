@@ -185,3 +185,17 @@ describe('GitHubWire: POST /git/trees の base_tree', () => {
     expect(bad.status).toBe(422)
   })
 })
+
+describe('FakeRemote.rejectBaseTree（#426 の故障注入）', () => {
+  it('base_tree 付きだけを指定回数 422 にし、base_tree なしは通す', () => {
+    const { remote, base } = setup()
+    remote.rejectBaseTree(1)
+    expect(() => remote.createTree([blob('d/a.md', 'A\n')], base)).toThrowError(RemoteError)
+    // base_tree なしは影響を受けない
+    remote.rejectBaseTree(1)
+    expect(() => remote.createTree([blob('x', 'x')])).not.toThrow()
+    expect(() => remote.createTree([blob('d/a.md', 'A\n')], base)).toThrowError(RemoteError)
+    // 回数を使い切れば通る
+    expect(() => remote.createTree([blob('d/a.md', 'A\n')], base)).not.toThrow()
+  })
+})

@@ -308,7 +308,28 @@ describe('commitTree', () => {
       expect(JSON.parse(calls[0].body!)).toEqual({ tree: target })
     })
 
-    it('422 の送り直しは、同じ base_tree ＋差分の本文', async () => {
+    it('呼び出し側の plan.baseEntries は使わず、base_tree と同じ読み取りの一覧で差分を作る', async () => {
+      queue.push(json({ tree: { sha: 'BT' } }), json(baseTree))
+      const r = remote()
+      await r.readTree('base', { purpose: 'push' })
+      calls.length = 0
+      queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
+      // 食い違う一覧（gone が無い・別のファイルがある）を渡しても、削除は readTree で読んだ一覧から求める
+      await r.commitTree({
+        ...plan,
+        baseEntries: [{ path: 'other', mode: '100644', type: 'blob', sha: 'o1' }],
+        entries: target,
+      })
+      expect(JSON.parse(calls[0].body!)).toEqual({
+        base_tree: 'BT',
+        tree: [
+          { path: 'a', mode: '100644', type: 'blob', content: 'x' },
+          { path: 'gone', mode: '100644', type: 'blob', sha: null },
+        ],
+      })
+    })
+
+    it('差分の本文が 422 なら、送り直しは全エントリ（base_tree なし）の本文で 1 回', async () => {
       const r = remote()
       queue.push(json({ tree: { sha: 'BT' } }), json(baseTree))
       await r.readTree('base', { purpose: 'push' })
@@ -323,8 +344,22 @@ describe('commitTree', () => {
       await r.commitTree({ ...plan, baseEntries, entries: target })
       expect(calls[0].url).toContain('/git/trees')
       expect(calls[1].url).toContain('/git/trees')
+      expect(JSON.parse(calls[0].body!).base_tree).toBe('BT')
+      expect(JSON.parse(calls[1].body!)).toEqual({ tree: target })
+      expect(calls).toHaveLength(4)
+    })
+
+    it('全エントリで送っていたときの 422 の送り直しは、従来どおり同じ本文', async () => {
+      queue.push(
+        json({ message: 'x' }, { status: 422 }),
+        json({ sha: 'T' }),
+        json({ sha: 'C' }),
+        json({})
+      )
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await remote().commitTree({ ...plan, entries: target })
       expect(calls[1].body).toBe(calls[0].body)
-      expect(JSON.parse(calls[1].body!).base_tree).toBe('BT')
+      expect(JSON.parse(calls[1].body!)).toEqual({ tree: target })
     })
   })
 })

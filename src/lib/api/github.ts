@@ -515,7 +515,7 @@ export async function pushAllWithTreeAPI(
     // 3〜4. 現在のコミットの tree を全件読む（空リポジトリの初期化直後は、初期コミットの tree）
     const existingNotesFiles = new Map<string, string>() // path -> sha (for .agasteer/notes/)
     const existingArchiveFiles = new Map<string, string>() // path -> sha (for .agasteer/archive/)
-    // H0 の tree の全件（差分の actions を出す GitLab と、base_tree ＋差分で送る GitHub が使う。#426）
+    // H0 の tree の全件（差分の actions を出す同期先＝GitLab が使う。GitHub は readTree で読んだ一覧を自分で持つ。#426）
     let baseEntries: RemoteTreeEntry[] = []
 
     // 空 tree の取得は 404 になり得る。保持するファイルは無いので、取得せず続行する（#326）。
