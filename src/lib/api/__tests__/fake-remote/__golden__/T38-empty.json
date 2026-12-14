@@ -149,13 +149,8 @@
             "content-type": "application/json"
           },
           "body": {
+            "base_tree": "d564d0bc3dd917926892c55e3706cc116d5b165e",
             "tree": [
-              {
-                "path": ".gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
               {
                 "path": ".agasteer/notes/.gitkeep",
                 "mode": "100644",

@@ -234,6 +234,99 @@ describe('commitTree', () => {
     expect(r).toMatchObject({ kind: 'failed', stage: 'commit' })
     expect(calls).toHaveLength(2)
   })
+
+  describe('POST /git/trees の本文（#426）', () => {
+    const baseEntries = [
+      { path: 'keep', mode: '100644', type: 'blob', sha: 'k1' },
+      { path: 'gone', mode: '100644', type: 'blob', sha: 'g1' },
+    ]
+    const target = [
+      { path: 'keep', mode: '100644', type: 'blob', sha: 'k1' },
+      { path: 'a', mode: '100644', type: 'blob', content: 'x' },
+    ]
+    const baseTree = { truncated: false, tree: baseEntries }
+
+    it('同じインスタンスの push の readTree で読んだコミットが親なら、base_tree ＋差分で送る', async () => {
+      queue.push(json({ tree: { sha: 'BT' } }), json(baseTree))
+      const r = remote()
+      await r.readTree('base', { purpose: 'push' })
+      calls.length = 0
+      queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
+      await r.commitTree({ ...plan, baseEntries, entries: target })
+      expect(JSON.parse(calls[0].body!)).toEqual({
+        base_tree: 'BT',
+        tree: [
+          { path: 'a', mode: '100644', type: 'blob', content: 'x' },
+          { path: 'gone', mode: '100644', type: 'blob', sha: null },
+        ],
+      })
+    })
+
+    it('初期化直後のコミット（tree SHA を初期化の応答から知っている）でも base_tree を使う', async () => {
+      queue.push(json({ commit: { sha: 'base', tree: { sha: 'IT' } } }), json(baseTree))
+      const r = remote()
+      await r.initEmptyRepo()
+      await r.readTree('base', { purpose: 'push' })
+      calls.length = 0
+      queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
+      await r.commitTree({ ...plan, baseEntries, entries: target })
+      expect(JSON.parse(calls[0].body!).base_tree).toBe('IT')
+    })
+
+    it('push の readTree を通っていない・別のコミットが親・compare で読んだだけ、なら従来の全エントリ', async () => {
+      // readTree なし
+      queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
+      await remote().commitTree({ ...plan, baseEntries, entries: target })
+      expect(JSON.parse(calls[0].body!)).toEqual({ tree: target })
+
+      // 別のコミットを読んだ
+      const r1 = remote()
+      queue.push(json({ tree: { sha: 'BT' } }), json(baseTree))
+      await r1.readTree('other', { purpose: 'push' })
+      calls.length = 0
+      queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
+      await r1.commitTree({ ...plan, baseEntries, entries: target })
+      expect(JSON.parse(calls[0].body!)).toEqual({ tree: target })
+
+      // compare で読んだ
+      const r2 = remote()
+      queue.push(json({ tree: { sha: 'BT' } }), json(baseTree))
+      await r2.readTree('base', { purpose: 'compare' })
+      calls.length = 0
+      queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
+      await r2.commitTree({ ...plan, baseEntries, entries: target })
+      expect(JSON.parse(calls[0].body!)).toEqual({ tree: target })
+    })
+
+    it('tree の読み取りが失敗したコミットは覚えない（全エントリ）', async () => {
+      const r = remote()
+      queue.push(json({ tree: { sha: 'BT' } }), json({}, { status: 500 }))
+      await r.readTree('base', { purpose: 'push' })
+      calls.length = 0
+      queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}))
+      await r.commitTree({ ...plan, baseEntries, entries: target })
+      expect(JSON.parse(calls[0].body!)).toEqual({ tree: target })
+    })
+
+    it('422 の送り直しは、同じ base_tree ＋差分の本文', async () => {
+      const r = remote()
+      queue.push(json({ tree: { sha: 'BT' } }), json(baseTree))
+      await r.readTree('base', { purpose: 'push' })
+      calls.length = 0
+      queue.push(
+        json({ message: 'x' }, { status: 422 }),
+        json({ sha: 'T' }),
+        json({ sha: 'C' }),
+        json({})
+      )
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await r.commitTree({ ...plan, baseEntries, entries: target })
+      expect(calls[0].url).toContain('/git/trees')
+      expect(calls[1].url).toContain('/git/trees')
+      expect(calls[1].body).toBe(calls[0].body)
+      expect(JSON.parse(calls[1].body!).base_tree).toBe('BT')
+    })
+  })
 })
 
 describe('その他', () => {

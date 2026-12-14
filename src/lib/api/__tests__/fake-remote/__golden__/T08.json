@@ -319,31 +319,8 @@
             "content-type": "application/json"
           },
           "body": {
+            "base_tree": "43a5973875e5f17b6e69313c3a9003b26c05aa41",
             "tree": [
-              {
-                "path": ".agasteer/notes/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Work/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Home/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Home/c.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "fd585bc75e57c45dc4fea268458bf86c67e6d070"
-              },
               {
                 "path": ".agasteer/notes/Work/a-renamed.md",
                 "mode": "100644",
@@ -351,16 +328,16 @@
                 "content": "a1\na2\na3\n"
               },
               {
-                "path": ".agasteer/notes/Work/b.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "5b27bfa54130684f97c34bc415eee34d8ec3a448"
-              },
-              {
                 "path": ".agasteer/notes/metadata.json",
                 "mode": "100644",
                 "type": "blob",
                 "content": "{\n  \"version\": 1,\n  \"pushCount\": 2,\n  \"notes\": {\n    \"Home\": {\n      \"id\": \"note-home\",\n      \"order\": 1\n    },\n    \"Work\": {\n      \"id\": \"note-work\",\n      \"order\": 0\n    }\n  },\n  \"leaves\": {\n    \"Home/c.md\": {\n      \"id\": \"leaf-c\",\n      \"updatedAt\": 1767139200000,\n      \"order\": 0\n    },\n    \"Work/a-renamed.md\": {\n      \"id\": \"leaf-a\",\n      \"updatedAt\": 1767225660000,\n      \"order\": 0\n    },\n    \"Work/b.md\": {\n      \"id\": \"leaf-b\",\n      \"updatedAt\": 1767139200000,\n      \"order\": 1\n    }\n  }\n}"
+              },
+              {
+                "path": ".agasteer/notes/Work/a.md",
+                "mode": "100644",
+                "type": "blob",
+                "sha": null
               }
             ]
           },
@@ -686,42 +663,13 @@
             "content-type": "application/json"
           },
           "body": {
+            "base_tree": "2072674b1695afe2a46a167ba017dda2803b6a63",
             "tree": [
-              {
-                "path": ".agasteer/notes/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Work/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Home/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Home/c.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "fd585bc75e57c45dc4fea268458bf86c67e6d070"
-              },
               {
                 "path": ".agasteer/notes/Work/a-renamed.md",
                 "mode": "100644",
                 "type": "blob",
                 "content": "a1\nB2\na3\n"
-              },
-              {
-                "path": ".agasteer/notes/Work/b.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "5b27bfa54130684f97c34bc415eee34d8ec3a448"
               },
               {
                 "path": ".agasteer/notes/metadata.json",
