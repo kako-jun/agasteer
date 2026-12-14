@@ -89,7 +89,7 @@ Push時は`.agasteer/notes/`と`.agasteer/archive/`の両方を処理します�
 6. 新しいTreeを構築（全ファイルを明示的に指定）
 7. 新しいTreeを作成（422 は同じ内容で1回だけ再試行。[後述](#tree-作成の-422-再試行)）
 8. 新しいコミットを作成
-9. ブランチのリファレンスを更新（fast-forward のみ。`force` は送らない。非 fast-forward の 422 は「同時 Push の競合」として再マージ。[後述](#ブランチ更新fast-forward-のみ387)）
+9. ブランチのリファレンスを更新（fast-forward のみ。`force` は送らない。ref 更新の 422 は本文を問わず「同時 Push の競合」候補として再マージ。[後述](#ブランチ更新fast-forward-のみ387)）
 
 ### Push中の読み取り失敗
 
@@ -151,13 +151,13 @@ archive の metadata の読み取りに失敗した場合、アーカイブが�
 **同時 Push の流れ:**
 
 1. 2 台が同じ親（X）から Push する。先に ref を更新した端末（A）が通り、ref は A のコミットになる
-2. 後着の端末（B）の更新は、非 fast-forward（親が X のコミットで、ref は A のコミット）なので GitHub が 422（本文に `Update is not a fast forward`）で拒否する。ref も tree も動かない
+2. 後着の端末（B）の更新は、非 fast-forward（親が X のコミットで、ref は A のコミット）なので GitHub が 422 で拒否する。ref も tree も動かない。本文の `message` は 2 種類ある: `Update is not a fast forward` と、同時に 2 本が届いたときの `Reference cannot be updated`（2026-12-14 の実機で 6 回中 5 回が後者）
 3. B は 422 を失敗として止めず、取得し直して stale と同じ流れ（比較 → 自動マージ → 再 Push。マージ不能なら既存の 3 択ダイアログ）に回す。B の `lastKnownCommitSha` は更新しない（先着のコミットを基準に誤信しない）
 4. 再 Push のコミットの親は A のコミットになり、A の編集は残る
 
-**競合の判別:** 422 の応答本文の `message` に `fast forward`（大文字小文字・空白/ハイフンの揺れを許す）を含むときだけ競合（`github.pushRaced`。エラーコードは同じ E-1016 のまま、結果に `raced: true`）として扱う。競合以外の 422、本文が読めない・文言が変わったときは従来の `github.branchUpdateFailed`（E-1016）に倒す（安全側。データは手元に残り dirty のまま）。
+**競合の判別（#422）:** ref 更新（PATCH）の 422 は、本文の `message` の文言では見分けず、すべて競合候補（`github.pushRaced`。エラーコードは同じ E-1016 のまま、結果に `raced: true`）として、取得し直して比較・マージする流れに回す（`Update is not a fast forward` も `Reference cannot be updated` も、本文が読めない・文言が変わったときも同じ）。422 以外の失敗は従来の `github.branchUpdateFailed`（E-1016）。競合でなかった 422（先端が動いていない。例: `Reference does not exist`）は、取得し直しても何も変わらないので、再 Push が上限に達して一般エラーになる。
 
-**上限:** 再 Push は `MERGE_MAX_AUTO_ATTEMPTS`（3 回）まで。超えたら E-1016 の失敗として通知する。stale 判定を通るので、自動マージの回数の上限（超えたらダイアログ）も効く。
+**上限（歯止め）:** 再 Push は `MERGE_MAX_AUTO_ATTEMPTS`（3 回）まで。超えたら E-1016 の失敗として通知する（競合でない 422 もここで止まる）。422 の直後に先端だけを読み直して打ち切る歯止めは採っていない: ref の読みが遅れる間（#316。T33）は、読み直しても先端が動いていないように見え、遅れが解ける再試行での回復が失われるため。stale 判定を通るので、自動マージの回数の上限（超えたらダイアログ）も効く。
 
 **保護の範囲（正直な限界）:** 先着の編集が消えないのは、「ref を読んでから PATCH するまでの間」に着地した先着までです。Push の入口の stale 判定を通ってから ref を読むまでの数百 ms に他の端末が着地すると、親が新しい先端になり、後着の全ツリーが fast-forward で通って先着の編集が消えます。窓は狭くなりましたが、ゼロではありません。将来の候補: `pushAllWithTreeAPI` で `currentCommitSha !== lastKnownCommitSha` なら競合として扱う（orphan 救済経路と干渉するので今回は採っていない）。
 
