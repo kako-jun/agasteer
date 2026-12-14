@@ -33,6 +33,7 @@ interface Captured {
 }
 
 // 差分の組み立て（planTreeDiff）の入出力を横取りする。挙動は変えない
+// 1 回の Push で planTreeDiff が 1 回だけ呼ばれる前提（呼ばれなければ null のまま。複数回なら最後の呼び出しが残る）
 const cap = vi.hoisted(() => ({ last: null as Captured | null }))
 vi.mock('../../src/lib/api/github/tree-diff', async (importOriginal) => {
   const m = await importOriginal<TreeDiffModule>()
@@ -172,7 +173,13 @@ describe('契約テスト: github base_tree の同値性', () => {
       const rows: Row[] = []
       let called = 0
 
-      async function step(name: string, archiveLoaded: boolean): Promise<void> {
+      /** 手順ごとの期待: 送り方（`diff` か `full(理由)`）と、消す項目が 1 件以上あること（`deletes`） */
+      interface Want {
+        plan: string
+        deletes?: boolean
+      }
+
+      async function step(name: string, archiveLoaded: boolean, want: Want): Promise<void> {
         called++
         cap.last = null
         lastNewTreeSha = null
@@ -201,58 +208,64 @@ describe('契約テスト: github base_tree の同値性', () => {
         // 旧方式: 同じ目標の全エントリを base_tree なしで POST（ブランチは動かさない）
         if (c) row.oldSha = await postFullTree(realFetch, token, repo, c.target)
         rows.push(row)
+        // 手順ごとの期待。差分で送られるはずの手順が全エントリで送られていたら、差分の検証になっていない
+        expect(row.plan, `${name}: 送り方が期待と違います`).toBe(want.plan)
+        if (want.deletes)
+          expect(row.deleted, `${name}: 消す項目（sha: null）が送られていません`).toBeGreaterThan(0)
       }
 
       try {
-        await step('初回の Push（アーカイブ読込済み）', true)
+        await step('初回の Push（アーカイブ読込済み）', true, { plan: 'diff' })
 
         leaves = leaves.map((l) =>
           l.id === 't119-n0-a'
             ? { ...l, content: `${l.content}\n編集 ${t0}\n`, updatedAt: Date.now() }
             : l
         )
-        await step('1 枚編集（アーカイブ未読込）', false)
-        expect(rows[rows.length - 1].plan, '1 枚の編集が差分で送られていません').toBe('diff')
+        await step('1 枚編集（アーカイブ未読込）', false, { plan: 'diff' })
 
         leaves = [...leaves, leaf(uid('add'), 'added', 't119-n0', 'added\n', 9)]
-        await step('リーフの追加', false)
+        await step('リーフの追加', false, { plan: 'diff' })
 
         leaves = leaves.filter((l) => l.id !== 't119-n1-a')
-        await step('リーフの削除', false)
+        await step('リーフの削除', false, { plan: 'diff', deletes: true })
 
         leaves = leaves.map((l) =>
           l.id === 't119-n2-a' ? { ...l, title: 'a-renamed', updatedAt: Date.now() } : l
         )
-        await step('リーフのリネーム', false)
+        await step('リーフのリネーム', false, { plan: 'diff', deletes: true })
 
         const nn: Note = { id: uid('note'), name: `new-${t0}`, order: 9 }
         notes = [...notes, nn]
         leaves = [...leaves, leaf(uid('in'), 'inside', nn.id, 'in new note\n')]
-        await step('ノートの追加', false)
+        await step('ノートの追加', false, { plan: 'diff' })
 
         leaves = leaves.filter((l) => l.noteId !== nn.id)
-        await step('ノートを空にする（.gitkeep だけ残る）', false)
+        await step('ノートを空にする（.gitkeep だけ残る）', false, { plan: 'diff', deletes: true })
 
         notes = notes.filter((n) => n.id !== nn.id)
-        await step('ノートの削除', false)
+        await step('ノートの削除', false, { plan: 'diff', deletes: true })
 
         notes = notes.map((n) => (n.id === 't119-n0' ? { ...n, order: 1000 } : n))
-        await step('metadata だけ変わる（並び順）', false)
+        await step('metadata だけ変わる（並び順）', false, { plan: 'diff' })
 
         const mv = leaves.find((l) => l.id === 't119-n3-a') as Leaf
         const an: Note = { id: uid('arch'), name: `arch-${t0}`, order: 9 }
         archNotes = [...archNotes, an]
         archLeaves = [...archLeaves, { ...mv, noteId: an.id, updatedAt: Date.now() }]
         leaves = leaves.filter((l) => l.id !== mv.id)
-        await step('アーカイブへの移動（アーカイブ読込済み）', true)
+        await step('アーカイブへの移動（アーカイブ読込済み）', true, {
+          plan: 'diff',
+          deletes: true,
+        })
 
         leaves = leaves.filter((l) => l.noteId !== 't119-n4')
         notes = notes.filter((n) => n.id !== 't119-n4')
-        await step('既存ノートを中身ごと削除', false)
+        await step('既存ノートを中身ごと削除', false, { plan: 'diff', deletes: true })
 
         const swapLeafId = uid('swap')
         leaves = [...leaves, leaf(swapLeafId, 'swap', 't119-n0', 'as file\n', 8)]
-        await step('入れ替えの準備（リーフ swap.md）', false)
+        await step('入れ替えの準備（リーフ swap.md）', false, { plan: 'diff' })
 
         const swapNote: Note = {
           id: uid('swapdir'),
@@ -265,13 +278,16 @@ describe('契約テスト: github base_tree の同値性', () => {
           ...leaves.filter((l) => l.id !== swapLeafId),
           leaf(uid('x'), 'x', swapNote.id, 'as dir\n'),
         ]
-        await step('ファイル → ディレクトリ（swap.md）', false)
+        await step('ファイル → ディレクトリ（swap.md）', false, { plan: 'full(type-change)' })
 
         leaves = leaves.filter((l) => l.noteId !== swapNote.id)
         notes = notes.filter((n) => n.id !== swapNote.id)
         archLeaves = archLeaves.filter((l) => l.noteId !== an.id)
         archNotes = archNotes.filter((n) => n.id !== an.id)
-        await step('追加したものを消す（アーカイブ読込済み）', true)
+        await step('追加したものを消す（アーカイブ読込済み）', true, {
+          plan: 'diff',
+          deletes: true,
+        })
       } finally {
         // 結果の表（失敗時の切り分け用。PR の本文に貼る）
         console.log(
@@ -286,7 +302,10 @@ describe('契約テスト: github base_tree の同値性', () => {
       }
 
       expect(rows.length, '呼んだ手順がすべては流れていません').toBe(called)
-      expect(called, '手順が少なすぎます（14 手順のはず）').toBeGreaterThanOrEqual(14)
+      expect(
+        called,
+        '手順が少なすぎます（14 手順のはず。手順を減らすときは、この下限と docs の「14 手順」も直す）'
+      ).toBeGreaterThanOrEqual(14)
       for (const r of rows) {
         expect(r.newSha, `${r.step}: 新方式の tree SHA を取れていません`).toBeTruthy()
         expect(
