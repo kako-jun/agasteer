@@ -174,6 +174,28 @@ describe('GitLab プロジェクト情報の短期キャッシュ（#423）', ()
     expect(branchCalls(fn)).toBe(2)
   })
 
+  it('同じ窓口で getRepoInfo を 2 回（読み直し→キャッシュ）呼んでも、getHead の 404 は 1 回目の値を使い、不要な試し直し・別名は生じない', async () => {
+    const env: Env = { defaultBranch: 'main', empty: false, branches: new Set() }
+    const fn = stubFetch(env)
+    const r = remote()
+    await r.getRepoInfo() // 読み直し（project 1 回）
+    await r.getRepoInfo() // キャッシュに当たる（印が立つ）。通信なし
+    expect(projectCalls(fn)).toBe(1)
+    fn.mockClear()
+    // 同名（main）の 404: this.project（1 回目の新しい値）を使うので再読込せず、試し直さず失敗
+    expect(await r.getHead('main')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+    expect(projectCalls(fn)).toBe(0)
+    expect(branchCalls(fn)).toBe(1)
+    // 別名は作られない: 次の getHead も同じ名前で読む
+    fn.mockClear()
+    await r.getHead('main')
+    expect(String(fn.mock.calls[0][0])).toMatch(/branches\/main$/)
+    expect(branchCalls(fn)).toBe(1)
+  })
+
   it('キャッシュを使っていない窓口（毎回読み直す経路）は、404 で二重に試し直さない', async () => {
     const env: Env = { defaultBranch: 'main', empty: false, branches: new Set() }
     const fn = stubFetch(env)
