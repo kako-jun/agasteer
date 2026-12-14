@@ -702,17 +702,6 @@
         {
           "n": 54,
           "device": "A",
-          "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/blobs/437c0d35fb994cefa9ab93163c7de60114f9981a",
-          "headers": {
-            "authorization": "Bearer tok-A",
-            "content-type": "application/json"
-          },
-          "status": 200
-        },
-        {
-          "n": 55,
-          "device": "A",
           "method": "POST",
           "url": "https://api.github.com/repos/owner/repo/git/trees",
           "headers": {
@@ -739,7 +728,7 @@
           "status": 201
         },
         {
-          "n": 56,
+          "n": 55,
           "device": "A",
           "method": "POST",
           "url": "https://api.github.com/repos/owner/repo/git/commits",
@@ -765,7 +754,7 @@
           "status": 201
         },
         {
-          "n": 57,
+          "n": 56,
           "device": "A",
           "method": "PATCH",
           "url": "https://api.github.com/repos/owner/repo/git/refs/heads/main",
@@ -779,7 +768,7 @@
           "status": 200
         },
         {
-          "n": 58,
+          "n": 57,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
@@ -790,7 +779,7 @@
           "status": 200
         },
         {
-          "n": 59,
+          "n": 58,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/metadata.json?t=1767225720000",
@@ -849,7 +838,7 @@
       "opCounts": {
         "createCommit": 2,
         "createTree": 2,
-        "getBlob": 8,
+        "getBlob": 7,
         "getCommit": 5,
         "getContents": 8,
         "getRef": 13,
