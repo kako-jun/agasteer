@@ -13,6 +13,7 @@
  */
 
 import { GITLAB_RATE_LIMIT_WAIT_SECONDS, gitlabGet, type GitLabClient } from './gitlab-http'
+import { recordDiag } from '../../diagnostics/record'
 import { extractArchive, matchArchiveBlobs } from './gitlab-archive'
 import {
   isRateLimitedFailure,
@@ -143,9 +144,17 @@ export async function fetchArchiveBlobs(
   const url =
     `${client.projectUrl}/repository/archive.zip?sha=${encodeURIComponent(request.commitSha)}` +
     `&path=${encodeURIComponent(scopePath)}`
+  const wanted = new Set(request.files.map((f) => f.sha)).size
+  const base = { scope: request.scope, wanted }
   try {
     const res = await gitlabGet(client, url, options)
     if (!res.ok) {
+      recordDiag('archive-fetch', {
+        ...base,
+        result: 'http-failed',
+        httpStatus: res.status,
+        rateLimited: res.status === 429,
+      })
       console.warn(
         `GitLab archive.zip failed (status ${res.status}${res.status === 429 ? ', rate limited' : ''}); fetching one by one`
       )
@@ -157,12 +166,22 @@ export async function fetchArchiveBlobs(
       wantedPaths
     )
     if (!extracted) {
+      recordDiag('archive-fetch', { ...base, result: 'unreadable', httpStatus: res.status })
       console.warn('GitLab archive.zip is unreadable; fetching one by one')
       return new Map()
     }
-    return await matchArchiveBlobs(extracted, request.files)
+    const matched = await matchArchiveBlobs(extracted, request.files)
+    recordDiag('archive-fetch', {
+      ...base,
+      result: 'ok',
+      httpStatus: res.status,
+      extracted: extracted.size,
+      matched: matched.size,
+    })
+    return matched
   } catch (e) {
     if (options?.signal?.aborted) throw e
+    recordDiag('archive-fetch', { ...base, result: 'exception' })
     console.warn('GitLab archive.zip failed; fetching one by one:', e)
     return new Map()
   }

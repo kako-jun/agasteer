@@ -2,6 +2,8 @@
  * 429 の 1 回の待ち（`RateLimitRetry`）と待ちの部品（#382）。待ちは差し替えた sleep・偽のタイマーで進める
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import JSZip from 'jszip'
+import { calculateGitBlobShaFromBytes } from '../github/sha'
 import {
   GITLAB_RATE_LIMIT_WAIT_MS,
   RateLimitRetry,
@@ -11,6 +13,9 @@ import {
   type Sleep,
 } from './gitlab-bulk'
 import type { ReadBlobResult } from './types'
+
+const diag = vi.hoisted(() => ({ fn: vi.fn() }))
+vi.mock('../../diagnostics/record', () => ({ recordDiag: diag.fn }))
 
 const OK: ReadBlobResult = { kind: 'ok', bytes: new Uint8Array([1]) }
 const LIMITED: ReadBlobResult = {
@@ -324,6 +329,203 @@ describe('fetchArchiveBlobs', () => {
       }
     }
   )
+})
+
+describe('fetchArchiveBlobs: 診断 archive-fetch（#423）', () => {
+  const client = { projectUrl: 'https://gitlab.com/api/v4/projects/g%2Fp', token: 't' }
+  const request = {
+    commitSha: 'c'.repeat(40),
+    scope: 'notes' as const,
+    files: [{ path: '.agasteer/notes/a.md', sha: 'a'.repeat(40) }],
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    diag.fn.mockClear()
+  })
+
+  it('応答が 429: http-failed・httpStatus・rateLimited・wanted を残す', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('x', { status: 429 }))
+    )
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await fetchArchiveBlobs(client, request)
+    } finally {
+      warn.mockRestore()
+    }
+    expect(diag.fn).toHaveBeenCalledWith('archive-fetch', {
+      scope: 'notes',
+      wanted: 1,
+      result: 'http-failed',
+      httpStatus: 429,
+      rateLimited: true,
+    })
+  })
+
+  it('zip として読めない: unreadable を残す', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('not a zip', { status: 200 }))
+    )
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await fetchArchiveBlobs(client, request)
+    } finally {
+      warn.mockRestore()
+    }
+    expect(diag.fn).toHaveBeenCalledWith('archive-fetch', {
+      scope: 'notes',
+      wanted: 1,
+      result: 'unreadable',
+      httpStatus: 200,
+    })
+  })
+
+  it('通信の例外: exception を残す', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      })
+    )
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await fetchArchiveBlobs(client, request)
+    } finally {
+      warn.mockRestore()
+    }
+    expect(diag.fn).toHaveBeenCalledWith('archive-fetch', {
+      scope: 'notes',
+      wanted: 1,
+      result: 'exception',
+    })
+  })
+
+  async function zipOf(files: Record<string, string>): Promise<Response> {
+    const zip = new JSZip()
+    for (const [path, text] of Object.entries(files)) zip.file(`repo-main/${path}`, text)
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    return new Response(bytes as BodyInit, { status: 200 })
+  }
+  const sha = (text: string) => calculateGitBlobShaFromBytes(new TextEncoder().encode(text))
+
+  it('全件一致: ok・extracted と matched が wanted と同じ', async () => {
+    const files = [
+      { path: '.agasteer/notes/a.md', text: 'A' },
+      { path: '.agasteer/notes/b.md', text: 'B' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => zipOf(Object.fromEntries(files.map((f) => [f.path, f.text]))))
+    )
+    const out = await fetchArchiveBlobs(client, {
+      ...request,
+      files: await Promise.all(files.map(async (f) => ({ path: f.path, sha: await sha(f.text) }))),
+    })
+    expect(out.size).toBe(2)
+    expect(diag.fn).toHaveBeenCalledWith(
+      'archive-fetch',
+      expect.objectContaining({ result: 'ok', wanted: 2, extracted: 2, matched: 2 })
+    )
+  })
+
+  it('同じ SHA のファイルは wanted を重複除外後の数にする', async () => {
+    const same = await sha('S')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => zipOf({ '.agasteer/notes/a.md': 'S', '.agasteer/notes/b.md': 'S' }))
+    )
+    await fetchArchiveBlobs(client, {
+      ...request,
+      files: [
+        { path: '.agasteer/notes/a.md', sha: same },
+        { path: '.agasteer/notes/b.md', sha: same },
+      ],
+    })
+    expect(diag.fn).toHaveBeenCalledWith(
+      'archive-fetch',
+      expect.objectContaining({ result: 'ok', wanted: 1, extracted: 2, matched: 1 })
+    )
+  })
+
+  it('3 件のうち 1 件だけ一致: matched は 1', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        zipOf({
+          '.agasteer/notes/a.md': 'A',
+          '.agasteer/notes/b.md': 'changed',
+          '.agasteer/notes/c.md': 'changed',
+        })
+      )
+    )
+    await fetchArchiveBlobs(client, {
+      ...request,
+      files: [
+        { path: '.agasteer/notes/a.md', sha: await sha('A') },
+        { path: '.agasteer/notes/b.md', sha: await sha('B') },
+        { path: '.agasteer/notes/c.md', sha: await sha('C') },
+      ],
+    })
+    expect(diag.fn).toHaveBeenCalledWith(
+      'archive-fetch',
+      expect.objectContaining({ result: 'ok', wanted: 3, extracted: 3, matched: 1 })
+    )
+  })
+
+  it('欲しいファイルが zip に無い: ok・extracted 0・matched 0', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => zipOf({ '.agasteer/notes/other.md': 'x' }))
+    )
+    await fetchArchiveBlobs(client, request)
+    expect(diag.fn).toHaveBeenCalledWith(
+      'archive-fetch',
+      expect.objectContaining({ result: 'ok', wanted: 1, extracted: 0, matched: 0 })
+    )
+  })
+
+  it.each([403, 500])('応答が %i: http-failed・rateLimited は false', async (status) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('x', { status }))
+    )
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await fetchArchiveBlobs(client, request)
+    } finally {
+      warn.mockRestore()
+    }
+    expect(diag.fn).toHaveBeenCalledWith('archive-fetch', {
+      scope: 'notes',
+      wanted: 1,
+      result: 'http-failed',
+      httpStatus: status,
+      rateLimited: false,
+    })
+  })
+
+  it('展開できたが SHA が全件不一致: ok・extracted 1・matched 0 を残す', async () => {
+    const zip = new JSZip()
+    zip.file('repo-main/.agasteer/notes/a.md', 'hello')
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(bytes as BodyInit, { status: 200 }))
+    )
+    const out = await fetchArchiveBlobs(client, request)
+    expect(out.size).toBe(0)
+    expect(diag.fn).toHaveBeenCalledWith('archive-fetch', {
+      scope: 'notes',
+      wanted: 1,
+      result: 'ok',
+      httpStatus: 200,
+      extracted: 1,
+      matched: 0,
+    })
+  })
 })
 
 describe('openGitLabBlobBatch: 429 で待つか（waitOnRateLimit）', () => {
