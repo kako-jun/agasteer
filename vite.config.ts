@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { VitePWA } from 'vite-plugin-pwa'
 
@@ -38,6 +38,10 @@ export default defineConfig({
     }),
   ],
   base: '/',
+  test: {
+    // GitLab のプロジェクト情報キャッシュ（#423）をテストごとに空にする
+    setupFiles: ['src/test/reset-gitlab-cache.ts'],
+  },
   build: {
     rollupOptions: {
       output: {

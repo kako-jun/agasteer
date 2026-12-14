@@ -29,6 +29,12 @@ import {
   type GitLabClient,
 } from './gitlab-http'
 import { RateLimitRetry, defaultSleep, openGitLabBlobBatch, type Sleep } from './gitlab-bulk'
+import {
+  deleteCachedProject,
+  getCachedDefaultBranch,
+  projectCacheKey,
+  setCachedDefaultBranch,
+} from './gitlab-project-cache'
 import { GitLabMedia } from './gitlab-media'
 import { readGitLabTokenExpiry } from './gitlab-token-expiry'
 import type { MediaRemote } from './media-types'
@@ -79,6 +85,14 @@ export class GitLabRemote implements SyncRemote {
   private project: ProjectInfo | null = null
   /** 本文の取得の 429 の待ち（この窓口＝1 回の Pull・1 つのスナップショットにつき 1 回まで。#382） */
   private readonly bodyRetry: RateLimitRetry
+  private readonly now: () => number
+  /**
+   * 入口をまたぐキャッシュ（`getRepoInfo` が通信せずに返したデフォルトブランチ名）を使ったか。
+   * 使ったときだけ、ブランチ 404 でデフォルトブランチ名の変更を疑い、読み直した新しい名前で 1 回だけ試し直す（#423）
+   */
+  private usedProjectCache = false
+  /** 試し直しで成功した「古い名前 → 新しい名前」。同じ窓口の以降の操作（Push の commitTree など）は新しい名前を使う */
+  private readonly branchAlias = new Map<string, string>()
   /** メディアの操作（#383。同じプロジェクトの namespace の `{project}-media`。手順は `gitlab-media.ts`） */
   readonly media: MediaRemote
 
@@ -91,10 +105,11 @@ export class GitLabRemote implements SyncRemote {
    */
   constructor(
     private readonly settings: { projectPath: string; token: string },
-    deps: { sleep?: Sleep } = {}
+    deps: { sleep?: Sleep; now?: () => number } = {}
   ) {
     if (!settings.projectPath) throw new GitLabSettingsError('project path is empty')
     if (!settings.token) throw new GitLabSettingsError('token is empty')
+    this.now = deps.now ?? Date.now
     this.bodyRetry = new RateLimitRetry(deps.sleep ?? defaultSleep)
     this.media = new GitLabMedia(settings.projectPath, settings.token)
   }
@@ -109,6 +124,10 @@ export class GitLabRemote implements SyncRemote {
 
   private get(url: string, options?: RemoteRequestOptions): Promise<Response> {
     return gitlabGet(this.client, url, options)
+  }
+
+  private get cacheKey(): string {
+    return projectCacheKey(this.settings.projectPath, this.settings.token)
   }
 
   private async loadProject(options?: RemoteRequestOptions): Promise<ProjectResult> {
@@ -126,10 +145,19 @@ export class GitLabRemote implements SyncRemote {
       isEmpty: d?.empty_repo === true,
     }
     this.project = info
+    // 読み直した結果でキャッシュを更新する（接続テストの成功も、新しい確かな値なので更新してよい）。空は覚えない
+    if (info.isEmpty) deleteCachedProject(this.cacheKey)
+    else setCachedDefaultBranch(this.cacheKey, info.defaultBranch, this.now())
     return { kind: 'ok', info }
   }
 
   async getRepoInfo(options?: RemoteRequestOptions): Promise<RepoInfoResult> {
+    // 期限内のキャッシュ（空でないと確かめ済み）があれば通信しない。古ければ getHead の 404 で読み直す
+    const cached = getCachedDefaultBranch(this.cacheKey, this.now())
+    if (cached !== undefined) {
+      this.usedProjectCache = true
+      return { kind: 'ok', branch: getSyncBranch(cached), isEmpty: false }
+    }
     const result = await this.loadProject(options)
     if (result.kind === 'failed') return result
     return {
@@ -139,29 +167,58 @@ export class GitLabRemote implements SyncRemote {
     }
   }
 
-  async getHead(branch: string, options?: RemoteRequestOptions): Promise<HeadResult> {
+  private resolveBranch(branch: string): string {
+    return this.branchAlias.get(branch) ?? branch
+  }
+
+  /** ブランチの先端を 1 回読む。404 は呼び出し側が判定する（'not_found'） */
+  private async readHead(
+    branch: string,
+    options?: RemoteRequestOptions
+  ): Promise<HeadResult | 'not_found'> {
     const res = await this.get(
       `${this.projectUrl}/repository/branches/${encodeURIComponent(branch)}`,
       options
     )
-    if (res.status === 404) {
-      // 空かどうかは `empty_repo` だけで決める。`empty_repo: false` のブランチ 404 は失敗（E-1005）。
-      // 手元のキャッシュが「空」のときは信用しない（他端末の最初の Push で、もう空でないかもしれない。
-      // 中身があるのに空と誤判定すると手元が消える。§1.4）。読み直して判定する。
-      // 「空でない」のキャッシュは、リポジトリが空に戻ることは無いので、そのまま使って再読込を避ける
-      const project =
-        this.project && !this.project.isEmpty
-          ? ({ kind: 'ok', info: this.project } as const)
-          : await this.loadProject(options)
-      if (project.kind === 'failed') return project
-      if (project.info.isEmpty) return { kind: 'empty' }
-      return { kind: 'failed', failure: { kind: 'http', httpStatus: 404 } }
-    }
+    if (res.status === 404) return 'not_found'
     if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
     const commitSha = await commitIdOf(res)
     if (!commitSha)
       return { kind: 'failed', failure: { kind: 'malformed', httpStatus: res.status } }
     return { kind: 'ok', commitSha }
+  }
+
+  async getHead(requested: string, options?: RemoteRequestOptions): Promise<HeadResult> {
+    const branch = this.resolveBranch(requested)
+    const first = await this.readHead(branch, options)
+    if (first !== 'not_found') return first
+    // キャッシュした default_branch が古いかもしれない（名前の変更・空に見えた）。破棄して読み直す
+    deleteCachedProject(this.cacheKey)
+    // 空かどうかは `empty_repo` だけで決める。`empty_repo: false` のブランチ 404 は失敗（E-1005）。
+    // 手元のキャッシュが「空」のときは信用しない（他端末の最初の Push で、もう空でないかもしれない。
+    // 中身があるのに空と誤判定すると手元が消える。§1.4）。読み直して判定する。
+    // 「空でない」のキャッシュは、リポジトリが空に戻ることは無いので、そのまま使って再読込を避ける
+    const project =
+      this.project && !this.project.isEmpty
+        ? ({ kind: 'ok', info: this.project } as const)
+        : await this.loadProject(options)
+    if (project.kind === 'failed') return project
+    if (project.info.isEmpty) return { kind: 'empty' }
+    // キャッシュした名前で 404 になり、読み直したら別のデフォルトブランチだった（名前の変更）: 新しい名前で
+    // 1 回だけ試し直す（連続 404 で通信を増やさないよう、試し直しの 404 は失敗のまま。以前はキャッシュが無く
+    // 毎回読み直していたので、名前変更の回も成功していた。キャッシュを使っていない窓口は二重に試さない）
+    const renamed = getSyncBranch(project.info.defaultBranch)
+    if (this.usedProjectCache && renamed !== branch) {
+      this.usedProjectCache = false
+      const retried = await this.readHead(renamed, options)
+      if (retried === 'not_found') {
+        deleteCachedProject(this.cacheKey)
+        return { kind: 'failed', failure: { kind: 'http', httpStatus: 404 } }
+      }
+      if (retried.kind === 'ok') this.branchAlias.set(requested, renamed)
+      return retried
+    }
+    return { kind: 'failed', failure: { kind: 'http', httpStatus: 404 } }
   }
 
   async readTree(commitSha: string, options: ReadTreeOptions): Promise<ReadTreeResult> {
@@ -271,10 +328,13 @@ export class GitLabRemote implements SyncRemote {
   }
 
   async readFileAtHead(path: string): Promise<ReadFileResult> {
-    const info = await this.getRepoInfo({ cache: 'no-store' })
-    if (info.kind === 'failed') return info
+    // キャッシュは使わず読み直す（古い名前の 404 を「ファイル無し（空）」と誤解釈しないため。呼び出しは Push 回数の
+    // 表示用で頻度が低い）。読み直した値でキャッシュは更新される（#423）
+    const project = await this.loadProject({ cache: 'no-store' })
+    if (project.kind === 'failed') return project
+    const branch = getSyncBranch(project.info.defaultBranch)
     const res = await this.get(
-      `${this.projectUrl}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(info.branch)}`,
+      `${this.projectUrl}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(branch)}`,
       { cache: 'no-store' }
     )
     if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
@@ -323,7 +383,12 @@ export class GitLabRemote implements SyncRemote {
     if (guarded.kind === 'stop') return guarded.result
     const reread = rereadResult(await this.getHead(branch, { cache: 'no-store' }), baseCommitSha)
     if (reread) return reread
-    const result = await sendCommit(this.client, branch, guarded.value, baseCommitSha)
+    const result = await sendCommit(
+      this.client,
+      this.resolveBranch(branch),
+      guarded.value,
+      baseCommitSha
+    )
     if (result.kind === 'ok') {
       onStage?.('commit')
       onStage?.('finalize')
@@ -333,7 +398,7 @@ export class GitLabRemote implements SyncRemote {
 
   async verifyHead(branch: string): Promise<VerifyHeadResult> {
     const res = await this.get(
-      `${this.projectUrl}/repository/branches/${encodeURIComponent(branch)}`,
+      `${this.projectUrl}/repository/branches/${encodeURIComponent(this.resolveBranch(branch))}`,
       { cache: 'no-store' }
     )
     if (!res.ok) return { httpStatus: res.status, refSha: null }
