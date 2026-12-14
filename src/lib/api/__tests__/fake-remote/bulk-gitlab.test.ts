@@ -160,7 +160,7 @@ describe('GitLab の openBlobBatch: まとめ取り', () => {
 
   it.each([
     ['500', (fake: FakeRemote) => fake.failNext('getArchive', 500)],
-    ['429（1 分 5 回の別枠）', (fake: FakeRemote) => fake.rateLimit('getArchive')],
+    ['429（共通の 1 分 100 回の枠）', (fake: FakeRemote) => fake.rateLimit('getArchive')],
     [
       '403 の権限不足',
       (fake: FakeRemote) => fake.failNext('getArchive', 403, 'insufficient_granular_scope'),
