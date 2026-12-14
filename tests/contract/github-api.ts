@@ -122,3 +122,24 @@ export async function sweepStaleContractBranches(
     if (at !== null && Date.now() - at > maxAgeMs) await deleteBranch(token, repo, name)
   }
 }
+
+/**
+ * 旧方式の `POST /git/trees`（`base_tree` なし・全エントリ）。tree オブジェクトを作るだけで、
+ * どのブランチ・コミットも動かさない。返る tree SHA を比べるための参照値（#426）。
+ * `doFetch` は、呼び出し元が差し替えた fetch の「元の関数」を渡す（差し替えで数えないため）。
+ */
+export async function postFullTree(
+  doFetch: typeof fetch,
+  token: string,
+  repo: string,
+  entries: unknown[]
+): Promise<string> {
+  const res = await doFetch(`${API}/repos/${repo}/git/trees`, {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify({ tree: entries }),
+    cache: 'no-store',
+  })
+  if (!res.ok) throw new Error(`旧方式の POST /git/trees が失敗しました（HTTP ${res.status}）`)
+  return ((await res.json()) as { sha: string }).sha
+}
