@@ -214,7 +214,17 @@ export function installWriteGuard(scope: WriteGuardScope): InstalledWriteGuard {
       violations.push(message)
       throw new ContractWriteBlocked(message)
     }
-    return original(input, init)
+    if (process.env.AGASTEER_CONTRACT_TRACE !== '1') return original(input, init)
+    // 通信ログ（#385。GitLab の短時間上限に何件使っているかを数える用。クエリとヘッダは出さない）
+    const res = await original(input, init)
+    console.error(
+      `[trace] ${Date.now()} ${req.method.toUpperCase()} ${req.url.split('?')[0]} ${res.status}`
+    )
+    if (res.status === 422) {
+      // 422 の理由（公開 API のエラー文言。トークンは含まない）。同時 Push の負け方の見分けに使う
+      console.error(`[trace-422] ${(await res.clone().text()).slice(0, 300)}`)
+    }
+    return res
   }) as typeof fetch
   return {
     violations,

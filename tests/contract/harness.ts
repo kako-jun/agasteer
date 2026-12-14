@@ -10,7 +10,7 @@
  * - 観測（失敗にしない値の記録）と、通信の数え上げ（fetch を包んで URL の種類と HTTP ステータスだけを数える。
  *   通信の中身・宛先は変えない。トークンはヘッダにだけあり、記録しない）
  */
-import { afterAll, afterEach, beforeAll, expect } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, expect } from 'vitest'
 import type { Leaf, Metadata, Note } from '../../src/lib/types'
 import { getSyncBranch, setBranchOverrideForTest } from '../../src/lib/api/remote/sync-branch'
 import { makeBranchName } from './branch-name'
@@ -63,6 +63,13 @@ export async function loadApp() {
 export type App = Awaited<ReturnType<typeof loadApp>>
 
 export const TIMEOUT = 120_000
+
+/**
+ * GitLab（gitlab.com の無料プラン）の利用者ごとの短時間上限は 1 分 100 件（実機 2026-12-14。応答ヘッダ
+ * `ratelimit-name: burst_traffic_per_user_free_plan`・`Retry-After` 約 57 秒）。競合のシナリオは 1 本で
+ * 50〜60 件使うので、シナリオの前に窓が空くまで待つ。`AGASTEER_CONTRACT_GITLAB_PACE_MS` で変えられる（0 で待たない）
+ */
+const GITLAB_PACE_MS = Number(process.env.AGASTEER_CONTRACT_GITLAB_PACE_MS ?? 62_000)
 
 // ---------------------------------------------------------------------------
 // 手元の状態の組み立て
@@ -241,6 +248,12 @@ export function useIsolatedBranch(host: ContractHost, app: () => App): IsolatedB
     await host.protectBranch(branch)
     setBranchOverrideForTest(branch)
     await expectOverrideEffective(host, app(), ctx)
+  }, TIMEOUT)
+
+  beforeEach(async () => {
+    if (host.name === 'gitlab' && GITLAB_PACE_MS > 0) {
+      await new Promise((resolve) => setTimeout(resolve, GITLAB_PACE_MS))
+    }
   }, TIMEOUT)
 
   afterEach(() => expectNoBlockedWrites(guard))
