@@ -18,7 +18,7 @@
 
 import type { Settings } from '../../types'
 import { getSyncTarget } from '../../sync/sync-target'
-import { getSyncBranch } from '../github/sync-target'
+import { getSyncBranch } from './sync-branch'
 import { attachLastCommitId, prepareActions, rereadResult, sendCommit } from './gitlab-commit'
 import {
   gitlabFailure,

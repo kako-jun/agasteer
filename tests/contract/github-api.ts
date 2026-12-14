@@ -1,7 +1,10 @@
 /**
  * 契約テストの下ごしらえ・後始末に使う GitHub REST の薄い呼び出し。
  * アプリの経路（src/lib/api/github.ts）は使わない（テスト対象と準備を分けるため）。
+ * ここに書くのは、ブランチの作成・削除と、テストの前提を作る操作（全ファイルの削除）だけ。
  */
+import { assertContractBranchName, isStaleContractBranch } from './branch-name'
+
 const API = 'https://api.github.com'
 
 function headers(token: string): Record<string, string> {
@@ -67,22 +70,13 @@ export async function createBranchFromDefault(
   if (!res.ok) throw new Error(`ブランチ ${name} を作れません（HTTP ${res.status}）`)
 }
 
-/** 使い捨てブランチを消す（既に無くてもよい） */
+/** 使い捨てブランチを消す（既に無くてもよい）。`contract-` で始まらない名前は、通信の前に投げて拒む */
 export async function deleteBranch(token: string, repo: string, name: string): Promise<void> {
+  assertContractBranchName(name, 'ブランチの削除')
   const res = await call(token, 'DELETE', `/repos/${repo}/git/refs/heads/${name}`)
   if (!res.ok && res.status !== 404 && res.status !== 422) {
     throw new Error(`ブランチ ${name} を消せません（HTTP ${res.status}）`)
   }
-}
-
-/** contract-<日時>-<乱数> */
-export function makeBranchName(now: Date = new Date()): string {
-  const stamp = now
-    .toISOString()
-    .replace(/[-:]/g, '')
-    .replace(/\.\d+Z$/, 'Z')
-  const rand = Math.random().toString(36).slice(2, 8)
-  return `contract-${stamp}-${rand}`
 }
 
 /** `contract-` で始まるブランチの一覧（名前のみ。100 件ずつ、尽きるまでページを進める） */
@@ -102,13 +96,6 @@ export async function listContractBranches(token: string, repo: string): Promise
   return names
 }
 
-/** ブランチ名 contract-<yyyymmddThhmmssZ>-<乱数> から作成時刻を読む。読めなければ null */
-export function branchCreatedAt(name: string): number | null {
-  const m = /^contract-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-/.exec(name)
-  if (!m) return null
-  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])
-}
-
 /** 中断で残った古い contract-* ブランチを消す（既定ブランチと、contract- で始まらないものは触らない） */
 export async function sweepStaleContractBranches(
   token: string,
@@ -117,8 +104,41 @@ export async function sweepStaleContractBranches(
 ): Promise<void> {
   const def = await getDefaultBranch(token, repo)
   for (const name of await listContractBranches(token, repo)) {
-    if (name === def || !name.startsWith('contract-')) continue
-    const at = branchCreatedAt(name)
-    if (at !== null && Date.now() - at > maxAgeMs) await deleteBranch(token, repo, name)
+    if (isStaleContractBranch(name, def, Date.now(), maxAgeMs)) {
+      await deleteBranch(token, repo, name)
+    }
   }
+}
+
+/** git の空 tree のオブジェクト名（どのリポでも同じ）。 */
+const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+/**
+ * 使い捨てブランチの全ファイルを消すコミットを作り、ブランチをそこへ進める（T78 の前提づくり。アプリの経路ではない）。
+ * 空の tree のコミットを作ってそこへ進める。
+ * 作ったコミットの SHA を返す。`contract-` で始まらない名前と既定ブランチは、書き込みの前に投げて拒む
+ */
+export async function deleteAllFiles(token: string, repo: string, branch: string): Promise<string> {
+  assertContractBranchName(branch, '全ファイルの削除')
+  if (branch === (await getDefaultBranch(token, repo))) {
+    throw new Error(`全ファイルの削除: ${branch} は既定ブランチなので触りません`)
+  }
+  const head = await getBranchHead(token, repo, branch)
+  if (!head) throw new Error(`ブランチ ${branch} がありません`)
+  // 空の tree は tree API では作れない（`sha: null` で全部消すと 404、`tree: []` は 422。実機 2026-12-14）。
+  // git の空 tree の固定 SHA を、コミットの tree に直接指定する（実機で通ることを確認）
+  const newTree = EMPTY_TREE_SHA
+  const newCommitRes = await call(token, 'POST', `/repos/${repo}/git/commits`, {
+    message: 'contract: delete all files (T78)',
+    tree: newTree,
+    parents: [head],
+  })
+  if (!newCommitRes.ok) throw new Error(`コミットを作れません（HTTP ${newCommitRes.status}）`)
+  const sha = ((await newCommitRes.json()) as { sha: string }).sha
+  const refRes = await call(token, 'PATCH', `/repos/${repo}/git/refs/heads/${branch}`, {
+    sha,
+    force: false,
+  })
+  if (!refRes.ok) throw new Error(`ブランチを進められません（HTTP ${refRes.status}）`)
+  return sha
 }

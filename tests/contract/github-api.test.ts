@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { branchCreatedAt, makeBranchName, sweepStaleContractBranches } from './github-api'
+import { branchCreatedAt, makeBranchName } from './branch-name'
+import { deleteAllFiles, deleteBranch, sweepStaleContractBranches } from './github-api'
 
 // ネットワークには出ない（fetch をスタブ）。契約テストの後始末が消す対象の確認。
 const HOUR = 60 * 60 * 1000
@@ -61,8 +62,50 @@ describe('sweepStaleContractBranches', () => {
     expect(deleted).toEqual([old])
   })
 
+  it('matching-refs が前方一致を効かせず全ブランチを返しても、古い契約用ブランチだけを消す', async () => {
+    const old = makeBranchName(new Date(Date.now() - 48 * HOUR))
+    const fresh = makeBranchName(new Date(Date.now() - 1 * HOUR))
+    const deleted = stubFetch(
+      ['main', 'feature-x', 'my-contract-20200101T000000Z-x', old, fresh],
+      'main'
+    )
+    await sweepStaleContractBranches('t', 'o/r')
+    expect(deleted).toEqual([old])
+  })
+
   it('makeBranchName の時刻を branchCreatedAt が読み戻せる', () => {
     const d = new Date('2026-01-02T03:04:05Z')
     expect(branchCreatedAt(makeBranchName(d))).toBe(d.getTime())
+  })
+})
+
+describe('壊す補助関数はブランチ名を確かめる（GitHub）', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('deleteBranch は contract- で始まらない名前を、通信の前に拒む', async () => {
+    const fn = vi.fn(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fn)
+    for (const name of ['main', 'feature-x', 'my-contract-20200101T000000Z-x']) {
+      await expect(deleteBranch('t', 'o/r', name)).rejects.toThrow('contract-')
+    }
+    expect(fn).not.toHaveBeenCalled()
+  })
+
+  it('deleteAllFiles は contract- で始まらない名前を、通信の前に拒む', async () => {
+    const fn = vi.fn(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fn)
+    await expect(deleteAllFiles('t', 'o/r', 'main')).rejects.toThrow('contract-')
+    expect(fn).not.toHaveBeenCalled()
+  })
+
+  it('deleteAllFiles は既定ブランチ（名前が contract- で始まっても）を、書き込みの前に拒む', async () => {
+    const def = makeBranchName(new Date(Date.now() - HOUR))
+    const fn = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.method ?? 'GET').toBe('GET')
+      return new Response(JSON.stringify({ default_branch: def }))
+    })
+    vi.stubGlobal('fetch', fn)
+    await expect(deleteAllFiles('t', 'o/r', def)).rejects.toThrow('既定ブランチ')
+    expect(fn).toHaveBeenCalledTimes(1)
   })
 })
