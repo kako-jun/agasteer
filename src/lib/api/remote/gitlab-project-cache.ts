@@ -16,7 +16,11 @@ export const PROJECT_CACHE_TTL_MS = 60_000
 
 const cache = new Map<string, { defaultBranch: string | null; expiresAt: number }>()
 
-/** キャッシュキー用の非暗号ハッシュ（FNV-1a 系を 2 種。メモリ内の識別だけに使う。生のトークンを残さないため） */
+/**
+ * キャッシュキー用の非暗号ハッシュ（FNV-1a 系を 2 種。メモリ内の識別だけに使う。生のトークンを残さないため）。
+ * 弱いので別のトークンが衝突しうるが、その影響は「同じプロジェクトのパスの `default_branch` を 60 秒共有する」だけ
+ * （値はブランチ名のみ。認証の結果は共有しない）。8 桁ずつ 0 埋めして連結の曖昧さをなくす
+ */
 function tokenFingerprint(token: string): string {
   let a = 0x811c9dc5
   let b = 0x01000193
@@ -25,7 +29,7 @@ function tokenFingerprint(token: string): string {
     a = Math.imul(a ^ c, 0x01000193) >>> 0
     b = Math.imul(b + c, 0x811c9dc5) >>> 0
   }
-  return `${a.toString(16)}${b.toString(16)}`
+  return `${a.toString(16).padStart(8, '0')}${b.toString(16).padStart(8, '0')}`
 }
 
 export function projectCacheKey(projectPath: string, token: string): string {

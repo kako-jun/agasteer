@@ -189,6 +189,31 @@ describe('GitLab プロジェクト情報の短期キャッシュ（#423）', ()
     expect(branchCalls(fn)).toBe(1)
   })
 
+  it('readFileAtHead はキャッシュを使わず読み直す（名前変更の直後でも新名で読め、空に誤表示されない）', async () => {
+    const env: Env = { defaultBranch: 'master', empty: false, branches: new Set(['master']) }
+    const urls: string[] = []
+    const fn = vi.fn(async (url: string) => {
+      urls.push(url)
+      if (url.includes('/repository/files/')) {
+        return url.includes('ref=main') ? new Response('{"a":1}', { status: 200 }) : json(404, {})
+      }
+      return json(200, { default_branch: env.defaultBranch, empty_repo: env.empty })
+    })
+    vi.stubGlobal('fetch', fn)
+    await remote().getRepoInfo()
+    env.defaultBranch = 'main'
+    fn.mockClear()
+    urls.length = 0
+    expect(await remote().readFileAtHead('.agasteer/notes/metadata.json')).toEqual({
+      kind: 'ok',
+      text: '{"a":1}',
+    })
+    expect(projectCalls(fn)).toBe(1)
+    // 読み直した値でキャッシュが更新され、次の入口は新名
+    expect(await remote().getRepoInfo()).toMatchObject({ branch: 'main' })
+    expect(projectCalls(fn)).toBe(1)
+  })
+
   it('キャッシュしたブランチが 404 で、実は空だった → 読み直して empty を返す', async () => {
     const env: Env = { defaultBranch: 'main', empty: false, branches: new Set(['main']) }
     const fn = stubFetch(env)
