@@ -211,6 +211,8 @@ Push処理をGit Tree APIに移行し、SHA比較による最適化を実装し�
 
 ### base_treeを使わない方式
 
+> **その後（#426、2026-12-14）**: `base_tree` ＋差分に戻した。当時の `GitRPC::BadObjectState` の原因は、`base_tree` と `sha: null` の併用ではなく、存在しないパスの削除だった（実測）。削除を親の tree に実在するパスに限り、できる tree はこの方式と同じ。詳細は [sync/github-api.md](../sync/github-api.md)（「`base_tree` ＋差分で tree を作る」）。以下は当時の記録。
+
 `base_tree`パラメータを使わず、全ファイルを明示的に指定することで削除を確実に処理。
 
 **処理フロー:**

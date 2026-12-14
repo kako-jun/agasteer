@@ -1,7 +1,7 @@
 /**
  * GitLab の Push の actions（#360 PR 9・#381）。純関数だけ
  *
- * GitHub は目標の tree を丸ごと送って作り直すが、GitLab の Commits API は「先端の tree に当てる差分」
+ * GitHub は目標の tree を `base_tree` ＋差分で送って作り直すが（#426。できる tree は丸ごと送った場合と同じ）、GitLab の Commits API は「先端の tree に当てる差分」
  * （actions）を受け取る。ここでは、H0 の tree と目標の tree から actions を作り（`buildGitLabActions`）、
  * 送る前に「H0 の tree ＋ actions ＝ 目標の tree」になることを、GitLab の適用規則どおりに検算する
  * （`verifyGitLabActions`）。設計書 gitlab-design.md §1.2、実測は gitlab-probe-results.md の C4・C10・C20。

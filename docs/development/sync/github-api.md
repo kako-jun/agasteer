@@ -86,8 +86,8 @@ Push時は`.agasteer/notes/`と`.agasteer/archive/`の両方を処理します�
 3. 現在のコミットからTreeのSHAを取得
 4. 既存ツリーを取得（`.agasteer/`以外のファイルと必要に応じて`archive/`のSHAを記録。取得できなければ中止。[後述](#push中の読み取り失敗)）
 5. 既存ツリーからmetadata.jsonのblob SHAを取得し、Blob APIで読み取り（pushCount等）
-6. 新しいTreeを構築（全ファイルを明示的に指定）
-7. 新しいTreeを作成（422 は同じ内容で1回だけ再試行。[後述](#tree-作成の-422-再試行)）
+6. 新しいTreeを構築（できあがる tree の全エントリを目標として組み立てる）
+7. 新しいTreeを作成（親コミットの tree を `base_tree` にして差分だけを送る。後述の「`base_tree` ＋差分で tree を作る」。422 は同じ内容で1回だけ再試行。[後述](#tree-作成の-422-再試行)）
 8. 新しいコミットを作成
 9. ブランチのリファレンスを更新（fast-forward のみ。`force` は送らない。ref 更新の 422 は本文を問わず「同時 Push の競合」候補として再マージ。[後述](#ブランチ更新fast-forward-のみ387)）
 
@@ -124,25 +124,38 @@ archive の metadata の読み取りに失敗した場合、アーカイブが�
 
 ### SHA最適化
 
-変更されていないファイルは既存のSHAを使用し、変更されたファイルのみcontentを送信することで、ネットワーク転送量を大幅削減。
+変更されていないファイルは送らず、変更されたファイルのみcontentを送信することで、ネットワーク転送量を大幅削減。
 
 - Git blob形式のSHA-1を`crypto.subtle.digest()`で計算
-- ローカルSHAと既存SHAが一致する場合はSHAのみ送信
+- ローカルSHAと既存SHAが一致するファイルは、目標の tree にSHAだけで載せる。送信時は、親コミットの tree に同じパス・SHA・mode があれば項目ごと省く（`base_tree` が保持する。下の節）
 - 変化がある場合のみcontentを送信
 
-### base_treeを使わない方式
+### `base_tree` ＋差分で tree を作る（#426）
 
-`base_tree`を使わず、全ファイルを明示的に指定することで削除を確実に処理。
+`POST /git/trees` は、親コミット（Push の開始時に読んだ先端）の tree SHA を `base_tree` にして、**差分だけ**を送ります（`api/remote/github-remote.ts` の `commitTree`、差分の組み立ては `api/github/tree-diff.ts` の `planTreeDiff`）。できあがる tree は、従来の「全エントリ・`base_tree` なし」と同じです。
 
-**notes/以外のファイル:**
+**組み立ての分担:**
 
-- 既存ツリーから取得してSHAを保持
-- README.md等のnotes/以外のファイルは変更されない
+- 上の層（`api/github.ts` の `pushAllWithTreeAPI`）は、従来どおり、できあがる tree の全エントリ（目標）を組み立てます。`.agasteer/notes/`（アーカイブがロード済みなら `.agasteer/archive/` も）は手元の状態から完全に作り直し、`.agasteer/` 以外のファイルと、未ロードのアーカイブは既存の SHA のまま目標に載せます
+- `commitTree` は、目標と親コミットの tree の一覧（`readTree` で読んだ全件）を比べて、次の差分にします
+  - 内容（`content`）を持つ項目（変更・追加したリーフ、`metadata.json`、新しいノートの `.gitkeep` など）は、そのまま送る
+  - SHA だけの項目は、親の tree に同じパス・同じ SHA・同じ mode の blob があれば送らない（`base_tree` が保持する）。違えば（アプリの外で mode が変わったファイルなど）そのまま送る
+  - 親の tree の blob のうち、目標に無いパスは `sha: null` で消す。**消すのは親の tree に実在するパスだけ**。ディレクトリは、中のファイルが全部消えれば一緒に消えるので、ディレクトリのパスは送らない
+- 送る項目の並びは目標の並びのまま（目標から送らない項目を抜いただけ）、そのあとに消す項目を親の tree の並びで続けます（通信ゴールデンが固定）
 
-**notes/以下のファイル:**
+**削除の取りこぼしを防ぐ仕組み:** 消すパスは「親の tree の全 blob − 目標のパス」で機械的に求めます（ノートやリーフの操作の種類ごとに消すものを数えない）。親の tree の一覧は Push の開始時に読んだ全件で、`truncated` のときは Push 自体を中止する（上の表。保持すべきものが分からないため）ので、一覧が欠けたまま差分を作ることはありません。テストでは、旧方式と新方式で同じ状態遷移の tree SHA が一致すること（`push-base-tree.test.ts`・`tree-diff.test.ts`）と、Push 後の `.agasteer/notes/`（と、ロード済みの archive）のファイル集合が手元の状態から求めた集合と過不足なく一致すること（`push-base-tree.test.ts`）を確かめています。
 
-- 完全に再構築
-- treeItemsに含めないファイルは自動的に削除される
+**全エントリ（`base_tree` なし）に戻る場合:** 次のときは、従来の全エントリで送ります。どれも稀で、`base_tree` での振る舞いを実 GitHub で確かめていない組み合わせです。
+
+- 親の tree が空（空 tree のコミット。空リポジトリの最初の Push は、初期化の `.gitkeep` があるので差分になる）、または同じ Push の中で親の tree を読めていない
+- 目標に同じパスが 2 回ある、blob でない項目・内容も SHA も無い項目がある
+- 親の tree にサブモジュール（type `commit`）がある（全エントリ方式では消える。`sha: null` で同じ結果になるかは未確認）
+- ファイルとディレクトリの入れ替え（リーフ `sub.md` と子ノート `sub.md`。親の tree のファイルの下に目標のパスがある、または親の tree のディレクトリと同じパスに目標のファイルがある）
+- 差分が空（変更が無い Push はここに来ない）
+
+**実測（2026-12-14、#426）:** 使い捨ての private リポジトリ（実データ規模の 708 エントリ）で、`POST /git/trees` は全エントリ 1.4〜1.7 秒（送信 163〜206KB。冷えた状態の 1 回目だけ 7.8 秒）、`base_tree` ＋差分 1 件 0.52〜0.58 秒。`base_tree` ＋ `sha: null` は、ディレクトリ内の全削除（ディレクトリも消える）・ディレクトリ自体のパス（type `tree`）の削除・削除と編集と追加の同時、で成功し、**存在しないパスの `sha: null` だけが 422 `GitRPC::BadObjectState`** になります。
+
+**経緯（2025-11-23 の 4 コミット）:** 最初の Tree API 実装（fe5ea0a）は `base_tree` ＋ `sha: null` で削除していましたが、`GitRPC::BadObjectState` が出ました。b38628e は原因を「`base_tree` と `sha: null` の併用」とみて削除をやめ（`base_tree` では含めないファイルは保持されるので、削除が効かなくなった）、0a8fbd8 は `path` と `sha: null` だけで削除を戻し、3227edc で `base_tree` を使わずに全ファイルを明示する方式（`.agasteer/notes/` を完全に作り直し、含めないファイルは消える）にしました。#426 の実測で、エラーの原因は**存在しないパスの削除**だと分かり（`mode`・`type` を付けた `sha: null` も、実在するパスなら成功する）、削除を親の tree に実在するパスに限って、`base_tree` ＋差分に戻しました。
 
 ### ブランチ更新（fast-forward のみ・#387）
 
@@ -191,7 +204,7 @@ archive の metadata の読み取りに失敗した場合、アーカイブが�
 
 Push処理は以下の3段階で構成され、各段階で失敗した場合は`success: false`を返します（Tree作成の422だけは、同じ内容で1回再試行してから判定します）：
 
-1. **Tree作成** (`POST /git/trees`): 全ファイルを1つのJSONで送信
+1. **Tree作成** (`POST /git/trees`): 親コミットの tree を `base_tree` にして、変更分（変更・追加と、消すパスの `sha: null`）を1つのJSONで送信（#426。できる tree は全ファイルを明示した場合と同じ）
 2. **Commit作成** (`POST /git/commits`): 上記Treeを指すCommitオブジェクトを作成
 3. **Ref更新** (`PATCH /git/refs/heads/{branch}`): ブランチのHEADを新Commitに向ける
 
