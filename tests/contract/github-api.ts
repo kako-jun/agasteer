@@ -110,9 +110,12 @@ export async function sweepStaleContractBranches(
   }
 }
 
+/** git の空 tree のオブジェクト名（どのリポでも同じ）。 */
+const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
 /**
  * 使い捨てブランチの全ファイルを消すコミットを作り、ブランチをそこへ進める（T78 の前提づくり。アプリの経路ではない）。
- * 今の tree の blob を全部 `sha: null`（削除）にした tree を作る。空の tree を作れるかは実機で未確認（#385）。
+ * 空の tree のコミットを作ってそこへ進める。
  * 作ったコミットの SHA を返す。`contract-` で始まらない名前と既定ブランチは、書き込みの前に投げて拒む
  */
 export async function deleteAllFiles(token: string, repo: string, branch: string): Promise<string> {
@@ -122,23 +125,9 @@ export async function deleteAllFiles(token: string, repo: string, branch: string
   }
   const head = await getBranchHead(token, repo, branch)
   if (!head) throw new Error(`ブランチ ${branch} がありません`)
-  const commitRes = await call(token, 'GET', `/repos/${repo}/git/commits/${head}`)
-  if (!commitRes.ok) throw new Error(`コミットを読めません（HTTP ${commitRes.status}）`)
-  const baseTree = ((await commitRes.json()) as { tree: { sha: string } }).tree.sha
-  const treeRes = await call(token, 'GET', `/repos/${repo}/git/trees/${baseTree}?recursive=1`)
-  if (!treeRes.ok) throw new Error(`tree を読めません（HTTP ${treeRes.status}）`)
-  const tree = (await treeRes.json()) as {
-    tree: { path: string; mode: string; type: string }[]
-    truncated?: boolean
-  }
-  if (tree.truncated) throw new Error('tree が大きすぎて一度に読めません')
-  const blobs = tree.tree.filter((e) => e.type === 'blob')
-  const newTreeRes = await call(token, 'POST', `/repos/${repo}/git/trees`, {
-    base_tree: baseTree,
-    tree: blobs.map((e) => ({ path: e.path, mode: e.mode, type: 'blob', sha: null })),
-  })
-  if (!newTreeRes.ok) throw new Error(`空の tree を作れません（HTTP ${newTreeRes.status}）`)
-  const newTree = ((await newTreeRes.json()) as { sha: string }).sha
+  // 空の tree は tree API では作れない（`sha: null` で全部消すと 404、`tree: []` は 422。実機 2026-12-14）。
+  // git の空 tree の固定 SHA を、コミットの tree に直接指定する（実機で通ることを確認）
+  const newTree = EMPTY_TREE_SHA
   const newCommitRes = await call(token, 'POST', `/repos/${repo}/git/commits`, {
     message: 'contract: delete all files (T78)',
     tree: newTree,
