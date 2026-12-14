@@ -18,6 +18,7 @@ export default defineConfig({
   },
   plugins: [svelte()],
   test: {
+    setupFiles: ['src/test/reset-gitlab-cache.ts'],
     include: ['tests/contract/**/*.contract.ts'],
     // 同じリポ・ブランチを触るので直列
     fileParallelism: false,

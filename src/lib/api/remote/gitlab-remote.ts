@@ -29,6 +29,12 @@ import {
   type GitLabClient,
 } from './gitlab-http'
 import { RateLimitRetry, defaultSleep, openGitLabBlobBatch, type Sleep } from './gitlab-bulk'
+import {
+  deleteCachedProject,
+  getCachedDefaultBranch,
+  projectCacheKey,
+  setCachedDefaultBranch,
+} from './gitlab-project-cache'
 import { GitLabMedia } from './gitlab-media'
 import { readGitLabTokenExpiry } from './gitlab-token-expiry'
 import type { MediaRemote } from './media-types'
@@ -79,6 +85,7 @@ export class GitLabRemote implements SyncRemote {
   private project: ProjectInfo | null = null
   /** 本文の取得の 429 の待ち（この窓口＝1 回の Pull・1 つのスナップショットにつき 1 回まで。#382） */
   private readonly bodyRetry: RateLimitRetry
+  private readonly now: () => number
   /** メディアの操作（#383。同じプロジェクトの namespace の `{project}-media`。手順は `gitlab-media.ts`） */
   readonly media: MediaRemote
 
@@ -91,10 +98,11 @@ export class GitLabRemote implements SyncRemote {
    */
   constructor(
     private readonly settings: { projectPath: string; token: string },
-    deps: { sleep?: Sleep } = {}
+    deps: { sleep?: Sleep; now?: () => number } = {}
   ) {
     if (!settings.projectPath) throw new GitLabSettingsError('project path is empty')
     if (!settings.token) throw new GitLabSettingsError('token is empty')
+    this.now = deps.now ?? Date.now
     this.bodyRetry = new RateLimitRetry(deps.sleep ?? defaultSleep)
     this.media = new GitLabMedia(settings.projectPath, settings.token)
   }
@@ -109,6 +117,10 @@ export class GitLabRemote implements SyncRemote {
 
   private get(url: string, options?: RemoteRequestOptions): Promise<Response> {
     return gitlabGet(this.client, url, options)
+  }
+
+  private get cacheKey(): string {
+    return projectCacheKey(this.settings.projectPath, this.settings.token)
   }
 
   private async loadProject(options?: RemoteRequestOptions): Promise<ProjectResult> {
@@ -126,10 +138,18 @@ export class GitLabRemote implements SyncRemote {
       isEmpty: d?.empty_repo === true,
     }
     this.project = info
+    // 読み直した結果でキャッシュを更新する（接続テストの成功も、新しい確かな値なので更新してよい）。空は覚えない
+    if (info.isEmpty) deleteCachedProject(this.cacheKey)
+    else setCachedDefaultBranch(this.cacheKey, info.defaultBranch, this.now())
     return { kind: 'ok', info }
   }
 
   async getRepoInfo(options?: RemoteRequestOptions): Promise<RepoInfoResult> {
+    // 期限内のキャッシュ（空でないと確かめ済み）があれば通信しない。古ければ getHead の 404 で読み直す
+    const cached = getCachedDefaultBranch(this.cacheKey, this.now())
+    if (cached !== undefined) {
+      return { kind: 'ok', branch: getSyncBranch(cached), isEmpty: false }
+    }
     const result = await this.loadProject(options)
     if (result.kind === 'failed') return result
     return {
@@ -145,6 +165,8 @@ export class GitLabRemote implements SyncRemote {
       options
     )
     if (res.status === 404) {
+      // キャッシュした default_branch が古いかもしれない（名前の変更・空に見えた）。破棄して読み直す
+      deleteCachedProject(this.cacheKey)
       // 空かどうかは `empty_repo` だけで決める。`empty_repo: false` のブランチ 404 は失敗（E-1005）。
       // 手元のキャッシュが「空」のときは信用しない（他端末の最初の Push で、もう空でないかもしれない。
       // 中身があるのに空と誤判定すると手元が消える。§1.4）。読み直して判定する。
