@@ -530,7 +530,7 @@ export const BASE_SCENARIOS: Scenario[] = [
   {
     id: 'T31-cap',
     title:
-      '422（fast forward）が止まらない場合: 再試行は MERGE_MAX_AUTO_ATTEMPTS 回で止まり、従来の E-1016 の失敗になる（無限ループしない・#387）',
+      '競合の 422（fast forward）が解消しない場合: 再 Push は MERGE_MAX_AUTO_ATTEMPTS 回で止まり、E-1016 の失敗になる（無限ループしない・#387）。競合でない 422 の扱いは T31-other422 が受け持つ',
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31-cap', 'S06')
@@ -554,7 +554,7 @@ export const BASE_SCENARIOS: Scenario[] = [
   {
     id: 'T31-ref-cannot-update',
     title:
-      '同時に 2 本が届いたときの 422（本文 Reference cannot be updated）: 文言を問わず、先端が動いていれば競合として取り込み直して再 Push（先着の編集が残る・#422）',
+      '同時に 2 本が届いたときの 422（本文 Reference cannot be updated。Update is not a fast forward 以外の文言）でも、先端が動いていれば競合として取得し直して比較・マージし、再 Push できる（先着の編集が残る・#422）。文言ごとの判定はユニットテスト（it.each の 3 種類の本文）が受け持つ',
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31-ref-cannot-update', 'S06・29・44')
