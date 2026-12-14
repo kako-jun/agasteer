@@ -3,7 +3,7 @@
  * 「全エントリ・`base_tree` なし」（旧方式）で送った結果と一致すること。
  * GitHub の仕様変更と、将来の Push まわりの改修で、差分の組み立て（消す・残す）が壊れたことを検出する。
  *
- * 同じ状態遷移（13 手順）を、新方式（本物の pushAllWithTreeAPI がそのまま送る。使い捨てブランチにだけ着地する）と、
+ * 同じ状態遷移（14 手順）を、新方式（本物の pushAllWithTreeAPI がそのまま送る。使い捨てブランチにだけ着地する）と、
  * 旧方式（同じ Push の中で差分を作る直前の「目標の全エントリ」を捕まえ、`{ tree: 目標 }` を別に POST する。
  * tree オブジェクトを作るだけで、どのブランチも動かさない）の両方で作り、返る tree SHA を比べる。
  * 差分が 422 で拒否され、全エントリの送り直しで通った手順は、差分の検証にならないので失敗にする。
@@ -132,7 +132,7 @@ describe('契約テスト: github base_tree の同値性', () => {
   }, TIMEOUT)
 
   it(
-    'T119 base_tree ＋差分の tree が、全エントリ（base_tree なし）の tree と一致する（13 手順）',
+    'T119 base_tree ＋差分の tree が、全エントリ（base_tree なし）の tree と一致する（14 手順）',
     async () => {
       const metadata: Metadata = { version: 1, notes: {}, leaves: {}, pushCount: 0 }
       const t0 = Date.now()
@@ -170,8 +170,10 @@ describe('契約テスト: github base_tree の同値性', () => {
       ]
 
       const rows: Row[] = []
+      let called = 0
 
       async function step(name: string, archiveLoaded: boolean): Promise<void> {
+        called++
         cap.last = null
         lastNewTreeSha = null
         tree422 = 0
@@ -283,7 +285,8 @@ describe('契約テスト: github base_tree の同値性', () => {
         )
       }
 
-      expect(rows.length, '13 手順すべてが流れていません').toBe(13)
+      expect(rows.length, '呼んだ手順がすべては流れていません').toBe(called)
+      expect(called, '手順が少なすぎます（14 手順のはず）').toBeGreaterThanOrEqual(14)
       for (const r of rows) {
         expect(r.newSha, `${r.step}: 新方式の tree SHA を取れていません`).toBeTruthy()
         expect(
