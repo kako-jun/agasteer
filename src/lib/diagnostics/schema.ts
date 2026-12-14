@@ -136,7 +136,7 @@ export const DIAG_SCHEMA = {
    * GitLab のまとめ取り（archive.zip）の結果（#423）。result: ok = 展開して SHA 照合まで終えた、
    * http-failed = 応答が失敗（httpStatus・rateLimited を併記）、unreadable = zip が読めない・形が想定外・伸長の失敗、
    * exception = 通信の例外。scope = 範囲、wanted = 取る本文の数（SHA の重複を除く）、
-   * extracted = zip から取り出せた件数、matched = tree の SHA と一致した件数（0 なら 1 件ずつに落ちる）
+   * extracted = zip から取り出せた件数、matched = tree の SHA と一致した件数（wanted に満たない分は 1 件ずつ読む）
    */
   'archive-fetch': {
     result: ['ok', 'http-failed', 'unreadable', 'exception'],
