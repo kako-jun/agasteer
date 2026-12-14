@@ -70,13 +70,16 @@ export interface TreeListEntry {
   size?: number
 }
 
-/** `createTree` の入力 1 件（content か sha のどちらかを持つ blob） */
+/**
+ * `createTree` の入力 1 件（content か sha のどちらかを持つ blob）。
+ * `sha: null` は `base_tree` を付けたときだけ使える削除（#426）
+ */
 export interface TreeInput {
   path: string
   mode: string
   type: string
   content?: string
-  sha?: string
+  sha?: string | null
 }
 
 /** モデル操作の失敗。ワイヤが形式ごとのステータス・本文に直す */
@@ -166,6 +169,8 @@ export class FakeRemote {
   /** ref 更新前の値（`refReadLag` 用）と、返すべき残り回数 */
   private lag: { branch: string; staleSha: string | null; remaining: number } | null = null
   private pendingLag = 0
+  /** `rejectBaseTree` の残り回数 */
+  private baseTreeRejects = 0
 
   private repoExists = true
   private readonly faults = new Map<RemoteOp, FaultEntry[]>()
@@ -351,10 +356,19 @@ export class FakeRemote {
   }
 
   /**
-   * ネストした tree を作る（base_tree なし＝全ファイルを明示。アプリの送り方）。
-   * content を持つ項目は blob を作る。sha を持つ項目は、既存の blob でなければ 422。
+   * ネストした tree を作る。content を持つ項目は blob を作る。sha を持つ項目は、既存の blob でなければ 422。
+   *
+   * `baseTree` なし: 全ファイルを明示（従来のアプリの送り方。シードもこれ）。
+   * `baseTree` あり（#426）: 実 GitHub で確かめた振る舞いだけを再現し、確かめていない組み合わせは 422 で落とす
+   * （アプリが送らないはずの形を、黙って通さない）:
+   * - base の内容を保持し、項目のパスを上書き・追加する
+   * - `sha: null` は削除。base に実在するパス（ファイル、またはディレクトリのパス＝type `tree`）だけ消せる。
+   *   存在しないパスは 422 `GitRPC::BadObjectState`（実測）。中身が全部消えたディレクトリは消える（実測）
+   * - 未確認（422 にする）: 有効な tree でない `baseTree`・同じパスが 2 回・ファイルの下へのパス・
+   *   ディレクトリのパスへのファイルの書き込み（ファイル ↔ ディレクトリの入れ替え）
    */
-  createTree(items: TreeInput[]): string {
+  createTree(items: TreeInput[], baseTree?: string): string {
+    if (baseTree !== undefined) return this.createTreeOnBase(items, baseTree)
     const root = new Map<string, FileLeaf | Dir>()
     for (const item of items) {
       if (item.type !== 'blob') {
@@ -384,6 +398,100 @@ export class FakeRemote {
       dir.set(parts[parts.length - 1], { mode: item.mode, sha })
     }
     return this.storeDir(root)
+  }
+
+  /** `createTree` の `base_tree` あり（#426）。振る舞いは `createTree` の説明 */
+  private createTreeOnBase(items: TreeInput[], baseTree: string): string {
+    if (this.baseTreeRejects > 0) {
+      this.baseTreeRejects--
+      throw new RemoteError('unprocessable', 'GitRPC::BadObjectState (injected: base_tree)')
+    }
+    if (!this.trees.has(baseTree)) {
+      throw new RemoteError('unprocessable', 'base_tree is not a valid tree')
+    }
+    const root = this.loadDir(baseTree)
+    // base にあったパス（ファイルとディレクトリ）。削除はこれに対して判定する
+    const basePaths = new Set(this.listTree(baseTree).entries.map((e) => e.path))
+    const seen = new Set<string>()
+    const unverified = (what: string) =>
+      new RemoteError('unprocessable', `unverified with base_tree: ${what}`)
+
+    for (const item of items) {
+      if (seen.has(item.path)) throw unverified(`duplicate path ${item.path}`)
+      seen.add(item.path)
+      const parts = item.path.split('/')
+      const name = parts[parts.length - 1]
+
+      if (item.sha === null) {
+        if (!basePaths.has(item.path)) {
+          throw new RemoteError('unprocessable', `GitRPC::BadObjectState: ${item.path}`)
+        }
+        const parent = this.walkDir(root, parts.slice(0, -1))
+        parent?.delete(name)
+        continue
+      }
+      if (item.type !== 'blob') {
+        throw new RemoteError('unprocessable', `Unsupported tree item type: ${item.type}`)
+      }
+      let sha: string
+      if (item.content !== undefined) {
+        sha = this.createBlob(enc.encode(item.content))
+      } else if (item.sha) {
+        if (!this.blobs.has(item.sha)) {
+          throw new RemoteError('unprocessable', `GitRPC::BadObjectState: ${item.sha}`)
+        }
+        sha = item.sha
+      } else {
+        throw new RemoteError('unprocessable', 'tree.sha and tree.content are both missing')
+      }
+      let dir = root
+      for (let i = 0; i < parts.length - 1; i++) {
+        const found = dir.get(parts[i])
+        let next: Dir
+        if (found === undefined) {
+          next = { children: new Map() }
+          dir.set(parts[i], next)
+        } else if ('children' in found) {
+          next = found
+        } else {
+          throw unverified(`path under a file ${item.path}`)
+        }
+        dir = next.children
+      }
+      const existing = dir.get(name)
+      if (existing && 'children' in existing) {
+        throw unverified(`file over a directory ${item.path}`)
+      }
+      dir.set(name, { mode: item.mode, sha })
+    }
+    pruneEmptyDirs(root)
+    return this.storeDir(root)
+  }
+
+  /** 保存済みの tree を、書き換えられる入れ子の形に展開する */
+  private loadDir(sha: string): Map<string, FileLeaf | Dir> {
+    const out = new Map<string, FileLeaf | Dir>()
+    for (const [name, e] of this.trees.get(sha) ?? []) {
+      out.set(
+        name,
+        e.type === 'tree' ? { children: this.loadDir(e.sha) } : { mode: e.mode, sha: e.sha }
+      )
+    }
+    return out
+  }
+
+  /** 入れ子の形で、`parts` のディレクトリを辿る（無い・ファイルなら undefined） */
+  private walkDir(
+    root: Map<string, FileLeaf | Dir>,
+    parts: string[]
+  ): Map<string, FileLeaf | Dir> | undefined {
+    let dir = root
+    for (const p of parts) {
+      const next = dir.get(p)
+      if (!next || !('children' in next)) return undefined
+      dir = next.children
+    }
+    return dir
   }
 
   private storeDir(dir: Map<string, FileLeaf | Dir>): string {
@@ -650,7 +758,16 @@ export class FakeRemote {
     }
   }
 
+  /**
+   * 次の n 回、`base_tree` 付きの `createTree` だけを 422 にする（#426。`base_tree` なしの本文は通す）。
+   * 差分の本文が未知の理由で拒否されたとき、送り直しが全エントリに切り替わることの確認に使う
+   */
+  rejectBaseTree(times = 1): void {
+    this.baseTreeRejects = times
+  }
+
   clearFaults(): void {
+    this.baseTreeRejects = 0
     this.faults.clear()
     this.holds.splice(0).forEach((h) => {
       h.open = true
@@ -698,6 +815,15 @@ export class FakeRemote {
 
 type FileLeaf = { mode: string; sha: string }
 type Dir = { children: Map<string, FileLeaf | Dir> }
+
+/** 中身が空になったディレクトリを消す（git は空の tree を持たない。実 GitHub も消える＝#426 の実測） */
+function pruneEmptyDirs(dir: Map<string, FileLeaf | Dir>): void {
+  for (const [name, v] of [...dir]) {
+    if (!('children' in v)) continue
+    pruneEmptyDirs(v.children)
+    if (v.children.size === 0) dir.delete(name)
+  }
+}
 
 /** git の tree の並び順: 名前をバイト順で比べ、ディレクトリは名前の後ろに `/` がある扱い */
 function compareGitName(a: string, aIsDir: boolean, b: string, bIsDir: boolean): number {

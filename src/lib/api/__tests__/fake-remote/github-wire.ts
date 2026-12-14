@@ -274,7 +274,11 @@ function execute(
       }
       case 'createTree': {
         // 応答は `sha` が確か。`tree: []` を返すのは偽の都合で、実 GitHub では未検証（T71〜T77 で突き合わせる）
-        const sha = remote.createTree(body.tree ?? [])
+        // `base_tree` は tree の SHA だけ受ける（アプリは親コミットの tree SHA を送る。#426）
+        const sha = remote.createTree(
+          body.tree ?? [],
+          body.base_tree === undefined ? undefined : String(body.base_tree)
+        )
         return json(201, { sha, tree: [], truncated: false }, rate)
       }
       case 'getBlob': {

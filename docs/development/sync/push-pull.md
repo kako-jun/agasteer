@@ -178,7 +178,7 @@ GitLab は 1 分 100 回の枠があるため、Pull・競合比較のスナッ�
 
 **Push処理の3段階:**
 
-1. **Tree作成**: 全ファイルを1つのJSONで送信
+1. **Tree作成**: 親コミットの tree を `base_tree` にして、変更分（変更・追加と、消すパスの `sha: null`）を1つのJSONで送信（#426。できる tree は全ファイルを明示した場合と同じ。詳細は [github-api.md](./github-api.md) の「`base_tree` ＋差分で tree を作る」）
 2. **Commit作成**: 上記Treeを指すCommitオブジェクトを作成
 3. **Ref更新**: ブランチのHEADを新Commitに向ける
 

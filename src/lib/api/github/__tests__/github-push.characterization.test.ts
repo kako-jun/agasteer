@@ -163,14 +163,14 @@ describe('pushAllWithTreeAPI: golden path (existing repo, changed leaf)', () => 
     expect(mock.firstCall('GET', '/git/ref/heads/main')!.cache).toBe('no-store')
   })
 
-  it('POST /git/trees includes leaf content as a blob entry (no base_tree)', async () => {
+  it('POST /git/trees includes leaf content as a blob entry (empty base tree: no base_tree)', async () => {
     stageExistingRepo({ treeEntries: [] })
     stageWriteSequence({})
     await pushAllWithTreeAPI([leaf], notes, makeSettings())
 
     const treeCall = mock.firstCall('POST', '/git/trees')
     expect(treeCall).toBeDefined()
-    // base_tree は使わない（全ファイル明示）
+    // base が空なら base_tree は使わない（全ファイル明示。#426 の差分は base にファイルがあるときだけ）
     expect('base_tree' in treeCall!.body).toBe(false)
     const items: any[] = treeCall!.body.tree
     const leafItem = items.find((i) => i.path === '.agasteer/notes/MyNote/MyLeaf.md')
@@ -293,11 +293,10 @@ describe('pushAllWithTreeAPI: no-change short circuit', () => {
     expect(res.metadataOnlyChanged).toBe(true)
 
     const treeCall = mock.firstCall('POST', '/git/trees')
+    // #426: base_tree ＋差分。変わらないリーフは送らず、base_tree が保持する（content も sha も送らない・消さない）
+    expect(treeCall!.body.base_tree).toBe('base-tree-sha')
     const items: any[] = treeCall!.body.tree
-    const leafItem = items.find((i) => i.path === leafPath)
-    // content ではなく既存 sha を使う
-    expect(leafItem.sha).toBe(leafSha)
-    expect('content' in leafItem).toBe(false)
+    expect(items.find((i) => i.path === leafPath)).toBeUndefined()
     // pushCount は existing(2) + 1 = 3
     const metaItem = items.find((i) => i.path === '.agasteer/notes/metadata.json')
     expect(JSON.parse(metaItem.content).pushCount).toBe(3)
@@ -584,11 +583,10 @@ describe('pushAllWithTreeAPI: options overload + archive', () => {
       isArchiveLoaded: false,
     })
     expect(res.success).toBe(true)
-    const items: any[] = mock.firstCall('POST', '/git/trees')!.body.tree
-    const preserved = items.find((i) => i.path === '.agasteer/archive/Old/keep.md')
-    // 既存 sha のまま保持（content 再送なし）
-    expect(preserved).toMatchObject({ sha: 'old-archive-sha' })
-    expect('content' in preserved).toBe(false)
+    const body = mock.firstCall('POST', '/git/trees')!.body
+    // #426: base_tree が既存 sha のまま保持する（content 再送なし・sha: null で消さない＝項目を送らない）
+    expect(body.base_tree).toBe('base-tree-sha')
+    expect(body.tree.find((i: any) => i.path === '.agasteer/archive/Old/keep.md')).toBeUndefined()
   })
 
   it('preserves non-.agasteer files (e.g. README) in the new tree', async () => {
@@ -597,9 +595,10 @@ describe('pushAllWithTreeAPI: options overload + archive', () => {
     })
     stageWriteSequence({})
     await pushAllWithTreeAPI([leaf], notes, makeSettings())
-    const items: any[] = mock.firstCall('POST', '/git/trees')!.body.tree
-    const readme = items.find((i) => i.path === 'README.md')
-    expect(readme).toMatchObject({ path: 'README.md', sha: 'readme-sha' })
+    const body = mock.firstCall('POST', '/git/trees')!.body
+    // #426: base_tree が保持する（項目を送らない＝上書きも sha: null の削除もしない）
+    expect(body.base_tree).toBe('base-tree-sha')
+    expect(body.tree.find((i: any) => i.path === 'README.md')).toBeUndefined()
   })
 })
 
@@ -963,9 +962,12 @@ describe('pushAllWithTreeAPI: 既存 tree の取得失敗 (#326)', () => {
     stageWriteSequence({})
     const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
     expect(res.success).toBe(true)
-    const items: any[] = mock.firstCall('POST', '/git/trees')!.body.tree
-    expect(items.find((i) => i.path === '.agasteer/archive/metadata.json').sha).toBe('am-sha')
-    expect(items.find((i) => i.path === '.agasteer/archive/Old/keep.md').sha).toBe('old-sha')
+    const body = mock.firstCall('POST', '/git/trees')!.body
+    // #426: base_tree が既存 sha のまま保持する（項目を送らない＝上書きも sha: null の削除もしない）
+    expect(body.base_tree).toBe('base-tree-sha')
+    const items: any[] = body.tree
+    expect(items.find((i) => i.path === '.agasteer/archive/metadata.json')).toBeUndefined()
+    expect(items.find((i) => i.path === '.agasteer/archive/Old/keep.md')).toBeUndefined()
   })
 })
 
@@ -978,7 +980,8 @@ describe('pushAllWithTreeAPI: POST /git/trees の 422 再試行 (#326)', () => {
   const unprocessable = { status: 422, json: { message: 'Validation Failed' } }
 
   it('1 回目 422・2 回目成功なら、同じ内容で再送して Push を完了する', async () => {
-    stageExistingRepo({ treeEntries: [{ path: 'README.md', sha: 'readme-sha' }] })
+    // base が空なので全エントリで送る（同じ内容の再送。差分で送るときは下の #426 のケース）
+    stageExistingRepo({ treeEntries: [] })
     mock.on('POST', '/git/trees', unprocessable)
     stageWriteSequence({ newTreeSha: 'tree-2', newCommitSha: 'commit-2' })
 
@@ -997,6 +1000,35 @@ describe('pushAllWithTreeAPI: POST /git/trees の 422 再試行 (#326)', () => {
       'POST /git/trees returned 422:',
       JSON.stringify({ message: 'Validation Failed' })
     )
+  })
+
+  it('base_tree ＋差分の本文が 422 なら、再送は全エントリの本文に切り替えて Push を完了する (#426)', async () => {
+    stageExistingRepo({ treeEntries: [{ path: 'README.md', sha: 'readme-sha' }] })
+    mock.on('POST', '/git/trees', unprocessable)
+    stageWriteSequence({ newTreeSha: 'tree-2', newCommitSha: 'commit-2' })
+
+    const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
+
+    expect(res.success).toBe(true)
+    expect(res.commitSha).toBe('commit-2')
+    expect(treePosts()).toHaveLength(2)
+    expect(treePosts()[0].body.base_tree).toBe('base-tree-sha')
+    expect('base_tree' in treePosts()[1].body).toBe(false)
+    // 全エントリ: 保持するファイルも SHA で含む
+    expect(treePosts()[1].body.tree).toContainEqual({
+      path: 'README.md',
+      mode: '100644',
+      type: 'blob',
+      sha: 'readme-sha',
+    })
+    expect(treePosts()[1].headers).toEqual(treePosts()[0].headers)
+    expect(mock.firstCall('POST', '/git/commits')!.body.tree).toBe('tree-2')
+    expect(diag422()).toEqual([
+      [
+        'tree-unprocessable',
+        { reason: 'validation-failed', retry: 'success', retryStatus: 200, retryBody: 'full' },
+      ],
+    ])
   })
 
   it('2 回とも 422 なら E-1012/422 で終わり、再試行は 1 回だけ', async () => {

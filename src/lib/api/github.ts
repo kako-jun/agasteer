@@ -398,6 +398,7 @@ const COMMIT_STAGE_TO_PUSH_STAGE: Record<CommitStage, number> = {
  * Git Tree APIを使って全リーフを1コミットでPush
  *
  * .agasteer/notes/と.agasteer/archive/を完全に再構築することで削除・リネームを確実に処理
+ * （ここで組み立てるのはできあがる tree の全エントリ。GitHub への送信は base_tree ＋差分。#426・tree-diff.ts）
  * .agasteer/以外のファイル（README等）は保持される
  * 旧形式(notes/)からの移行: 旧notes/ディレクトリは削除される
  */
@@ -514,7 +515,7 @@ export async function pushAllWithTreeAPI(
     // 3〜4. 現在のコミットの tree を全件読む（空リポジトリの初期化直後は、初期コミットの tree）
     const existingNotesFiles = new Map<string, string>() // path -> sha (for .agasteer/notes/)
     const existingArchiveFiles = new Map<string, string>() // path -> sha (for .agasteer/archive/)
-    // H0 の tree の全件（差分の actions を出す同期先＝GitLab が使う。GitHub は使わない）
+    // H0 の tree の全件（差分の actions を出す同期先＝GitLab が使う。GitHub は readTree で読んだ一覧を自分で持つ。#426）
     let baseEntries: RemoteTreeEntry[] = []
 
     // 空 tree の取得は 404 になり得る。保持するファイルは無いので、取得せず続行する（#326）。

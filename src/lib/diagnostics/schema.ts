@@ -93,13 +93,16 @@ export const DIAG_SCHEMA = {
    * Push の POST /git/trees が 422 を返した（#326）。reason は応答の固定分類（本文は記録しない）。
    * retry は同じ内容の再送の結果: success = tree を作成できた（Push の成否は push-success / push-failure）、
    * failed = 再送も失敗、rejected = 再送が通信例外、skipped = Push のタイムアウトを過ぎたので再送しない、
-   * expired = 再送は成功したが応答がタイムアウト後だったので commit に進まない
+   * expired = 再送は成功したが応答がタイムアウト後だったので commit に進まない。
+   * retryBody = full は、`base_tree` ＋差分の本文が 422 だったので、再送を全エントリの本文に切り替えた（#426）。
+   * 同じ内容の再送では付かない
    */
   'tree-unprocessable': {
     reason: ['validation-failed', 'git-rpc', 'other', 'unreadable'],
     retry: ['success', 'failed', 'rejected', 'skipped', 'expired'],
     retryStatus: 'int',
     retryReason: ['validation-failed', 'git-rpc', 'other', 'unreadable'],
+    retryBody: ['full'],
   },
   /**
    * GitLab の Push の `POST /repository/commits` が成功しなかった、または同時 Push に負けた（#381）。

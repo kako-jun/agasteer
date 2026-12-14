@@ -202,9 +202,10 @@ export type CommitStage = 'upload' | 'commit' | 'finalize'
  * Push の本体への入力。
  * - `baseCommitSha`: Push 開始時に読んだ先端。null は空リポジトリ（親なしの最初のコミット）
  * - `entries`: 目標のファイル集合（blob のみ）。`sha` があれば既存の blob の再利用、`content` があれば新しい内容。
- *   GitHub 版は全件をそのまま送って tree を作り直す。順序は意味を持つ（応答の tree の順序に影響しないが、通信を変えない）
+ *   GitHub 版は、これと `baseEntries` から `base_tree` ＋差分を作って送る（#426。差分にできないときは全件をそのまま送る）。
+ *   順序は意味を持つ（応答の tree の順序に影響しないが、送る差分の並びは目標の並びのまま＝通信ゴールデンが固定する）
  * - `baseEntries`: `baseCommitSha` の tree の全件（`readTree` の結果。空 tree・空リポジトリは空配列）。
- *   差分の actions を出す同期先（GitLab）が使う。GitHub は目標の tree を丸ごと送るので使わない
+ *   差分の actions を出す同期先（GitLab）が使う。GitHub は、`base_tree` と同じ読み取りの一覧を自分で持つので使わない（#426）
  * - `startedAt`: Push の開始時刻（再送してよいかの判定に使う）
  */
 export interface CommitTreePlan {

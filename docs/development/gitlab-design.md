@@ -90,7 +90,7 @@ GitHub 版の高水準操作は、**今のコードの手順をそのまま移�
 
 ### 1.2 Push のコミット方式（最重要）
 
-**GitHub の現在の Push**（`pushAllWithTreeAPI`）: repo → ref（HEAD＝H0）→ commit（H0 の tree）→ tree 全件 → metadata blob → 目標の tree を**丸ごと** POST（`.agasteer/notes/` と `.agasteer/archive/` は作り直し、ほかは既存の SHA を再利用して保持）→ commit（親＝H0）→ ref を更新（**force なし＝fast-forward のみ**。#387・kako-jun 決定 2026-12-11 で `force: true` から変更。それ以前は後着が勝つ）。
+**GitHub の現在の Push**（`pushAllWithTreeAPI`）: repo → ref（HEAD＝H0）→ commit（H0 の tree）→ tree 全件 → metadata blob → 目標の tree を POST（`.agasteer/notes/` と `.agasteer/archive/` は作り直し、ほかは既存の SHA を再利用して保持。#426 から、送るのは H0 の tree を `base_tree` にした差分＝変わった・増えた項目と、消すパスの `sha: null`。できる tree は目標を丸ごと送った場合と同じ。sync/github-api.md）→ commit（親＝H0）→ ref を更新（**force なし＝fast-forward のみ**。#387・kako-jun 決定 2026-12-11 で `force: true` から変更。それ以前は後着が勝つ）。
 
 **GitLab の Push（決定）**: 1〜5 は同じ読み取りをする。そのあと**送る直前にブランチの先端をもう一度読み直し、H0 から動いていたら送らずに中止して、いつもの「リモートが進んでいる」流れ（比較 → 自動マージかダイアログ）に回す**。動いていなければ、最後の 3 リクエストを Commits API 1 回に置き換える。**`force` も `start_sha` も使わない**（kako-jun 決定 2026-12-11・#387）。
 
@@ -105,7 +105,7 @@ POST /projects/:id/repository/commits
 
 **なぜ force を使わないか**: GitHub も #387 で ref の更新から `force` を外し、非 fast-forward（同時 Push で負けた側）は 422 で拒否 → 取得し直して再マージする形にした。「後着が勝つ」だと、先着の端末の編集がリモートからも手元からも黙って消えるため（#237 の決定を覆した）。GitLab も同じ判断にそろえる。実機プローブでも、(1) **保護ブランチでは `start_sha`＋`force: true` が 400 で拒否される**（C1。GitLab.com は既定ブランチを自動で保護するので、force を使うと 2 回目以降の Push が全部失敗する）、(2) **`start_sha` なしの通常のコミット同士は、真に同時に送ると片方が 400**（C14。ブランチの更新が比較して入れ替える方式で守られている）と分かっている。
 
-- できあがるコミット: 親は送信時点のブランチ先端。直前の読み直しで先端が H0 だと確かめているので、通常は H0。tree は「H0 の tree に差分を当てたもの」＝ GitHub が丸ごと送る目標の tree と同じ（下の差分の規則で保証する）。
+- できあがるコミット: 親は送信時点のブランチ先端。直前の読み直しで先端が H0 だと確かめているので、通常は H0。tree は「H0 の tree に差分を当てたもの」＝ GitHub の目標の tree と同じ（下の差分の規則で保証する。GitHub も #426 から H0 の tree に `base_tree` で差分を当てて作る）。
 - **読み直しから送信までの間に他端末が進めた場合**: 通常のコミットは**現在の先端の上に actions を当てる**ので、`update` は新しい先端に当たる（同じパスなら後勝ちで、他端末の編集を上書きしうる）。`create` が既に存在するパスに当たると 400（C4）。真に同時なら片方が 400（C14）。この窓は 1 往復分で、GitHub の fast-forward のような完全な保護ではない。**応答のコミットの `parent_ids` が H0 でなければ、成功扱いにせず `lastKnownCommitSha` を H0 のまま据え置き**、次の stale 判定が先端（他端末のコミットの上に積んだ自分のコミット）を検出して比較・マージに回す。**ただし失われないのは別パスの場合だけ**（先着は先端に残り、次の stale 判定で取り込まれる）。**同一パスは B の `update` が A の内容を置き換え**、`parent_ids` で `lastKnownCommitSha` を据え置いても取り戻せない（1 往復分の窓で上書きしうる）。窓を閉じる候補は、Commits API の `update`/`delete` に `last_commit_id`（ファイルの最終コミットの照合）を付ける案（C22 として付録 A に追加。実機では未検証）。**PR 9（#381）で、`.agasteer/notes/metadata.json` の `update`・`delete` にだけ付ける形で実装した**（Push は毎回 metadata.json の pushCount を書き換えるので、窓の間に他端末が Push していれば照合で拒否される。全ファイルに付けるとファイルの数だけリクエストが増える。照合値は不変の `ref=H0` で読むので、検算の直後・読み直しの前に取り、読み直しから送信までの間には他のリクエストを挟まない。§4.9）。**これで Agasteer 同士の同時 Push には窓を閉じた。metadata.json に触れない他のコミット（GitLab の Web の編集・Web IDE・他のツール）には 1 往復分の窓が残る**: その間に着地したコミットが同じパスを書き換えていれば、こちらの `update`・`delete` がそれを置き換える。そのコミットがファイルをディレクトリにしたパスへのこちらの `create` は、下のファイルを黙って消す（C4）。どちらも親は H0 でないので成功扱いにはしないが、先端はもう自分の内容なので、次の比較でも取り戻せない（既知の限界。`push-gitlab.test.ts` が今の挙動を固定している）。
 - 読み直しで先端が動いていたとき: ref を動かしていないので何も壊れない。GitHub の 422（競合）と同じく、取得し直して stale と同じ流れに乗せる（再試行の上限は `MERGE_MAX_AUTO_ATTEMPTS`）。**GitHub と GitLab で、同時 Push で負けた側の体感（自動マージのトースト、マージ不能なら 3 択ダイアログ）は同じ**。差は、GitLab は metadata.json に触れない他のコミット（Web の編集など）に対して窓が 1 往復分残ることだけ（Agasteer 同士の同時 Push には閉じた）。
 

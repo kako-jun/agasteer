@@ -341,49 +341,8 @@
             "content-type": "application/json"
           },
           "body": {
+            "base_tree": "7635bcd3235995f6f4c418959780fea18f7ea94b",
             "tree": [
-              {
-                "path": ".agasteer/notes/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Work/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Home/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Home/c.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "ae9304576a6ec3419b231b2b9c8e33a06f97f9fb"
-              },
-              {
-                "path": ".agasteer/notes/Work/a.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "da0f8ed91a8f2f0f067b3bdf26265d5ca48cf82c"
-              },
-              {
-                "path": ".agasteer/notes/Work/b.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061"
-              },
-              {
-                "path": ".agasteer/notes/Work/x.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "9e35a1c81996422d0d7950fd2a1f8af69b3e349a"
-              },
               {
                 "path": ".agasteer/notes/metadata.json",
                 "mode": "100644",
@@ -704,49 +663,8 @@
             "content-type": "application/json"
           },
           "body": {
+            "base_tree": "aa01c66f93e152669d305a46ef2d86257b6746b9",
             "tree": [
-              {
-                "path": ".agasteer/notes/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Work/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Home/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Home/c.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "ae9304576a6ec3419b231b2b9c8e33a06f97f9fb"
-              },
-              {
-                "path": ".agasteer/notes/Work/x.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "9e35a1c81996422d0d7950fd2a1f8af69b3e349a"
-              },
-              {
-                "path": ".agasteer/notes/Work/a.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "da0f8ed91a8f2f0f067b3bdf26265d5ca48cf82c"
-              },
-              {
-                "path": ".agasteer/notes/Work/b.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061"
-              },
               {
                 "path": ".agasteer/notes/metadata.json",
                 "mode": "100644",

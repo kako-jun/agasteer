@@ -5,6 +5,8 @@
  * 同じ URL・同じ順・同じヘッダ・同じ本文・同じタイムアウトで通信する（通信ゴールデンで確認）。
  * 変えたのは、応答の読み取り（`object.sha`・`tree.sha`・`truncated`・レート制限ヘッダ）を
  * ここに閉じて、上の層へ正規化した形で返すことだけ。
+ * その後の変更: `POST /git/trees` の本文を「全エントリ・`base_tree` なし」から「`base_tree` ＋差分」にした（#426。
+ * できる tree は同じ。`commitTree` の説明）。
  *
  * - 空 tree の SHA と、ref 更新の 422 の扱い（#396・#422）は、GitHub の仕様なのでここに残す
  * - E コード・i18n キーは決めない（上の層が段階と失敗の種類から選ぶ）
@@ -20,6 +22,7 @@ import {
 } from '../hosting'
 import { parseRateLimitResponse } from '../github/rate-limit'
 import { postTreeWithRetry } from '../github/create-tree'
+import { planTreeDiff } from '../github/tree-diff'
 import { getSyncBranch } from '../github/sync-target'
 import { decodeBase64ToBytes, decodeBase64ToString } from '../github/encoding'
 import { GithubMedia } from './github-media'
@@ -84,6 +87,16 @@ export class GithubRemote implements SyncRemote {
    * 続く Push の `readTree` が、コミットを読み直さずに tree を読む（従来の通信の順序のまま）
    */
   private readonly initTreeShas = new Map<string, string>()
+  /**
+   * Push の `readTree` で読んだ tree（コミット SHA → その tree の SHA と、同じ読み取りで得た全エントリ）。
+   * 続く `commitTree` が、そのコミットを親にするときの `base_tree` と、差分の基準に使う（#426）。
+   * SHA と一覧を同じ読み取りから一緒に持つので、`base_tree` と食い違う一覧で差分を作れない
+   * （呼び出し側の `plan.baseEntries` は使わない）。無ければ従来の全エントリで送る
+   */
+  private readonly pushBaseTrees = new Map<
+    string,
+    { treeSha: string; entries: RemoteTreeEntry[] }
+  >()
   /** メディアの操作（#383。同じリクエストの組み立てを使う。手順は `github-media.ts`） */
   readonly media: GithubMedia
 
@@ -136,14 +149,16 @@ export class GithubRemote implements SyncRemote {
     // GitHub は目的ごとに手順が違う（通信の順序を変えないため）。
     // pull: コミット SHA で tree を直接読む。push: コミット → tree（空 tree は読まない）。compare: コミット → tree（空 tree も読む）
     const { purpose, ...extras } = options
-    return purpose === 'pull'
-      ? this.readTreeDirect(commitSha, extras)
-      : this.readTreeViaCommit(
-          commitSha,
-          extras,
-          purpose === 'push' ? 'skip' : 'read',
-          purpose === 'push' ? this.initTreeShas.get(commitSha) : undefined
-        )
+    if (purpose === 'pull') return this.readTreeDirect(commitSha, extras)
+    if (purpose !== 'push') return this.readTreeViaCommit(commitSha, extras, 'read')
+    // Push: 読んだ tree の SHA と一覧を、続く commitTree の base_tree のために覚える（#426。通信は変えない）
+    return this.readTreeViaCommit(
+      commitSha,
+      extras,
+      'skip',
+      this.initTreeShas.get(commitSha),
+      (treeSha, entries) => this.pushBaseTrees.set(commitSha, { treeSha, entries })
+    )
   }
 
   /** コミット SHA で tree を直接読む（Pull）。404/409 のときだけ、コミットの tree が空 tree か確かめる */
@@ -186,7 +201,8 @@ export class GithubRemote implements SyncRemote {
     commitSha: string,
     extras: RemoteRequestOptions,
     emptyTree: 'skip' | 'read',
-    knownTreeSha?: string
+    knownTreeSha?: string,
+    onTreeRead?: (treeSha: string, entries: RemoteTreeEntry[]) => void
   ): Promise<ReadTreeResult> {
     let treeSha = knownTreeSha
     if (!treeSha) {
@@ -210,7 +226,9 @@ export class GithubRemote implements SyncRemote {
 
     const treeReq = this.provider.getTree(this.repo, treeSha, { recursive: true }, this.ext(extras))
     const treeRes = await fetch(treeReq.url, treeReq.init)
-    return this.parseTree(treeRes)
+    const result = await this.parseTree(treeRes)
+    if (result.kind === 'ready' && result.entries) onTreeRead?.(treeSha, result.entries)
+    return result
   }
 
   private async parseTree(treeRes: Response): Promise<ReadTreeResult> {
@@ -314,13 +332,27 @@ export class GithubRemote implements SyncRemote {
   async commitTree(plan: CommitTreePlan): Promise<CommitTreeResult> {
     const { branch, baseCommitSha, entries, startedAt, onStage } = plan
 
-    // 新しい tree を作る（base_tree なし、全ファイルを明示的に指定）。
-    // 422 は同じ内容で 1 回だけ送り直す（#326）
+    // 新しい tree を作る。`entries` はできあがる tree の全エントリ（目標）。
+    // このインスタンスの Push の readTree で親コミットの tree を読めていれば、その同じ読み取りの tree SHA を `base_tree` に、
+    // 同じ読み取りの一覧を基準にして、差分（変わった・増えた項目と、消すパスの `sha: null`）で送る。
+    // 結果の tree は、目標を `base_tree` なしで送った場合と同じ（#426。差分の作り方と、全エントリに戻る条件は tree-diff.ts）。
+    // 422 は 1 回だけ送り直す（#326）。差分の本文が 422 なら、送り直しは全エントリの本文にする
+    // （未知の理由で差分が拒否されても、旧方式と同じ結果にする。#426）
     onStage?.('upload')
-    const treeRes = await postTreeWithRetry(
-      this.provider.createTree(this.repo, JSON.stringify({ tree: entries })),
-      startedAt
-    )
+    const base = baseCommitSha ? this.pushBaseTrees.get(baseCommitSha) : undefined
+    const diff = base ? planTreeDiff(base.entries, entries) : null
+    const fullBody = JSON.stringify({ tree: entries })
+    const treeRes =
+      base && diff?.kind === 'diff'
+        ? await postTreeWithRetry(
+            this.provider.createTree(
+              this.repo,
+              JSON.stringify({ base_tree: base.treeSha, tree: diff.items })
+            ),
+            startedAt,
+            this.provider.createTree(this.repo, fullBody)
+          )
+        : await postTreeWithRetry(this.provider.createTree(this.repo, fullBody), startedAt)
     if (!treeRes.ok) {
       return { kind: 'failed', stage: 'tree', failure: httpFailure(treeRes) }
     }

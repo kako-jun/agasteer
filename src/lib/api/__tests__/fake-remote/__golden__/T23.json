@@ -319,42 +319,13 @@
             "content-type": "application/json"
           },
           "body": {
+            "base_tree": "43a5973875e5f17b6e69313c3a9003b26c05aa41",
             "tree": [
-              {
-                "path": ".agasteer/notes/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Work/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Home/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Home/c.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "fd585bc75e57c45dc4fea268458bf86c67e6d070"
-              },
               {
                 "path": ".agasteer/notes/Work/a.md",
                 "mode": "100644",
                 "type": "blob",
                 "content": "a1\nA2\na3\n"
-              },
-              {
-                "path": ".agasteer/notes/Work/b.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "5b27bfa54130684f97c34bc415eee34d8ec3a448"
               },
               {
                 "path": ".agasteer/notes/Home/d.md",
@@ -722,25 +693,8 @@
             "content-type": "application/json"
           },
           "body": {
+            "base_tree": "e1ed2d5164cf5895a5d4de784664698bf6ceb9cf",
             "tree": [
-              {
-                "path": ".agasteer/notes/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Work/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
-              {
-                "path": ".agasteer/notes/Home/.gitkeep",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-              },
               {
                 "path": ".agasteer/notes/Home/c.md",
                 "mode": "100644",
@@ -748,22 +702,10 @@
                 "content": "c1\nC2\nc3\n"
               },
               {
-                "path": ".agasteer/notes/Work/a.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "153f9eb34426dcc5e912049a802c9d4939438878"
-              },
-              {
                 "path": ".agasteer/notes/Work/b.md",
                 "mode": "100644",
                 "type": "blob",
                 "content": "b1\nB2\nb3\n"
-              },
-              {
-                "path": ".agasteer/notes/Home/d.md",
-                "mode": "100644",
-                "type": "blob",
-                "sha": "c5a5517f7a41fc7261d79aa887eef46e12957278"
               },
               {
                 "path": ".agasteer/notes/metadata.json",
