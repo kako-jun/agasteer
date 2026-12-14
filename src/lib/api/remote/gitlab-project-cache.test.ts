@@ -113,27 +113,80 @@ describe('GitLab プロジェクト情報の短期キャッシュ（#423）', ()
     expect(projectCalls(fn)).toBe(3)
   })
 
-  it('キャッシュしたデフォルトブランチが 404 → 破棄して読み直し、次の同期は新しいブランチで成功する', async () => {
+  const branchCalls = (fn: ReturnType<typeof vi.fn>) =>
+    fn.mock.calls.filter((c) => /\/repository\/branches\//.test(String(c[0]))).length
+
+  it('キャッシュした旧デフォルトブランチが 404 → 読み直し、新しい名前で 1 回だけ試し直して同じ回で成功する', async () => {
     const env: Env = { defaultBranch: 'master', empty: false, branches: new Set(['master']) }
     const fn = stubFetch(env)
     await remote().getRepoInfo()
     // デフォルトブランチ名が master → main に変わった
     env.defaultBranch = 'main'
     env.branches = new Set(['main'])
-    const cachedInfo = await remote().getRepoInfo()
-    expect(cachedInfo).toMatchObject({ branch: 'master' })
+    fn.mockClear()
+    const r = remote()
+    const info = await r.getRepoInfo()
+    expect(info).toMatchObject({ branch: 'master' })
+    expect(await r.getHead('master')).toEqual({ kind: 'ok', commitSha: H0 })
+    // project 1（読み直し）＋ブランチ 2（旧名の 404・新名の成功）
     expect(projectCalls(fn)).toBe(1)
-    // 古い名前の読み取りは 404 → プロジェクトを読み直す（通信が 1 回増える）。この回は失敗（キャッシュ無しと同じ）
-    expect(await remote().getHead('master')).toEqual({
+    expect(branchCalls(fn)).toBe(2)
+    // 同じ窓口の以降の操作（Push の読み直し・確認）は新しい名前を使う
+    fn.mockClear()
+    expect(await r.getHead('master')).toEqual({ kind: 'ok', commitSha: H0 })
+    expect(branchCalls(fn)).toBe(1)
+    expect(String(fn.mock.calls[0][0])).toMatch(/branches\/main$/)
+    // 次の入口はキャッシュ（新しい名前）で通る
+    expect(await remote().getRepoInfo()).toMatchObject({ branch: 'main' })
+    expect(projectCalls(fn)).toBe(0)
+  })
+
+  it('読み直しても同じ名前で 404 のときは、試し直さず従来どおり失敗（追加の通信は project 1 回だけ）', async () => {
+    const env: Env = { defaultBranch: 'main', empty: false, branches: new Set(['main']) }
+    const fn = stubFetch(env)
+    await remote().getRepoInfo()
+    env.branches = new Set() // main が消えた（権限不足など）。デフォルトの名前は変わらない
+    fn.mockClear()
+    const r = remote()
+    await r.getRepoInfo()
+    expect(await r.getHead('main')).toEqual({
       kind: 'failed',
       failure: { kind: 'http', httpStatus: 404 },
     })
-    expect(projectCalls(fn)).toBe(2)
-    // 次の同期は新しい名前で成功する
-    const info = await remote().getRepoInfo()
-    expect(info).toMatchObject({ kind: 'ok', branch: 'main', isEmpty: false })
-    expect(await remote().getHead('main')).toEqual({ kind: 'ok', commitSha: H0 })
-    expect(projectCalls(fn)).toBe(2)
+    expect(projectCalls(fn)).toBe(1)
+    expect(branchCalls(fn)).toBe(1)
+  })
+
+  it('試し直しも 404 なら、そこで止まる（通信は 1 回の追加だけ）', async () => {
+    const env: Env = { defaultBranch: 'master', empty: false, branches: new Set(['master']) }
+    const fn = stubFetch(env)
+    await remote().getRepoInfo()
+    env.defaultBranch = 'main'
+    env.branches = new Set() // 新しい名前も読めない
+    fn.mockClear()
+    const r = remote()
+    await r.getRepoInfo()
+    expect(await r.getHead('master')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+    expect(projectCalls(fn)).toBe(1)
+    expect(branchCalls(fn)).toBe(2)
+  })
+
+  it('キャッシュを使っていない窓口（毎回読み直す経路）は、404 で二重に試し直さない', async () => {
+    const env: Env = { defaultBranch: 'main', empty: false, branches: new Set() }
+    const fn = stubFetch(env)
+    const r = remote()
+    await r.getRepoInfo() // 読み直し（キャッシュは使っていない）
+    fn.mockClear()
+    // 別の名前を渡されて 404。this.project は新しい読み込みで、デフォルトは main だが試し直さない
+    expect(await r.getHead('other')).toEqual({
+      kind: 'failed',
+      failure: { kind: 'http', httpStatus: 404 },
+    })
+    expect(projectCalls(fn)).toBe(0)
+    expect(branchCalls(fn)).toBe(1)
   })
 
   it('キャッシュしたブランチが 404 で、実は空だった → 読み直して empty を返す', async () => {

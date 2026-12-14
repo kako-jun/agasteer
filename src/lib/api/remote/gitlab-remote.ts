@@ -86,6 +86,13 @@ export class GitLabRemote implements SyncRemote {
   /** 本文の取得の 429 の待ち（この窓口＝1 回の Pull・1 つのスナップショットにつき 1 回まで。#382） */
   private readonly bodyRetry: RateLimitRetry
   private readonly now: () => number
+  /**
+   * 入口をまたぐキャッシュ（`getRepoInfo` が通信せずに返したデフォルトブランチ名）を使ったか。
+   * 使ったときだけ、ブランチ 404 でデフォルトブランチ名の変更を疑い、読み直した新しい名前で 1 回だけ試し直す（#423）
+   */
+  private usedProjectCache = false
+  /** 試し直しで成功した「古い名前 → 新しい名前」。同じ窓口の以降の操作（Push の commitTree など）は新しい名前を使う */
+  private readonly branchAlias = new Map<string, string>()
   /** メディアの操作（#383。同じプロジェクトの namespace の `{project}-media`。手順は `gitlab-media.ts`） */
   readonly media: MediaRemote
 
@@ -148,6 +155,7 @@ export class GitLabRemote implements SyncRemote {
     // 期限内のキャッシュ（空でないと確かめ済み）があれば通信しない。古ければ getHead の 404 で読み直す
     const cached = getCachedDefaultBranch(this.cacheKey, this.now())
     if (cached !== undefined) {
+      this.usedProjectCache = true
       return { kind: 'ok', branch: getSyncBranch(cached), isEmpty: false }
     }
     const result = await this.loadProject(options)
@@ -159,7 +167,12 @@ export class GitLabRemote implements SyncRemote {
     }
   }
 
-  async getHead(branch: string, options?: RemoteRequestOptions): Promise<HeadResult> {
+  private resolveBranch(branch: string): string {
+    return this.branchAlias.get(branch) ?? branch
+  }
+
+  async getHead(requested: string, options?: RemoteRequestOptions): Promise<HeadResult> {
+    const branch = this.resolveBranch(requested)
     const res = await this.get(
       `${this.projectUrl}/repository/branches/${encodeURIComponent(branch)}`,
       options
@@ -177,6 +190,16 @@ export class GitLabRemote implements SyncRemote {
           : await this.loadProject(options)
       if (project.kind === 'failed') return project
       if (project.info.isEmpty) return { kind: 'empty' }
+      // キャッシュした名前で 404 になり、読み直したら別のデフォルトブランチだった（名前の変更）: 新しい名前で
+      // 1 回だけ試し直す（連続 404 で通信を増やさないよう、試し直しの 404 は失敗のまま。以前はキャッシュが無く
+      // 毎回読み直していたので、名前変更の回も成功していた。キャッシュを使っていない窓口は二重に試さない）
+      const renamed = getSyncBranch(project.info.defaultBranch)
+      if (this.usedProjectCache && renamed !== branch) {
+        this.usedProjectCache = false
+        const retried = await this.getHead(renamed, options)
+        if (retried.kind === 'ok') this.branchAlias.set(requested, renamed)
+        return retried
+      }
       return { kind: 'failed', failure: { kind: 'http', httpStatus: 404 } }
     }
     if (!res.ok) return { kind: 'failed', failure: await gitlabFailure(res) }
@@ -345,7 +368,12 @@ export class GitLabRemote implements SyncRemote {
     if (guarded.kind === 'stop') return guarded.result
     const reread = rereadResult(await this.getHead(branch, { cache: 'no-store' }), baseCommitSha)
     if (reread) return reread
-    const result = await sendCommit(this.client, branch, guarded.value, baseCommitSha)
+    const result = await sendCommit(
+      this.client,
+      this.resolveBranch(branch),
+      guarded.value,
+      baseCommitSha
+    )
     if (result.kind === 'ok') {
       onStage?.('commit')
       onStage?.('finalize')
@@ -355,7 +383,7 @@ export class GitLabRemote implements SyncRemote {
 
   async verifyHead(branch: string): Promise<VerifyHeadResult> {
     const res = await this.get(
-      `${this.projectUrl}/repository/branches/${encodeURIComponent(branch)}`,
+      `${this.projectUrl}/repository/branches/${encodeURIComponent(this.resolveBranch(branch))}`,
       { cache: 'no-store' }
     )
     if (!res.ok) return { httpStatus: res.status, refSha: null }
