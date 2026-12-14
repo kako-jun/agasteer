@@ -6,7 +6,7 @@
  * 変えたのは、応答の読み取り（`object.sha`・`tree.sha`・`truncated`・レート制限ヘッダ）を
  * ここに閉じて、上の層へ正規化した形で返すことだけ。
  *
- * - 空 tree の SHA と、非 fast-forward（422）の判別（#396）は、GitHub の仕様なのでここに残す
+ * - 空 tree の SHA と、ref 更新の 422 の扱い（#396・#422）は、GitHub の仕様なのでここに残す
  * - E コード・i18n キーは決めない（上の層が段階と失敗の種類から選ぶ）
  */
 
@@ -55,16 +55,6 @@ function httpFailure(res: Response): RemoteFailure {
   return rateLimitInfo.isRateLimited
     ? { kind: 'http', httpStatus: res.status, rateLimitInfo }
     : { kind: 'http', httpStatus: res.status }
-}
-
-/** #387: ref 更新の 422 が「Update is not a fast forward」か（本文の message に fast forward を含むか） */
-async function isNotFastForwardBody(res: Response): Promise<boolean> {
-  try {
-    const body = await res.json()
-    return typeof body?.message === 'string' && /fast[\s-]?forward/i.test(body.message)
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -366,9 +356,13 @@ export class GithubRemote implements SyncRemote {
     const refRes = await fetch(refReq.url, refReq.init)
     if (!refRes.ok) {
       const failure = httpFailure(refRes)
-      // #387: 非 fast-forward の 422 は「同時 Push で負けた」競合。本文の文言で判別し、
-      // 判別できなければ（文言が変わった・本文が読めない）従来の一般エラーに倒す（データは消えない）
-      if (refRes.status === 422 && (await isNotFastForwardBody(refRes))) {
+      // #387/#422: ref 更新の 422 は、本文の文言で見分けず、すべて「同時 Push で負けた」候補とする。
+      // 同時に 2 本が届くと本文は `Reference cannot be updated` になり、`Update is not a fast forward` とは
+      // 別の文言で返るため（実機で 6 回中 5 回）、文言の判別では取りこぼす。
+      // 競合でなかった 422 の歯止めは呼び出し側の再試行の上限（MERGE_MAX_AUTO_ATTEMPTS。超えたら一般エラー）。
+      // 先端の取得し直しをここでは挟まない: ref の読みが遅れる間（#316）は、取得し直しても先端が動いていないように
+      // 見えるので、そこで打ち切ると、遅れが解ける再試行での回復（T33）が失われる
+      if (refRes.status === 422) {
         return { kind: 'failed', stage: 'ref', failure, raced: true }
       }
       return { kind: 'failed', stage: 'ref', failure }

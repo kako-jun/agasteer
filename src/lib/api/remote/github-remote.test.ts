@@ -205,31 +205,26 @@ describe('commitTree', () => {
     })
   })
 
-  it('ref の更新が 422 + fast forward でないなら raced', async () => {
-    queue.push(
-      json({ sha: 'T' }),
-      json({ sha: 'C' }),
-      json({ message: 'Update is not a fast forward' }, { status: 422 })
-    )
-    expect(await remote().commitTree(plan)).toEqual({
-      kind: 'failed',
-      stage: 'ref',
-      failure: { kind: 'http', httpStatus: 422 },
-      raced: true,
-    })
-  })
+  it.each(['Update is not a fast forward', 'Reference cannot be updated', 'Something else'])(
+    'ref の更新が 422（%s）なら、本文の文言を問わず raced（#422）',
+    async (message) => {
+      queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({ message }, { status: 422 }))
+      expect(await remote().commitTree(plan)).toEqual({
+        kind: 'failed',
+        stage: 'ref',
+        failure: { kind: 'http', httpStatus: 422 },
+        raced: true,
+      })
+    }
+  )
 
-  it('422 でも別の理由なら raced にしない', async () => {
-    queue.push(
-      json({ sha: 'T' }),
-      json({ sha: 'C' }),
-      json({ message: 'Reference does not exist' }, { status: 422 })
-    )
+  it('ref の更新が 422 以外の失敗なら raced にしない', async () => {
+    queue.push(json({ sha: 'T' }), json({ sha: 'C' }), json({}, { status: 409 }))
     const r = await remote().commitTree(plan)
     expect(r).toEqual({
       kind: 'failed',
       stage: 'ref',
-      failure: { kind: 'http', httpStatus: 422 },
+      failure: { kind: 'http', httpStatus: 409 },
     })
   })
 
@@ -397,13 +392,14 @@ describe('分岐の固定（#377）', () => {
       if (r.kind === 'failed') expect(isRateLimitedFailure(r.failure)).toBe(true)
     })
 
-    it('ref 更新が 422 で本文が JSON でなければ raced を付けない', async () => {
+    it('ref 更新が 422 で本文が JSON でなくても raced（#422）', async () => {
       queue.push(json({ sha: 'T' }), json({ sha: 'C' }), new Response('not json', { status: 422 }))
       const r = await remote().commitTree(plan)
       expect(r).toEqual({
         kind: 'failed',
         stage: 'ref',
         failure: { kind: 'http', httpStatus: 422 },
+        raced: true,
       })
     })
   })

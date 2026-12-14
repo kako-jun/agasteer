@@ -476,15 +476,12 @@ describe('pushAllWithTreeAPI: rate-limit and error branches', () => {
     expect(res.message).toBe('github.commitCreateFailed')
   })
 
-  it('returns branchUpdateFailed E-1016 when PATCH ref fails (not a race)', async () => {
+  it('returns branchUpdateFailed when PATCH ref fails with a non-422 status (not a race)', async () => {
     stageExistingRepo({ treeEntries: [] })
     mock
       .on('POST', '/git/trees', { json: { sha: 'nt' } })
       .on('POST', '/git/commits', { json: { sha: 'nc' } })
-      .on('PATCH', '/git/refs/heads/main', {
-        status: 422,
-        json: { message: 'Reference does not exist' },
-      })
+      .on('PATCH', '/git/refs/heads/main', { status: 409, json: { message: 'Conflict' } })
     const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
     expect(res.errorCode).toBe('E-1016')
     expect(res.message).toBe('github.branchUpdateFailed')
@@ -508,17 +505,18 @@ describe('pushAllWithTreeAPI: rate-limit and error branches', () => {
   })
 
   it.each([
+    ['Reference cannot be updated', { message: 'Reference cannot be updated' }],
     ['an empty body', {}],
     ['other wording', { message: 'Something else' }],
-  ])('falls back to branchUpdateFailed when the 422 has %s (#387)', async (_label, json) => {
+  ])('treats a ref-update 422 with %s as a race candidate (#422)', async (_label, json) => {
     stageExistingRepo({ treeEntries: [] })
     mock
       .on('POST', '/git/trees', { json: { sha: 'nt' } })
       .on('POST', '/git/commits', { json: { sha: 'nc' } })
       .on('PATCH', '/git/refs/heads/main', { status: 422, json })
     const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
-    expect(res.message).toBe('github.branchUpdateFailed')
-    expect(res.raced).toBeUndefined()
+    expect(res.message).toBe('github.pushRaced')
+    expect(res.raced).toBe(true)
   })
 
   it('returns networkError E-1017 when a fetch throws mid-sequence', async () => {
@@ -878,7 +876,7 @@ describe('pushAllWithTreeAPI: 診断ログ連携 (#317)', () => {
     mock
       .on('POST', '/git/trees', { json: { sha: 't' } })
       .on('POST', '/git/commits', { json: { sha: 'c' } })
-      .on('PATCH', '/git/refs/heads/main', { status: 422, json: { message: 'x' } })
+      .on('PATCH', '/git/refs/heads/main', { status: 500, json: { message: 'x' } })
 
     const res = await pushAllWithTreeAPI([leaf], notes, makeSettings())
 

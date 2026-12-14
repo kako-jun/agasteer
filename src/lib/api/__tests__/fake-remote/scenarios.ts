@@ -506,7 +506,7 @@ export const BASE_SCENARIOS: Scenario[] = [
   {
     id: 'T31-other422',
     title:
-      'ref 更新の 422 が競合以外（本文が fast forward でない）: 取り込み直さず、従来どおり E-1016 の失敗（#387）',
+      'ref 更新の 422 が競合以外（本文が fast forward でなく、先端も動かない）: 本文では見分けず競合候補として取得し直すが、再試行の上限で止まり、従来どおり E-1016 の失敗（#387・#422）',
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31-other422', 'F04・T56')
@@ -516,11 +516,11 @@ export const BASE_SCENARIOS: Scenario[] = [
       world.clock.advance(60_000)
       const base = world.remote.headOf()!
       a.edit('a', 'a1\nFROM-A\na3\n')
-      world.remote.failNext('updateRef', 422, 'Reference does not exist')
+      world.remote.failAlways('updateRef', 422, 'Reference does not exist')
       await a.push()
       await rec.mark('ref 更新が 422（Reference does not exist）で失敗する Push')
-      // 再試行しない（PATCH は 1 回）。リモートは動かず、手元は dirty のまま・基準は据え置き
-      expect(world.wire.calls.filter((cl) => cl.method === 'PATCH').length).toBe(1)
+      // 最初の 1 回 + 再試行 3 回 = 4 回で止まる（#422 前は再試行せず 1 回）。リモートは動かず、手元は dirty のまま・基準は据え置き
+      expect(world.wire.calls.filter((cl) => cl.method === 'PATCH').length).toBe(4)
       expect(world.remote.headOf()).toBe(base)
       expect(a.state().isDirty).toBe(true)
       expect(a.state().lastKnownCommitSha).toBe(base)
@@ -530,7 +530,7 @@ export const BASE_SCENARIOS: Scenario[] = [
   {
     id: 'T31-cap',
     title:
-      '422（fast forward）が止まらない場合: 再試行は MERGE_MAX_AUTO_ATTEMPTS 回で止まり、従来の E-1016 の失敗になる（無限ループしない・#387）',
+      '競合の 422（fast forward）が解消しない場合: 再 Push は MERGE_MAX_AUTO_ATTEMPTS 回で止まり、E-1016 の失敗になる（無限ループしない・#387）。競合でない 422 の扱いは T31-other422 が受け持つ',
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T31-cap', 'S06')
@@ -548,6 +548,42 @@ export const BASE_SCENARIOS: Scenario[] = [
       expect(world.remote.headOf()).toBe(base)
       expect(a.state().isDirty).toBe(true)
       expect(a.state().lastKnownCommitSha).toBe(base)
+      return rec.finish([a])
+    },
+  },
+  {
+    id: 'T31-ref-cannot-update',
+    title:
+      '同時に 2 本が届いたときの 422（本文 Reference cannot be updated。Update is not a fast forward 以外の文言）でも、先端が動いていれば競合として取得し直して比較・マージし、再 Push できる（先着の編集が残る・#422）。文言ごとの判定はユニットテスト（it.each の 3 種類の本文）が受け持つ',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T31-ref-cannot-update', 'S06・29・44')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      await a.pull()
+      await rec.mark('A が Pull')
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      // A の ref 更新が届く直前に、他の端末が先に着地する。A の更新は GitHub が本文 `Reference cannot be updated` の 422 で拒否する
+      let landed = false
+      const off = world.remote.onBefore('updateRef', () => {
+        if (landed) return
+        landed = true
+        const otherLeaves = BASE_LEAVES.map((l) =>
+          l.title === 'b' ? { ...l, content: 'b1\nFROM-B\nb3\n' } : l
+        )
+        world.remote.seed([appFiles(BASE_NOTES, otherLeaves, 2)], 'other device')
+      })
+      world.remote.failNext('updateRef', 422, 'Reference cannot be updated')
+      await a.push()
+      off()
+      await rec.mark(
+        'ref 更新が 422（Reference cannot be updated）で拒否される Push（取得し直して再 Push）'
+      )
+      // 1 回目（422）+ 再 Push（成功）。先着（他端末）の編集も A の編集も残る
+      expect(world.wire.calls.filter((cl) => cl.method === 'PATCH').length).toBe(2)
+      expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nFROM-A\na3\n')
+      expect(world.remote.fileText('.agasteer/notes/Work/b.md')).toBe('b1\nFROM-B\nb3\n')
+      expect(a.state().lastKnownCommitSha).toBe(world.remote.headOf())
       return rec.finish([a])
     },
   },
