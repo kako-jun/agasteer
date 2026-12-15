@@ -597,24 +597,13 @@ export async function pushAllWithTreeAPI(
     // アーカイブの metadata.json は、ロード済みのときだけ読む（#426）。
     // 結果は buildPushMetadata と detectChanges が「ロード済み」のときにしか使わないので、
     // 未ロードのときは読んでも捨てるだけ（通信が 1 件増える）。
-    // 2 つの blob は互いの結果を使わないので並列に要求する（home → archive の順に呼び出す）。
-    // どちらも同じ tree 由来の SHA 指定の読みで、不変。
+    // home → archive の順に直列で読む（#433: 並列読み #429 を更新前の動きに戻した）。
     const archiveMetadataJsonSha = isArchiveLoaded
       ? existingArchiveFiles.get(ARCHIVE_METADATA_PATH)
       : undefined
-    const homeBlobPromise = metadataJsonSha
-      ? remote.readBlob(metadataJsonSha, pushExtras)
-      : undefined
-    // home の失敗で先に return しても、archive 側の reject が unhandled rejection にならないよう、
-    // 失敗は握りつぶした Promise にする（現行も archive の読み失敗は無視していた）
-    const archiveBlobPromise = archiveMetadataJsonSha
-      ? remote.readBlob(archiveMetadataJsonSha, pushExtras).catch(() => undefined)
-      : undefined
-    if (homeBlobPromise) {
-      // home 側の reject は、現行どおり await で呼び出し元へ伝わる。
-      // archive の読みが先に終わっても home の判定が先（エラーの優先順位は変えない）
+    if (metadataJsonSha) {
       // metadata.jsonが既存treeに存在する → Blob APIで取得（同一commitから読み取り）
-      const metadataBlob = await homeBlobPromise
+      const metadataBlob = await remote.readBlob(metadataJsonSha, pushExtras)
       if (metadataBlob.kind === 'failed' && metadataBlob.failure.kind === 'http') {
         return metadataFetchFailure(metadataBlob.failure)
       }
@@ -645,10 +634,10 @@ export async function pushAllWithTreeAPI(
     // metadata.jsonがtreeにない場合 = 初回Push → currentPushCount=0のまま（正常）
 
     // アーカイブのmetadata.jsonを取得（同一commitのtreeからBlob APIで読み取り）
-    if (archiveBlobPromise) {
+    if (archiveMetadataJsonSha) {
       try {
-        const archiveBlob = await archiveBlobPromise
-        if (archiveBlob && archiveBlob.kind === 'ok') {
+        const archiveBlob = await remote.readBlob(archiveMetadataJsonSha, pushExtras)
+        if (archiveBlob.kind === 'ok') {
           const decoded = new TextDecoder().decode(archiveBlob.bytes)
           existingArchiveMetadata = JSON.parse(decoded)
         }

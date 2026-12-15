@@ -85,13 +85,13 @@ Push時は`.agasteer/notes/`と`.agasteer/archive/`の両方を処理します�
 2. 現在のブランチのHEADを取得
 3. 現在のコミットからTreeのSHAを取得
 4. 既存ツリーを取得（`.agasteer/`以外のファイルと必要に応じて`archive/`のSHAを記録。取得できなければ中止。[後述](#push中の読み取り失敗)）
-5. 既存ツリーからmetadata.jsonのblob SHAを取得し、Blob APIで読み取り（pushCount等）。**アーカイブがロード済みのときだけ**、`.agasteer/archive/metadata.json` も読み、2 件を並列に要求する（#426。下の注）
+5. 既存ツリーからmetadata.jsonのblob SHAを取得し、Blob APIで読み取り（pushCount等）。**アーカイブがロード済みのときだけ**、`.agasteer/archive/metadata.json` も読み、2 件を home → archive の順に直列で要求する（#426・#433。下の注）
 6. 新しいTreeを構築（できあがる tree の全エントリを目標として組み立てる）
 7. 新しいTreeを作成（親コミットの tree を `base_tree` にして差分だけを送る。後述の「`base_tree` ＋差分で tree を作る」。422 は同じ内容で1回だけ再試行。[後述](#tree-作成の-422-再試行)）
 8. 新しいコミットを作成
 9. ブランチのリファレンスを更新（fast-forward のみ。`force` は送らない。ref 更新の 422 は本文を問わず「同時 Push の競合」候補として再マージ。[後述](#ブランチ更新fast-forward-のみ387)）
 
-> **注（処理フロー 5 の読みの削減。コード上の「段階 4」。#426）**: `archive/metadata.json` の内容は、アーカイブ側の変更の有無の判定（`detectChanges`）と archive 用 metadata の構築（`buildPushMetadata`）にしか使わず、どちらもアーカイブがロード済みのときだけ働く。未ロードのときは読んでも捨てるだけなので、blob を読まない（結果は変わらず、通信が 1 件減る）。ロード済みのとき、home と archive の blob は互いの結果を使わず、tree の SHA 指定の読み（不変）なので並列にする。要求は home → archive の順に出す（通信の記録の順序は変わらない）。エラーの優先順位は従来どおり home を先に判定し、archive の読みは失敗しても握りつぶす（home が先に失敗して返るときも、archive 側の reject が unhandled にならないよう握りつぶした Promise にしてある）。書き込み系（tree・commit・ref）は直列のまま。
+> **注（処理フロー 5 の読みの削減。コード上の「段階 4」。#426）**: `archive/metadata.json` の内容は、アーカイブ側の変更の有無の判定（`detectChanges`）と archive 用 metadata の構築（`buildPushMetadata`）にしか使わず、どちらもアーカイブがロード済みのときだけ働く。未ロードのときは読んでも捨てるだけなので、blob を読まない（結果は変わらず、通信が 1 件減る）。ロード済みのとき、#426 では home と archive の blob を並列に要求していたが、**#433 で直列（home の応答を待ってから archive）に戻した**。理由: Push が「4」で止まる不具合で、更新後にステージ4へ入った通信の変更はこの並列読みだけだった（`base_tree` は commitTree＝ステージ3以降）。**原因として確定したわけではなく、更新前（d3a8bc8）の動きに戻す実験的対処**。代償は 1 往復ぶんの遅さ。home が無応答のときは archive の読みは始まらない（同時詰まりが無い）。エラーの優先順位は home を先に判定し、archive の読みは失敗しても握りつぶす。書き込み系（tree・commit・ref）は直列のまま。
 
 ### Push中の読み取り失敗
 

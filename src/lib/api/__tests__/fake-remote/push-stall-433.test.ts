@@ -10,7 +10,7 @@
  * | 表の行 | 場面 | 期待 |
  * |---|---|---|
  * | P1 | ステージ4（tree の読み）で詰まる → 30 秒でタイムアウト | 失敗を 1 回だけ知らせ、ロックを解く。詰まった Push はその場で打ち切られ（以後の通信なし）、飛行中フラグは残らない。診断に段階 4 が残る |
- * | P1 | ステージ4（archive の metadata.json の並列読み）で詰まる | 同上（並列読みの片方の詰まりでも打ち切られ、unhandled rejection を出さない） |
+ * | P1 | ステージ4（home の metadata.json の読み）で詰まる。archive も読む構成 | 同上（直列読みなので、home が詰まっている間は archive の読みは始まらない） |
  * | P2 | 詰まった Push のあとで再 Push → 詰まっていた読みが遅れて返る（新 Push の ref 更新より前） | 古い Push は続きを書かない（コミットは新 Push の 1 つだけ、422 なし）。新 Push のトーストは消えず、5 から出直さない |
  * | P3 | 詰まった Push（ref 更新の前）のまま、別の端末が Push → 手元で編集して Push | 別端末の変更が消えない（飛行中フラグの救済で他端末の先端を自分のものと誤認しない） |
  * | P4 | 同時 Push で負けた（422）直後、ref の読みが遅れて古い先端を返す | 負けた親の上に作り直さない（再実行は 1 回）。赤いエラーにならず、両方の変更が残る |
@@ -154,7 +154,7 @@ describe('#433 ステージ4の詰まりとタイムアウト（P1）', () => {
   )
 
   it(
-    'P1: archive の metadata.json の並列読みで詰まる → 打ち切られ、再 Push は通る',
+    'P1: home の metadata.json の読みで詰まる → archive の読みは始まらず（直列）、打ち切られ、再 Push は通る',
     async () => {
       seedBase(world)
       const a = await Device.create(world, 'A', TOKENS.A, REPO)
@@ -165,17 +165,21 @@ describe('#433 ステージ4の詰まりとタイムアウト（P1）', () => {
       expect(a.state().isDirty).toBe(false)
       world.clock.advance(60_000)
       a.edit('a', 'a1\nA2\na3\n')
-      // home・archive の 2 件の blob 読み（並列）を両方止め、home だけ返す（archive が詰まる）
+      // home の blob 読み（直列の 1 件目）を止める。止まっている間、archive の読みは始まらない
       const unhandled: unknown[] = []
       const onUnhandled = (e: unknown) => unhandled.push(e)
       process.on('unhandledRejection', onUnhandled)
-      const stall = world.remote.stallNext('getBlob', 2)
+      const stall = world.remote.stallNext('getBlob', 1)
+      const blobGets = () => a.calls.filter((c) => /\/git\/blobs\/[0-9a-f]+$/.test(c.url)).length
+      const blobsBefore = blobGets()
       const writesBefore = writes(a)
       fakeTimeoutTimers()
       uiRecorder.resetPushTrace()
       const p = a.pushStart()
-      await stall.arrived(2)
-      stall.releaseNext() // home だけ返す
+      await stall.arrived(1)
+      await settle(30)
+      // home が無応答のあいだ、archive の blob 読みは出ていない（並列の同時詰まりが無い）
+      expect(blobGets() - blobsBefore).toBe(1)
       await timeOut(p)
       restoreTimeoutTimers()
       expect(uiRecorder.pushTrace().filter((t) => t.startsWith('complete'))).toEqual([
