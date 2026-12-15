@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 /**
- * Push の段階 4（`metadata.json` の blob 読み）の削減（#426 A・B）。
+ * Push の段階 4（`metadata.json` の blob 読み）の削減（#426 A・B）と、直列への差し戻し（#433）。
  *
  * テスト観点:
  * | 観点 | 状態 | 期待 |
  * |---|---|---|
  * | A | アーカイブ未ロード・リモートに archive/metadata.json あり | archive の blob を読まない（blob 読みは home の 1 件）。tree・コミットは変わらない |
  * | A | アーカイブ未ロード・リモートに archive が無い | blob 読みは home の 1 件。成功 |
- * | B | ロード済み | blob 読みは 2 件で、通信の記録は home → archive の順 |
- * | B | ロード済み・home の読みが失敗 | home のエラー（E-1009）が返る。unhandled rejection が出ない |
+ * | B | ロード済み | blob 読みは 2 件で、直列（home の応答のあとに archive の要求）。#433 で並列から戻した |
+ * | B | ロード済み・home の読みが失敗 | home のエラー（E-1009）が返る。archive は読まれない。unhandled rejection が出ない |
  * | B | ロード済み・archive の読みが失敗 | 握りつぶされ、Push は成功する |
  * | B | ロード済み・両方成功 | Push が成功し、archive の変更が検出される |
  */
@@ -84,7 +84,7 @@ describe('Push の archive/metadata.json の読み（#426）', () => {
     expect(blobCalls(env)).toHaveLength(1)
   })
 
-  it('B: ロード済みなら 2 件読み、通信の記録は home → archive の順', async () => {
+  it('B: ロード済みなら 2 件を直列に読む（home の応答が返るまで archive を要求しない）', async () => {
     const env = await prepared()
     const files = env.fake.files()
     const homeSha = files.get('.agasteer/notes/metadata.json')!.sha
@@ -101,6 +101,24 @@ describe('Push の archive/metadata.json の読み（#426）', () => {
     expect(env.calls.indexOf(blobs[0])).toBeLessThan(env.calls.indexOf(blobs[1]))
   })
 
+  it('B: home の blob が無応答のあいだ、archive の blob は要求されない（同時詰まりが無い）', async () => {
+    const env = await prepared()
+    const archiveSha = env.fake.files().get('.agasteer/archive/metadata.json')!.sha
+    const stall = env.fake.stallNext('getBlob', 1)
+    const p = push(env, {
+      ...editedHome,
+      isArchiveLoaded: true,
+      archiveNotes: archived.archiveNotes,
+      archiveLeaves: archived.archiveLeaves,
+    })
+    await stall.arrived(1)
+    await new Promise((res) => setTimeout(res, 30))
+    expect(blobCalls(env).some((c) => c.url.endsWith(archiveSha))).toBe(false)
+    stall.releaseAll()
+    expect((await p).success).toBe(true)
+    expect(blobCalls(env)).toHaveLength(2)
+  })
+
   it('B: home の読みが失敗 → E-1009。archive 側で unhandled rejection が出ない', async () => {
     const env = await prepared()
     const unhandled: unknown[] = []
@@ -108,7 +126,7 @@ describe('Push の archive/metadata.json の読み（#426）', () => {
     process.on('unhandledRejection', onUnhandled)
     try {
       env.fake.failNext('getBlob', 500) // 最初の getBlob ＝ home
-      env.fake.dropResponse('getBlob', 'reject') // archive は通信エラー（reject する経路）
+      env.fake.dropResponse('getBlob', 'reject') // 直列なので archive は読まれない
       const r = await push(env, {
         ...editedHome,
         isArchiveLoaded: true,
@@ -116,6 +134,7 @@ describe('Push の archive/metadata.json の読み（#426）', () => {
         archiveLeaves: archived.archiveLeaves,
       })
       expect(r).toMatchObject({ success: false, errorCode: 'E-1009' })
+      expect(blobCalls(env)).toHaveLength(1)
       await new Promise((res) => setTimeout(res, 20))
       expect(unhandled).toEqual([])
     } finally {

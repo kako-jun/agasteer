@@ -367,7 +367,7 @@ stores/dirty-tracking.tsにモジュールレベルの変数として、Home用�
 ### 最短 15 秒のときの Push の重なりと通信量（#346）
 
 - **UI ロックを持つ Push が同時に 2 本走ることはない**: 自動 Push は `isPushing` / `isPushingBackground` の間は発火しない。このロックは Push 本体の `PUSH_TIMEOUT_MS`（30秒）まで続く。タイマーは発火時に先にリセットされる（`resetAutoPushTimer`）ので、次の発火は早くてもその 15 秒後。
-- **タイムアウト直後**: 30 秒のタイムアウトで UI ロックが外れると、最短 15 秒設定では次の自動 Push がほぼ直後に発火しうる（既定42秒より約12秒早い）。このとき前回の Push（orphan）が裏でまだ続いている可能性があるが、既存の保護で破綻しない。`src/lib/actions/git.test.ts` の「孤立した前回 Push が残ったまま次の自動 Push が来る」で縛っている。
+- **タイムアウト直後**: 30 秒のタイムアウトで UI ロックが外れると、最短 15 秒設定では次の自動 Push がほぼ直後に発火しうる（既定42秒より約12秒早い）。このとき前回の Push（orphan）が裏でまだ続いている可能性があるが（着地の手順に入ったあとのタイムアウトだけ。入る前なら #433 で打ち切られ、続きを書かない）、既存の保護で破綻しない。`src/lib/actions/git.test.ts` の「孤立した前回 Push が残ったまま次の自動 Push が来る」で縛っている。
   - orphan がリモートに届いていた場合: 次の Push の preflight の stale 判定で `pushInFlightAt` が期限内なので `tryRescueStalePush` が SHA だけ揃えて救済し、確認ダイアログなしで進む
   - orphan が届いていない場合: 通常どおり進む
   - 遅れて届いた orphan の結果は、`pushInFlightAt` のスロットが別の値なら盲目的に SHA を追従せず、実リモート HEAD を確認して orphan のコミットと確認できたときだけ揃える（SHA の逆流を防ぐ）

@@ -397,6 +397,12 @@ export class Device {
     return this.mods.stores
   }
 
+  /** この端末の `data`（localStorage の飛行中フラグなど。#433） */
+  get data() {
+    this.enter()
+    return this.mods.data
+  }
+
   get calls(): WireCall[] {
     return this.world.wire.calls.filter((c) => c.device === this.name)
   }

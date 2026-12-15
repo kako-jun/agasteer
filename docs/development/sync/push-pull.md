@@ -54,7 +54,7 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
 7. Stale編集の場合はまず push-in-flight 救済（`tryRescueStalePush()`）を試し、成立すればダイアログなしで続行。不成立なら確認（ロックを保持したまま await）（#235）
 8. Push飛行中フラグを設定（`pushInFlightAt`。設定した stamp を控えておく）
 9. **Push実行を `Promise.race` で 30 秒タイムアウト付きで待つ**（`PUSH_TIMEOUT_MS`、#204）
-10. Push飛行中フラグをクリア（**タイムアウト時は意図的に残し**、`observeOrphanPush()` で遅延結果を観測する。#235）
+10. Push飛行中フラグをクリア。タイムアウト時は、**着地の手順（tree・コミット・ref 更新）に入る前なら通信を打ち切ってフラグも外し**（#433）、入っていたら**意図的に残し**、`observeOrphanPush()` で遅延結果を観測する（#235）
 11. 結果処理（成功時はダーティクリア、リモートからpushCount取得）
 12. ロック解放（finallyで必ず実行）
 
@@ -62,7 +62,7 @@ push/pull の衝突警告は、上記プリミティブを直接呼ばず、共�
 
 スマホで Push 中にスリープすると、`fetch` の Promise が pending のまま戻らず、`finally` まで到達できないため `isPushing` が永遠に `true`、ガラス効果と `inert` が UI に残り続ける。`Promise.race` で 30 秒経ったら `PushTimeoutError` を投げて `isPushing` を解除し、warning トースト（`toast.pushTimeout`、E-5101）を出す。`pushInFlightAt` は残し、race に負けた `executePush` の Promise には `observeOrphanPush()` で continuation を接続する（#235）。遅延成功なら settle した瞬間に `lastKnownCommitSha` を追従させてトースト（`toast.pushLateSuccess`）で通知し、遅延失敗 / reject は warn ログに落とす（unhandledrejection 解消）。`pushInFlightAt` の遅延クリアは「自分が設定した stamp と一致する場合のみ」の guarded clear で、後続 Push が設定した救済マーカーは壊さない。ページリロードで観測が消えた場合は、従来どおり次回 stale check の push-in-flight 救済（`tryRescueStalePush`）が保険になる（詳細は `stale-detection.md`）。
 
-`AbortController` を fetch 層まで通すコストは大きいため採らず、Promise.race の loser タイマーは `clearTimeout` で確実に片付ける。
+**着地の手順の前のタイムアウトは打ち切る（#433）:** 以前は `AbortController` を通さず、タイムアウトした Push はどの段階でも orphan として生かしていた。すると段階 4（tree・`metadata.json` の読み取り）で詰まった Push が、再 Push のあとで遅れて返って続きを書き込み、新しい Push と並走する（先に着地すると新しい Push が 422 → 再実行でトーストが消えて出し直す）。さらに `pushInFlightAt` を残すので、1 時間以内に別の端末が Push すると、その先端を「自分の Push の着地」と誤認して比較を飛ばし、別端末の変更を上書きしていた。いまは `executePush` に `signal` を渡し、段階 5・4 の読み取りにだけ付ける（`pushAllWithTreeAPI` の `pushExtras`。GitHub・GitLab とも）。着地の手順（`commitTree`）に入る直前に `onLandingStart` が呼ばれ、それより前のタイムアウトなら `abort()` してフラグを外す（リモートは何も変わっていない。打ち切りの確認と `commitTree` の開始は同じ同期区間なので、打ち切ったのに書き込みが始まる窓は無い）。入ったあとのタイムアウトは従来どおり orphan（送った書き込みを途中で捨てると、着地したかどうかが分からなくなるため打ち切らない）。診断 `push-timeout` に段階（`stage`）と `aborted` を残す。不変条件の一覧は [push-invariants.md](./push-invariants.md)。Promise.race の loser タイマーは `clearTimeout` で確実に片付ける。
 
 **`PushToGitHubOptions`（#235）:**
 
@@ -1566,7 +1566,7 @@ cancel / pull-first / 例外で抜けた場合は `snapshot === null` のまま�
 
 送信処理:
 
-1. `Promise.race([executePush(snapshot), 30s timeout])`（#204 の救済機構と同じ）。タイムアウト時は `executePush` の Promise に `observeOrphanPush()` を接続し、遅延結果を観測する（#235）
+1. `Promise.race([executePush(snapshot), 30s timeout])`（#204 の救済機構と同じ）。タイムアウト時は、着地の手順の前なら打ち切り（#433）、入っていたら `executePush` の Promise に `observeOrphanPush()` を接続し、遅延結果を観測する（#235）
 2. 成功時: `setLastPushedSnapshot(snapshot.notes, snapshot.leaves, ...)` で **snapshot をベースラインに反映** → `refreshDirtyState()` で **Push 中の追記を dirty として再検出**
 3. `clearAllChanges()` は **使わない** — Push 中の追記が clean に吸収されてしまうため
 4. finally で `isPushingBackground.value = false`、`runPendingRepoSyncIfIdle()` で予約 pull を消化

@@ -4,6 +4,7 @@ import {
   showPushCompletionToast,
   showStickyPushToast,
   clearPushToast,
+  clearPushToastIfSticky,
   setPushToastCountdown,
 } from '../ui'
 // #321: 競合は全経路共通の resolveConflict（比較 → 自動マージ、できなければダイアログ）を通す
@@ -45,6 +46,7 @@ import {
 } from '../stores'
 import {
   setPushInFlightAt,
+  getPushInFlightAt,
   getPersistedCacheState,
   setPersistedCacheBroken,
   setPersistedPulledOnce,
@@ -55,7 +57,13 @@ import {
 } from '../data'
 // fetchRemotePushCount は Push 成功後の lastPulledPushCount 更新（統計表示用）で
 // 直接使うため残す。衝突ダイアログ内での pushCount/SHA 表示は showConflictDialog に集約済み。
-import { executePush, translateGitHubMessage, canSync, fetchRemotePushCount } from '../api'
+import {
+  executePush,
+  translateGitHubMessage,
+  canSync,
+  fetchRemotePushCount,
+  fetchRemoteHeadSha,
+} from '../api'
 // #254: 添付フローの挿入フェーズ待ち（詳細は insert-phase.ts のモジュールコメント）
 import { waitForPendingMediaInserts } from '../api/media/insert-phase'
 import { isNoteSaveable, isLeafSaveable } from '../utils'
@@ -65,9 +73,16 @@ import { tick } from 'svelte'
 import { get } from 'svelte/store'
 import { _ } from '../i18n'
 // #204: Push タイムアウト定数は sync/constants.ts に集約（docs / 実装 / コメントの
-// 数値発散を防ぐため）。AbortController を fetch 層まで通すコストは大きいので採らず、
-// Promise.race による上限制御 + pushInFlightAt 経由の救済機構（applyStaleResult）に委ねる。
-import { MERGE_MAX_AUTO_ATTEMPTS, PUSH_TIMEOUT_MS } from '../sync/constants'
+// 数値発散を防ぐため）。上限は Promise.race で取る。
+// #433: 着地の手順（commitTree）に入る前の読み取り（段階 5・4）は AbortController で実際に打ち切る
+// （打ち切らないと、詰まった読みが後で返った時点で続きを書き込み、次の Push と並走する）。
+// 着地の手順に入ったあとのタイムアウトは、従来どおり orphan として観測し、pushInFlightAt で救済する。
+import {
+  MERGE_MAX_AUTO_ATTEMPTS,
+  PUSH_TIMEOUT_MS,
+  RACE_RETRY_HEAD_READ_TIMEOUT_MS,
+  RACE_RETRY_HEAD_WAIT_MS,
+} from '../sync/constants'
 import { getSyncTarget, type RepoKey } from '../sync/sync-target'
 import { observeOrphanPush } from './git-orphan'
 import { describeStaleCheckFailure } from './stale-check-failure'
@@ -95,6 +110,37 @@ class PushTimeoutError extends Error {
  * 最新世代のコールバックだけをトーストに反映する。
  */
 let pushProgressGeneration = 0
+
+/**
+ * #433: 同時 Push で負けた（ref 更新が 422）直後の再実行の前に、リモートの先端が負けた親から動いたことを確かめる。
+ * GitHub は ref の更新直後の読みが古い値を返すことがある（#316）。古い値のまま再実行すると、また同じ親の上に
+ * コミットを作って 422 になり、再実行の上限（3 回）まで空回りして赤いエラーで終わる。
+ * 先端が動いて見えるまで、間を空けて読み直す（上限つき。動かなければそのまま再実行する。従来と同じ）
+ */
+async function waitForHeadToLeave(rejectedParent: string | undefined): Promise<void> {
+  if (!rejectedParent) return
+  for (const delay of RACE_RETRY_HEAD_WAIT_MS) {
+    if (delay > 0) await new Promise((r) => setTimeout(r, delay))
+    // 読みが無応答でも、この待ちが Push のロックを抱えたまま残らないよう、1 回ごとに打ち切る。
+    // 打ち切られたら「先端はまだ動いていない」として次の待ちへ進む（全体の最大待ちは変えない）
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), RACE_RETRY_HEAD_READ_TIMEOUT_MS)
+    let head: Awaited<ReturnType<typeof fetchRemoteHeadSha>>
+    try {
+      head = await fetchRemoteHeadSha(settings.value, controller.signal)
+    } catch {
+      head = { status: 'network_error' }
+    } finally {
+      clearTimeout(timer)
+    }
+    if (controller.signal.aborted) continue
+    if (head.status !== 'success' || head.commitSha !== rejectedParent) {
+      recordDiag('race-head-wait', { delayMs: delay, moved: head.status === 'success' })
+      return
+    }
+  }
+  recordDiag('race-head-wait', { delayMs: -1, moved: false })
+}
 
 /**
  * #321: Push 成功後、キャッシュが欠けうるという記録が残っていれば、全件（読み込み済みならアーカイブも）を
@@ -143,6 +189,12 @@ export interface PushToGitHubOptions {
   confirmedPushRemoteSha?: string
   /** #387: 同時 Push で負けて取得し直した回数。内部の再実行でだけ渡す（上限 MERGE_MAX_AUTO_ATTEMPTS） */
   raceRetryCount?: number
+  /**
+   * #433: 1 回の操作の続き（同時 Push で負けた再実行と、その中の自動マージの再 Push）。内部の再実行でだけ渡す。
+   * 表示中の Push のトーストを消さず、カウントダウンを 5 から出し直さない（#238 の「数字は増やさない」）。
+   * 続きが Push の送信まで進まずに終わる（中止・キャンセル）ときは、ここでトーストを片付ける
+   */
+  continuesPush?: boolean
 }
 
 /**
@@ -229,6 +281,8 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
   } | null = null
   // #235: この Push が setPushInFlightAt に設定した値（Phase 2 とorphan 観測で参照）
   let pushInFlightStamp = 0
+  // #433: 続きの Push（continuesPush）で、トーストを次の Push（再帰）に引き継いだか
+  let toastHandedOff = false
 
   try {
     // #254: メディア添付の挿入フェーズ（最適化＋enqueue の後に走る記法挿入）が
@@ -341,10 +395,12 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         // マージを反映した（ベースライン・SHA はリモートに揃った）ので Push をやり直す。
         // 誰も操作していないので、無人発火かどうか（options）は引き継ぐ
         isPushing.value = false
+        toastHandedOff = true
         return appActions.pushToGitHub({
           unattended: options?.unattended,
           autoMergeCount: attempts.used,
           raceRetryCount: options?.raceRetryCount,
+          continuesPush: options?.continuesPush,
         })
       } else if (resolution === 'pull') {
         // Pull first: isPushingロックを解放してPull→Push
@@ -383,8 +439,8 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       archiveMetadata: isArchiveLoaded.value ? deepClone(archiveMetadata.value) : undefined,
     }
 
-    // Push開始を通知
-    showPushToast($_('loading.pushing'))
+    // Push開始を通知（#433: 1 回の操作の続きなら、表示中のトーストをそのまま使う）
+    if (!options?.continuesPush) showPushToast($_('loading.pushing'))
 
     // Push飛行中フラグを設定（スリープによるレスポンス消失検出用）
     // #235: 値を控えておき、orphan 継続処理（observeOrphanPush）や応答後の
@@ -404,7 +460,12 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
     isPushingBackground.value = true
     // #224: 送信中はアプリ切替/終了を避けるよう sticky トーストで促す（完了トーストで差し替わる）。
     // ロックフラグを触らず await もしないので、上の「両方 false の瞬間を作らない」順序制約には抵触しない。
-    showStickyPushToast($_('toast.pushInProgress'))
+    // #433: 続き（同時 Push で負けた再実行）は、カウントダウンをリセットしない（数字を 5 に戻さない。#238）
+    if (options?.continuesPush) {
+      showStickyPushToast($_('toast.pushInProgress'), { continuing: true })
+    } else {
+      showStickyPushToast($_('toast.pushInProgress'))
+    }
     isPushing.value = false
     await tick()
     appActions.getEditorView(paneToRefocus)?.focusEditor?.()
@@ -414,6 +475,9 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
     // snapshot が設定できた経路では既に false に切り替え済みなので no-op。
     if (snapshot === null) {
       isPushing.value = false
+      // #433: 続きの Push が送信まで進まずに終わった（キャンセル・中止）。引き継いだトーストを片付ける
+      // （エラーの完了トーストを出した経路は、それが差し替え済み。sticky が残るのだけを防ぐ）
+      if (options?.continuesPush && !toastHandedOff) clearPushToastIfSticky()
       await runPendingRepoSyncIfIdle()
     }
   }
@@ -441,6 +505,11 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
     // #238: この Push の進捗だけをカウントダウンに反映する（世代ガード）。
     // 表示のリセットは showStickyPushToast（トースト再表示）側で済んでいる
     const myProgressGeneration = ++pushProgressGeneration
+    // #433: 着地の手順（commitTree）に入る前なら、タイムアウトで実際に打ち切る
+    const abortController = new AbortController()
+    let landingStarted = false
+    // #433: 診断用。最後に通知された段階（残りステージ数）。世代ガードと関係なく控える
+    let lastStage: number | null = null
     // #235: race に負けても（タイムアウトしても）observeOrphanPush で
     // 結果を観測するため、executePush の Promise を単独で保持する
     const pushPromise = executePush({
@@ -462,9 +531,14 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       // setPushToastCountdown 側に単調減少ガードがあり、加えて世代ガードで
       // orphan Push の遅延コールバックを弾く
       onProgress: (remainingStages) => {
+        lastStage = remainingStages
         if (myProgressGeneration === pushProgressGeneration) {
           setPushToastCountdown(remainingStages)
         }
+      },
+      signal: abortController.signal,
+      onLandingStart: () => {
+        landingStarted = true
       },
     })
     let result
@@ -472,6 +546,31 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       result = await Promise.race([pushPromise, timeoutPromise])
     } catch (e) {
       if (timeoutFired || e instanceof PushTimeoutError) {
+        // #433: 着地の手順に入る前なら、通信を打ち切って終わらせる。リモートは何も変わっていないので、
+        // orphan にしない（あとから続きを書き込んで次の Push と並走しない）し、救済の印（pushInFlightAt）も残さない
+        // （残すと、1 時間以内に別の端末が進めた先端を「自分の Push が着地した」と誤認して、その変更を上書きする）
+        if (!landingStarted) {
+          abortController.abort()
+          console.warn('Push timed out before landing; aborted (remote unchanged)')
+          showPushCompletionToast(
+            translateGitHubMessage('toast.pushTimeout', $_, undefined, undefined, 'E-5101'),
+            'error'
+          )
+          pushProgressGeneration++
+          if (getPushInFlightAt() === pushInFlightStamp) {
+            setPushInFlightAt(undefined)
+            recordDiag('inflight-clear', { stamp: pushInFlightStamp, reason: 'aborted' })
+          }
+          recordDiag('push-timeout', {
+            stamp: pushInFlightStamp,
+            timeoutMs: PUSH_TIMEOUT_MS,
+            stage: lastStage ?? -1,
+            aborted: true,
+          })
+          // 打ち切った Push は失敗の結果で終わる（例外は executePush の中で結果に直る）。待たない
+          void pushPromise.catch(() => {})
+          return
+        }
         // #204: タイムアウト時は isPushingBackground を finally で false に戻し
         // 別 Push / Pull のロックを解除する。pushInFlightAt は意図的に残す:
         // orphan になった executePush が裏で成功した場合、observeOrphanPush が
@@ -487,7 +586,12 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         // 裏で生き続けるため、放置するとタイムアウトのエラートーストの下に
         // 遅延カウントダウンが描かれてしまう
         pushProgressGeneration++
-        recordDiag('push-timeout', { stamp: pushInFlightStamp, timeoutMs: PUSH_TIMEOUT_MS })
+        recordDiag('push-timeout', {
+          stamp: pushInFlightStamp,
+          timeoutMs: PUSH_TIMEOUT_MS,
+          stage: lastStage ?? -1,
+          aborted: false,
+        })
         // #235: orphan の遅延結果（成功 → SHA 追従＋トースト / 失敗 → フラグ解除）を観測
         observeOrphanPush(pushPromise, pushInFlightStamp)
         return
@@ -519,7 +623,9 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       recordDiag('inflight-clear', { stamp: pushInFlightStamp, reason: 'response' })
       recordDiag('push-raced', { stamp: pushInFlightStamp, retried })
       if (retried < MERGE_MAX_AUTO_ATTEMPTS) {
-        clearPushToast()
+        // #433: トーストは消さない（再実行は同じ操作の続き。消して 5 から出し直すと「消えては出る」になる）。
+        // 再実行の前に、先端が負けた親から動いたのを確かめる（ref の読みの遅れで同じ親に作り直さない）
+        await waitForHeadToLeave(result.parentSha)
         raceRetry = { raceRetryCount: retried + 1 }
         return
       }
@@ -648,6 +754,7 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
         unattended: options?.unattended,
         autoMergeCount: options?.autoMergeCount,
         raceRetryCount: raceRetry.raceRetryCount,
+        continuesPush: true,
       })
     }
   }

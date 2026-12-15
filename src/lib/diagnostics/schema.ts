@@ -58,10 +58,18 @@ export const DIAG_SCHEMA = {
   /** pushInFlightAt の解除 */
   'inflight-clear': {
     stamp: 'int',
-    reason: ['response', 'http-error', 'orphan-settled'],
+    reason: ['response', 'http-error', 'orphan-settled', 'aborted'],
   },
-  /** Push 応答タイムアウト（UI をあきらめた） */
-  'push-timeout': { stamp: 'int', timeoutMs: 'int' },
+  /**
+   * Push 応答タイムアウト（UI をあきらめた）。stage = その時点の段階（残りステージ数 5〜1。未通知は -1。#433）、
+   * aborted = 着地の手順の前だったので通信を打ち切った（true）／着地の手順に入っていたので orphan として観測する（false）
+   */
+  'push-timeout': { stamp: 'int', timeoutMs: 'int', stage: 'int', aborted: 'bool' },
+  /**
+   * #433: 同時 Push で負けた再実行の前の、先端の読み直し。delayMs = 動いたと見えたときの待ち（-1 は上限まで動かなかった）、
+   * moved = 先端が負けた親から動いた（false は読めなかったか上限）
+   */
+  'race-head-wait': { delayMs: 'int', moved: 'bool' },
   /** タイムアウト後の orphan Push が settle した */
   'orphan-settled': {
     stamp: 'int',

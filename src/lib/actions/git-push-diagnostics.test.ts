@@ -386,7 +386,14 @@ describe('Push 成否の記録 (#317)', () => {
     // stale でない通常 Push。executePush は永久 pending。recordStaleExtras 相当が遅くても
     // タイムアウトは Push 開始から 30 秒ちょうどで発火する
     diag.recordStaleExtras.mockImplementation(() => new Promise<void>(() => {}))
-    mocks.executePush.mockImplementation(() => new Promise(() => {}))
+    // 着地の手順（ref 更新）に入ったあとで応答が来ない（#433 で、それより前なら打ち切られる）
+    mocks.executePush.mockImplementation(
+      (opts: { onProgress?: (n: number) => void; onLandingStart?: () => void }) => {
+        opts.onProgress?.(1)
+        opts.onLandingStart?.()
+        return new Promise(() => {})
+      }
+    )
     vi.useFakeTimers()
     const p = pushToGitHub()
     await vi.advanceTimersByTimeAsync(29_999)
@@ -395,10 +402,38 @@ describe('Push 成否の記録 (#317)', () => {
     await p
     expect(stores.isPushingBackground.value).toBe(false)
     expect(diagCalls('push-timeout')).toEqual([
-      ['push-timeout', { stamp: expect.any(Number), timeoutMs: 30_000 }],
+      ['push-timeout', { stamp: expect.any(Number), timeoutMs: 30_000, stage: 1, aborted: false }],
     ])
-    // タイムアウト経路では inflight-clear を記録しない（救済のためフラグを残す）
+    // 着地の手順に入ったあとのタイムアウトでは inflight-clear を記録しない（救済のためフラグを残す）
     expect(diagCalls('inflight-clear')).toHaveLength(0)
+  })
+
+  it('#433 着地の手順の前（段階 4）の 30 秒タイムアウト: 打ち切って aborted を記録し、飛行中フラグを外す', async () => {
+    let signal: AbortSignal | undefined
+    // 飛行中フラグはこの Push が立てた値のまま（guarded clear が外す）
+    mocks.getPushInFlightAt.mockImplementation(
+      () => mocks.setPushInFlightAt.mock.calls.at(-1)?.[0] as number | undefined
+    )
+    mocks.executePush.mockImplementation(
+      (opts: { onProgress?: (n: number) => void; signal?: AbortSignal }) => {
+        opts.onProgress?.(5)
+        opts.onProgress?.(4)
+        signal = opts.signal
+        return new Promise(() => {})
+      }
+    )
+    vi.useFakeTimers()
+    const p = pushToGitHub()
+    await vi.advanceTimersByTimeAsync(30_000)
+    await p
+    expect(stores.isPushingBackground.value).toBe(false)
+    expect(signal?.aborted).toBe(true)
+    expect(diagCalls('push-timeout')).toEqual([
+      ['push-timeout', { stamp: expect.any(Number), timeoutMs: 30_000, stage: 4, aborted: true }],
+    ])
+    expect(diagCalls('inflight-clear')).toEqual([
+      ['inflight-clear', { stamp: expect.any(Number), reason: 'aborted' }],
+    ])
   })
 
   it('stale + recordStaleExtras 永久 pending でも、Push の 30 秒タイムアウトは不変', async () => {

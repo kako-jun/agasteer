@@ -317,7 +317,7 @@
           "n": 24,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/commits/0404e9bfa27100247631676458ebd6ab194bb952",
+          "url": "https://api.github.com/repos/owner/repo",
           "headers": {
             "authorization": "Bearer tok-A"
           },
@@ -328,27 +328,29 @@
           "n": 25,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/commits/fce8a84d2fc2ab7964877905996fac07b078b485",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
           "headers": {
             "authorization": "Bearer tok-A"
           },
+          "cache": "no-store",
           "status": 200
         },
         {
           "n": 26,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/trees/43a5973875e5f17b6e69313c3a9003b26c05aa41?recursive=1",
+          "url": "https://api.github.com/repos/owner/repo/git/commits/0404e9bfa27100247631676458ebd6ab194bb952",
           "headers": {
             "authorization": "Bearer tok-A"
           },
+          "cache": "no-store",
           "status": 200
         },
         {
           "n": 27,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/blobs/c57888c6f435cbe64cdd44eff8ead436c862dcfc",
+          "url": "https://api.github.com/repos/owner/repo/git/commits/fce8a84d2fc2ab7964877905996fac07b078b485",
           "headers": {
             "authorization": "Bearer tok-A"
           },
@@ -358,7 +360,7 @@
           "n": 28,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/blobs/2cdcdb0cb0170be576e43fd27c48d1f64f800df7",
+          "url": "https://api.github.com/repos/owner/repo/git/trees/43a5973875e5f17b6e69313c3a9003b26c05aa41?recursive=1",
           "headers": {
             "authorization": "Bearer tok-A"
           },
@@ -368,7 +370,7 @@
           "n": 29,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/commits/0404e9bfa27100247631676458ebd6ab194bb952",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/c57888c6f435cbe64cdd44eff8ead436c862dcfc",
           "headers": {
             "authorization": "Bearer tok-A"
           },
@@ -378,7 +380,7 @@
           "n": 30,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/trees/156861aac3abfec2c14e7ad7109c22b3aa54461c?recursive=1",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/2cdcdb0cb0170be576e43fd27c48d1f64f800df7",
           "headers": {
             "authorization": "Bearer tok-A"
           },
@@ -388,7 +390,7 @@
           "n": 31,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/blobs/597519af975f4129aee2413605e042c1544860ae",
+          "url": "https://api.github.com/repos/owner/repo/git/commits/0404e9bfa27100247631676458ebd6ab194bb952",
           "headers": {
             "authorization": "Bearer tok-A"
           },
@@ -398,7 +400,7 @@
           "n": 32,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/blobs/c9d9d88c25e4c0595f0c15d795c0635d3cec7623",
+          "url": "https://api.github.com/repos/owner/repo/git/trees/156861aac3abfec2c14e7ad7109c22b3aa54461c?recursive=1",
           "headers": {
             "authorization": "Bearer tok-A"
           },
@@ -408,22 +410,20 @@
           "n": 33,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/597519af975f4129aee2413605e042c1544860ae",
           "headers": {
             "authorization": "Bearer tok-A"
           },
-          "cache": "no-store",
           "status": 200
         },
         {
           "n": 34,
           "device": "A",
           "method": "GET",
-          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "url": "https://api.github.com/repos/owner/repo/git/blobs/c9d9d88c25e4c0595f0c15d795c0635d3cec7623",
           "headers": {
             "authorization": "Bearer tok-A"
           },
-          "cache": "no-store",
           "status": 200
         },
         {
@@ -454,6 +454,28 @@
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo",
           "headers": {
+            "authorization": "Bearer tok-A"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 38,
+          "device": "A",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
+          "headers": {
+            "authorization": "Bearer tok-A"
+          },
+          "cache": "no-store",
+          "status": 200
+        },
+        {
+          "n": 39,
+          "device": "A",
+          "method": "GET",
+          "url": "https://api.github.com/repos/owner/repo",
+          "headers": {
             "authorization": "Bearer tok-A",
             "content-type": "application/json"
           },
@@ -461,7 +483,7 @@
           "status": 200
         },
         {
-          "n": 38,
+          "n": 40,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
@@ -473,7 +495,7 @@
           "status": 200
         },
         {
-          "n": 39,
+          "n": 41,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/commits/0404e9bfa27100247631676458ebd6ab194bb952",
@@ -484,7 +506,7 @@
           "status": 200
         },
         {
-          "n": 40,
+          "n": 42,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/trees/156861aac3abfec2c14e7ad7109c22b3aa54461c?recursive=1",
@@ -495,7 +517,7 @@
           "status": 200
         },
         {
-          "n": 41,
+          "n": 43,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/blobs/597519af975f4129aee2413605e042c1544860ae",
@@ -506,7 +528,7 @@
           "status": 200
         },
         {
-          "n": 42,
+          "n": 44,
           "device": "A",
           "method": "POST",
           "url": "https://api.github.com/repos/owner/repo/git/trees",
@@ -534,7 +556,7 @@
           "status": 201
         },
         {
-          "n": 43,
+          "n": 45,
           "device": "A",
           "method": "POST",
           "url": "https://api.github.com/repos/owner/repo/git/commits",
@@ -560,7 +582,7 @@
           "status": 201
         },
         {
-          "n": 44,
+          "n": 46,
           "device": "A",
           "method": "PATCH",
           "url": "https://api.github.com/repos/owner/repo/git/refs/heads/main",
@@ -574,7 +596,7 @@
           "status": 200
         },
         {
-          "n": 45,
+          "n": 47,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/git/ref/heads/main",
@@ -585,7 +607,7 @@
           "status": 200
         },
         {
-          "n": 46,
+          "n": 48,
           "device": "A",
           "method": "GET",
           "url": "https://api.github.com/repos/owner/repo/contents/.agasteer/notes/metadata.json?t=1767225660000",
@@ -611,11 +633,6 @@
           "fn": "showPullToast",
           "message": "modal.mergeDone",
           "variant": "success"
-        },
-        {
-          "kind": "toast",
-          "fn": "showPushToast",
-          "message": "loading.pushing"
         },
         {
           "kind": "toast",
@@ -654,8 +671,8 @@
         "getBlob": 7,
         "getCommit": 5,
         "getContents": 4,
-        "getRef": 10,
-        "getRepo": 9,
+        "getRef": 11,
+        "getRepo": 10,
         "getTree": 5,
         "updateRef": 2
       }

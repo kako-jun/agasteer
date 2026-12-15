@@ -85,13 +85,13 @@ Push時は`.agasteer/notes/`と`.agasteer/archive/`の両方を処理します�
 2. 現在のブランチのHEADを取得
 3. 現在のコミットからTreeのSHAを取得
 4. 既存ツリーを取得（`.agasteer/`以外のファイルと必要に応じて`archive/`のSHAを記録。取得できなければ中止。[後述](#push中の読み取り失敗)）
-5. 既存ツリーからmetadata.jsonのblob SHAを取得し、Blob APIで読み取り（pushCount等）。**アーカイブがロード済みのときだけ**、`.agasteer/archive/metadata.json` も読み、2 件を並列に要求する（#426。下の注）
+5. 既存ツリーからmetadata.jsonのblob SHAを取得し、Blob APIで読み取り（pushCount等）。**アーカイブがロード済みのときだけ**、`.agasteer/archive/metadata.json` も読み、2 件を home → archive の順に直列で要求する（#426・#433。下の注）
 6. 新しいTreeを構築（できあがる tree の全エントリを目標として組み立てる）
 7. 新しいTreeを作成（親コミットの tree を `base_tree` にして差分だけを送る。後述の「`base_tree` ＋差分で tree を作る」。422 は同じ内容で1回だけ再試行。[後述](#tree-作成の-422-再試行)）
 8. 新しいコミットを作成
 9. ブランチのリファレンスを更新（fast-forward のみ。`force` は送らない。ref 更新の 422 は本文を問わず「同時 Push の競合」候補として再マージ。[後述](#ブランチ更新fast-forward-のみ387)）
 
-> **注（処理フロー 5 の読みの削減。コード上の「段階 4」。#426）**: `archive/metadata.json` の内容は、アーカイブ側の変更の有無の判定（`detectChanges`）と archive 用 metadata の構築（`buildPushMetadata`）にしか使わず、どちらもアーカイブがロード済みのときだけ働く。未ロードのときは読んでも捨てるだけなので、blob を読まない（結果は変わらず、通信が 1 件減る）。ロード済みのとき、home と archive の blob は互いの結果を使わず、tree の SHA 指定の読み（不変）なので並列にする。要求は home → archive の順に出す（通信の記録の順序は変わらない）。エラーの優先順位は従来どおり home を先に判定し、archive の読みは失敗しても握りつぶす（home が先に失敗して返るときも、archive 側の reject が unhandled にならないよう握りつぶした Promise にしてある）。書き込み系（tree・commit・ref）は直列のまま。
+> **注（処理フロー 5 の読みの削減。コード上の「段階 4」。#426）**: `archive/metadata.json` の内容は、アーカイブ側の変更の有無の判定（`detectChanges`）と archive 用 metadata の構築（`buildPushMetadata`）にしか使わず、どちらもアーカイブがロード済みのときだけ働く。未ロードのときは読んでも捨てるだけなので、blob を読まない（結果は変わらず、通信が 1 件減る）。ロード済みのとき、#426 では home と archive の blob を並列に要求していたが、**#433 で直列（home の応答を待ってから archive）に戻した**。理由: Push が「4」で止まる不具合で、更新後にステージ4へ入った通信の変更はこの並列読みだけだった（`base_tree` は commitTree＝ステージ3以降）。**原因として確定したわけではなく、更新前（d3a8bc8）の動きに戻す実験的対処**。代償は 1 往復ぶんの遅さ。home が無応答のときは archive の読みは始まらない（同時詰まりが無い）。エラーの優先順位は home を先に判定し、archive の読みは失敗しても握りつぶす。書き込み系（tree・commit・ref）は直列のまま。
 
 ### Push中の読み取り失敗
 
@@ -188,6 +188,8 @@ archive の metadata の読み取りに失敗した場合、アーカイブが�
 **競合の判別（#422）:** ref 更新（PATCH）の 422 は、本文の `message` の文言では見分けず、すべて競合候補（`github.pushRaced`。エラーコードは同じ E-1016 のまま、結果に `raced: true`）として、取得し直して比較・マージする流れに回す（`Update is not a fast forward` も `Reference cannot be updated` も、本文が読めない・文言が変わったときも同じ）。422 以外の失敗は従来の `github.branchUpdateFailed`（E-1016）。競合でなかった 422（先端が動いていない。例: `Reference does not exist`）は、取得し直しても何も変わらないので、再 Push が上限に達して一般エラーになる。
 
 **上限（歯止め）:** 再 Push は `MERGE_MAX_AUTO_ATTEMPTS`（3 回）まで。超えたら E-1016 の失敗として通知する（競合でない 422 もここで止まる）。422 の直後に先端だけを読み直して打ち切る歯止めは採っていない: ref の読みが遅れる間（#316。T33）は、読み直しても先端が動いていないように見え、遅れが解ける再試行での回復が失われるため。stale 判定を通るので、自動マージの回数の上限（超えたらダイアログ）も効く。
+
+**再実行の前の待ち（#433）:** 打ち切りはしないが、再実行の前に先端を読み直し、負けた親（`parentSha`）から動いて見えるまで間を空けて待つ（`RACE_RETRY_HEAD_WAIT_MS` = 0・1・2 秒、最大 3 秒。診断 `race-head-wait`）。動かなければそのまま再実行する（従来と同じ）。この読み 1 回ごとに 5 秒（`RACE_RETRY_HEAD_READ_TIMEOUT_MS`）で打ち切り、無応答なら「動いていない」として次の待ちへ進む（待ちは Push のロックを抱えたまま 30 秒のタイムアウトの外で走るため、上限が無いと読みの詰まりでロックが残る）。以前は待たずに再実行していたので、ref の読みが遅れている間は再実行がまた負けた親の上にコミットを作って 422 になり、上限（3 回）まで空回りして E-1016 の赤いエラーで終わることがあった（P4）。再実行は 1 回の操作の続き（`continuesPush`）として、トーストを消さず、カウントダウンを 5 に戻さない（#238。P5）。不変条件の一覧は [push-invariants.md](./push-invariants.md)。
 
 **保護の範囲（正直な限界）:** 先着の編集が消えないのは、「ref を読んでから PATCH するまでの間」に着地した先着までです。Push の入口の stale 判定を通ってから ref を読むまでの数百 ms に他の端末が着地すると、親が新しい先端になり、後着の全ツリーが fast-forward で通って先着の編集が消えます。窓は狭くなりましたが、ゼロではありません。将来の候補: `pushAllWithTreeAPI` で `currentCommitSha !== lastKnownCommitSha` なら競合として扱う（orphan 救済経路と干渉するので今回は採っていない）。
 

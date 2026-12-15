@@ -14,7 +14,15 @@
  *
  * テスト基盤のみ。GitLab 形式は `GitLabWire` として、同じ `FakeRemote` の上に後から載せる。
  */
-import { EMPTY_TREE_SHA, FakeRemote, RemoteError, type RemoteOp } from './fake-remote'
+import {
+  EMPTY_TREE_SHA,
+  FakeRemote,
+  RemoteError,
+  abortError,
+  awaitGate,
+  hangUntilAborted,
+  type RemoteOp,
+} from './fake-remote'
 
 export class UnhandledRouteError extends Error {
   constructor(method: string, url: string) {
@@ -120,7 +128,15 @@ export function createGitHubWire(options: GitHubWireOptions): GitHubWire {
       if (!route) throw new UnhandledRouteError(method, url)
 
       const { fault, gate } = remote.intercept(route.op)
-      if (gate) await gate
+      // #433: 打ち切り（`signal`）は実物の fetch と同じく AbortError。打ち切られたリクエストは反映しない
+      const signal = init?.signal
+      try {
+        if (gate) await awaitGate(gate, signal)
+        if (signal?.aborted) throw abortError()
+      } catch (e) {
+        call.fault = 'aborted'
+        throw e
+      }
 
       if (fault?.kind === 'fail') {
         call.status = fault.status
@@ -139,7 +155,7 @@ export function createGitHubWire(options: GitHubWireOptions): GitHubWire {
         // リクエストは反映済み。応答だけ返さない
         call.fault = `drop ${fault.mode}`
         if (fault.mode === 'reject') throw new TypeError('Failed to fetch')
-        return new Promise<Response>(() => {})
+        return hangUntilAborted(signal)
       }
       call.status = response.status
       return response
