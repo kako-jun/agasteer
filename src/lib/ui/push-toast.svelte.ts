@@ -52,6 +52,9 @@ export const PUSH_COUNTDOWN_MIN_HOLD_MS = 400
  */
 let toastGeneration = 0
 
+/** いま表示中のものが sticky（Push 送信中）か。displayPushToast・clearPushToast で下ろす（#433） */
+let stickyShown = false
+
 /** 表示待ちの残りステージ数キュー（単調減少ガード通過済みの値だけが入る） */
 let countdownQueue: number[] = []
 /** 表示中の数字の最低保持タイマー。非 null の間は次の値を表示しない */
@@ -144,6 +147,7 @@ export function showPushCompletionToast(message: string, variant: 'success' | 'e
 /** Push トーストを実際に差し替えて2秒の自動消滅タイマーを張る（内部用） */
 function displayPushToast(message: string, variant: 'success' | 'error' | '') {
   pushToastState.value = { message, variant }
+  stickyShown = false
   // 完了/エラートーストへの差し替え時点でカウントダウンは役目を終える
   _pushToastCountdown = null
   const myGeneration = ++toastGeneration
@@ -171,8 +175,16 @@ function displayPushToast(message: string, variant: 'success' | 'error' | '') {
  * isPushingBackground の間だけ出し、完了トースト（showPushCompletionToast）や
  * 他操作のトースト（showPushToast）、clearPushToast で差し替わる（後勝ち）。
  */
-export function showStickyPushToast(message: string) {
+export function showStickyPushToast(message: string, options?: { continuing?: boolean }) {
   pushToastState.value = { message, variant: '' }
+  stickyShown = true
+  if (options?.continuing) {
+    // #433: 1 回の操作の続き（同時 Push で負けた再実行）。表示中のカウントダウンとペーシングはそのまま残す
+    // （数字を 5 に戻さない。#238 の「リトライで内部の段階が巻き戻っても数字は増やさない」）。
+    // 世代だけ進め、先行の自動消滅タイマーがこの表示を消さないようにする
+    toastGeneration++
+    return
+  }
   // 新しい Push の開始（トースト再表示）なので、カウントダウンとペーシング
   // （キュー・保持タイマー・遅延中の成功トースト）を全リセットする。
   // 単調減少ガードのリセットが許されるのはこのタイミングだけ（#238）
@@ -204,9 +216,19 @@ export function setPushToastCountdown(remainingStages: number) {
  */
 export function clearPushToast() {
   pushToastState.value = { message: '', variant: '' }
+  stickyShown = false
   resetCountdownPacing()
   _pushToastCountdown = null
   // 世代を進め、先行 displayPushToast の自動消滅タイマーがこの clear を
   // 上書きして pending の完了トーストを再表示させないようにする
   toastGeneration++
+}
+
+/**
+ * 表示中のものが Push の sticky トーストのときだけ消す（#433）。
+ * 1 回の操作の続き（同時 Push で負けた再実行）が、送信まで進まずに終わったときの片付け。
+ * その間に出た別のトースト（エラーの完了トースト・他操作の通知）は消さない
+ */
+export function clearPushToastIfSticky() {
+  if (stickyShown) clearPushToast()
 }

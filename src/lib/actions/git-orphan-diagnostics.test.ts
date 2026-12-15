@@ -235,13 +235,14 @@ afterEach(() => {
 async function runTimeoutPush() {
   let resolvePush!: (v: unknown) => void
   let rejectPush!: (e: unknown) => void
-  mocks.executePush.mockImplementation(
-    () =>
-      new Promise((res, rej) => {
-        resolvePush = res
-        rejectPush = rej
-      })
-  )
+  // 着地の手順に入ったあとで応答が途切れた Push（orphan）。着地前は #433 で打ち切られ orphan にならない
+  mocks.executePush.mockImplementation((opts: { onLandingStart?: () => void }) => {
+    opts.onLandingStart?.()
+    return new Promise((res, rej) => {
+      resolvePush = res
+      rejectPush = rej
+    })
+  })
   vi.useFakeTimers()
   const p = pushToGitHub()
   await vi.advanceTimersByTimeAsync(30_000)

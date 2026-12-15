@@ -34,13 +34,25 @@ interface Shared {
   details: boolean
   /** 出たダイアログの選択肢（`drain` で消えない。シナリオの `expect` 用） */
   shown: string[][]
+  /**
+   * Push のトーストの操作の並び（#433）。ゴールデンの `ui` には入れない（既存のゴールデンを変えない）。
+   * `sticky` / `clear` / `countdown:N` / `complete:variant` / `toast:variant`
+   */
+  pushTrace: string[]
 }
 
 const KEY = '__agasteerFakeRemoteUi__'
 
 function shared(): Shared {
   const g = globalThis as unknown as Record<string, Shared | undefined>
-  return (g[KEY] ??= { events: [], choices: [], confirms: [], details: false, shown: [] })
+  return (g[KEY] ??= {
+    events: [],
+    choices: [],
+    confirms: [],
+    details: false,
+    shown: [],
+    pushTrace: [],
+  })
 }
 
 export const uiRecorder = {
@@ -52,6 +64,15 @@ export const uiRecorder = {
     s.confirms.length = 0
     s.details = false
     s.shown.length = 0
+    s.pushTrace.length = 0
+  },
+  /** Push のトーストの操作の並び（#433。`reset` まで消えない） */
+  pushTrace(): string[] {
+    return [...shared().pushTrace]
+  },
+  /** Push のトーストの操作の並びだけを空にする */
+  resetPushTrace(): void {
+    shared().pushTrace.length = 0
   },
   /** これまでに出た選択肢ダイアログの選択肢（値）。`drain`・`rec.mark` で消えない */
   shownDialogs(): string[][] {
@@ -86,16 +107,28 @@ export const uiRecorder = {
 
 /** `vi.mock('.../ui')` のファクトリが返す差し替え分 */
 export function uiOverrides(): Record<string, unknown> {
-  const toast = (fn: string) => (message: string, variant?: string) => {
+  const toast = (fn: string, trace?: string) => (message: string, variant?: string) => {
     shared().events.push({ kind: 'toast', fn, message, ...(variant ? { variant } : {}) })
+    if (trace) shared().pushTrace.push(variant ? `${trace}:${variant}` : trace)
   }
   return {
     showPullToast: toast('showPullToast'),
-    showPushToast: toast('showPushToast'),
-    showPushCompletionToast: toast('showPushCompletionToast'),
-    showStickyPushToast: toast('showStickyPushToast'),
-    clearPushToast: () => {},
-    setPushToastCountdown: () => {},
+    showPushToast: toast('showPushToast', 'toast'),
+    showPushCompletionToast: toast('showPushCompletionToast', 'complete'),
+    // 続き（#433 の continuing）は、ゴールデンの ui には従来の形で残し、並びだけ別の印にする
+    showStickyPushToast: (message: string, options?: { continuing?: boolean }) => {
+      shared().events.push({ kind: 'toast', fn: 'showStickyPushToast', message })
+      shared().pushTrace.push(options?.continuing ? 'sticky:continuing' : 'sticky')
+    },
+    clearPushToast: () => {
+      shared().pushTrace.push('clear')
+    },
+    clearPushToastIfSticky: () => {
+      shared().pushTrace.push('clear-if-sticky')
+    },
+    setPushToastCountdown: (n: number) => {
+      shared().pushTrace.push(`countdown:${n}`)
+    },
     choiceAsync: async (
       message: string,
       options: { value: string }[],

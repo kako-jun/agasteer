@@ -197,8 +197,10 @@ export const RESUME_SCENARIOS: Scenario[] = [
         a.edit('a', `a1\nA${n}\na3\n`)
         // 兄弟コミットにならない根拠は #387（#396）の非 force の ref 更新。古い ref を親に作った Push は PATCH が 422 になり、
         // 再取得 → 自動マージ → 再 Push で 200 になる（2・3 回目とも）。
-        // 1 回目は遅延の前。2 回目以降は、古い ref を読んで stale と誤検出し、押し切るまでに 2 回聞かれる
-        if (n >= 2) uiRecorder.answerChoice('push', 'push')
+        // 1 回目は遅延の前。2 回目以降は、古い ref を読んで stale と誤検出し、1 回聞かれる。
+        // #433: 422 のあとの再実行は、先端が負けた親から動いて見えるまで読み直してから進むので、
+        // 再実行の入口で同じ誤検出をもう一度聞かない（#433 の前は 2 回聞かれていた）
+        if (n >= 2) uiRecorder.answerChoice('push')
         await a.push()
         chain.push(world.remote.headOf()!)
         await rec.mark(`A が ${n} 回目の Push（ref の遅延中）`)
@@ -206,7 +208,7 @@ export const RESUME_SCENARIOS: Scenario[] = [
       for (let i = 1; i < chain.length; i++) {
         expect(world.remote.getCommit(chain[i]).parents).toEqual([chain[i - 1]])
       }
-      expect(dialogOptions()).toHaveLength(4)
+      expect(dialogOptions()).toHaveLength(2)
       expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nA3\na3\n')
       return rec.finish([a])
     },

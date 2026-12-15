@@ -504,7 +504,11 @@ describe('診断ログの安全性（統合）', () => {
   it('タイムアウト → orphan 成功(follow) の経路', async () => {
     installGithubFetch()
     let resolvePush!: (v: unknown) => void
-    mocks.executePush.mockImplementation(() => new Promise((r) => (resolvePush = r)))
+    // 着地の手順に入ったあとで応答が途切れた Push（orphan）。着地前は #433 で打ち切られ orphan にならない
+    mocks.executePush.mockImplementation((opts: { onLandingStart?: () => void }) => {
+      opts.onLandingStart?.()
+      return new Promise((r) => (resolvePush = r))
+    })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const p = pushToGitHub()
     await vi.advanceTimersByTimeAsync(30_000)
@@ -525,7 +529,10 @@ describe('診断ログの安全性（統合）', () => {
     for (const settle of outcomes) {
       let res!: (v: unknown) => void
       let rej!: (e: unknown) => void
-      mocks.executePush.mockImplementation(() => new Promise((a, b) => ((res = a), (rej = b))))
+      mocks.executePush.mockImplementation((opts: { onLandingStart?: () => void }) => {
+        opts.onLandingStart?.()
+        return new Promise((a, b) => ((res = a), (rej = b)))
+      })
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
       const p = pushToGitHub()
       await vi.advanceTimersByTimeAsync(30_000)
@@ -540,7 +547,10 @@ describe('診断ログの安全性（統合）', () => {
     }
     // 不一致 → verify-align
     let res!: (v: unknown) => void
-    mocks.executePush.mockImplementation(() => new Promise((a) => (res = a)))
+    mocks.executePush.mockImplementation((opts: { onLandingStart?: () => void }) => {
+      opts.onLandingStart?.()
+      return new Promise((a) => (res = a))
+    })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const p = pushToGitHub()
     await vi.advanceTimersByTimeAsync(30_000)
@@ -558,7 +568,10 @@ describe('診断ログの安全性（統合）', () => {
     await vi.advanceTimersByTimeAsync(0)
     // repo-switched
     let res2!: (v: unknown) => void
-    mocks.executePush.mockImplementation(() => new Promise((a) => (res2 = a)))
+    mocks.executePush.mockImplementation((opts: { onLandingStart?: () => void }) => {
+      opts.onLandingStart?.()
+      return new Promise((a) => (res2 = a))
+    })
     const p2 = pushToGitHub()
     await vi.advanceTimersByTimeAsync(30_000)
     await p2

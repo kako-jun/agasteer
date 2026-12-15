@@ -150,6 +150,10 @@ interface HeldGate {
   watchers: { n: number; resolve: () => void }[]
   /** 以後に到着した呼び出しを止めない（`releaseAll` 後） */
   open: boolean
+  /** 止める件数の上限（`stallNext`）。この件数を止めたら、以後に到着した呼び出しは止めない */
+  limit?: number
+  /** これまでに止めた件数 */
+  captured: number
 }
 
 export class FakeRemote {
@@ -727,13 +731,44 @@ export class FakeRemote {
     releaseNext: () => void
     releaseAll: () => void
   } {
-    const gate: HeldGate = { op, waiting: [], watchers: [], open: false }
+    const gate: HeldGate = { op, waiting: [], watchers: [], open: false, captured: 0 }
     this.holds.push(gate)
     return {
       arrived: (n) =>
         gate.waiting.length >= n
           ? Promise.resolve()
           : new Promise<void>((resolve) => gate.watchers.push({ n, resolve })),
+      releaseNext: () => gate.waiting.shift()?.(),
+      releaseAll: () => {
+        gate.open = true
+        gate.waiting.splice(0).forEach((r) => r())
+        const i = this.holds.indexOf(gate)
+        if (i >= 0) this.holds.splice(i, 1)
+      },
+    }
+  }
+
+  /**
+   * 次の n 件（既定 1 件）だけ、その操作の応答を解放されるまで止める（#433。応答の詰まり・遅延の注入口）。
+   * `hold` と違い、n 件を止めたあとに到着した呼び出しは止めない（詰まった Push のあとの再 Push は通る）。
+   * 止めた呼び出しは、リクエストの `signal` が打ち切られると通信エラー（AbortError）で終わる（ワイヤが扱う）。
+   * 解放した呼び出しは、その時点のリモートの状態で処理される（遅れて届いた応答）
+   */
+  stallNext(
+    op: RemoteOp,
+    n = 1
+  ): {
+    arrived: (k?: number) => Promise<void>
+    releaseNext: () => void
+    releaseAll: () => void
+  } {
+    const gate: HeldGate = { op, waiting: [], watchers: [], open: false, limit: n, captured: 0 }
+    this.holds.push(gate)
+    return {
+      arrived: (k = n) =>
+        gate.captured >= k
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => gate.watchers.push({ n: k, resolve })),
       releaseNext: () => gate.waiting.shift()?.(),
       releaseAll: () => {
         gate.open = true
@@ -789,12 +824,17 @@ export class FakeRemote {
     this.opLog.push(op)
     this.opCounts.set(op, (this.opCounts.get(op) ?? 0) + 1)
     const result: InterceptResult = {}
-    const held = this.holds.find((h) => h.op === op && !h.open)
+    const held = this.holds.find(
+      (h) => h.op === op && !h.open && (h.limit === undefined || h.captured < h.limit)
+    )
     if (held) {
+      held.captured++
+      // `hold` は止めている件数、`stallNext` は止めた延べ件数で到着を数える
+      const count = () => (held.limit === undefined ? held.waiting.length : held.captured)
       result.gate = new Promise<void>((release) => {
         held.waiting.push(release)
-        for (const w of held.watchers.filter((x) => held.waiting.length >= x.n)) w.resolve()
-        held.watchers = held.watchers.filter((x) => held.waiting.length < x.n)
+        for (const w of held.watchers.filter((x) => count() >= x.n)) w.resolve()
+        held.watchers = held.watchers.filter((x) => count() < x.n)
       })
     }
     const list = this.faults.get(op)
@@ -811,6 +851,37 @@ export class FakeRemote {
   nowSeconds(): number {
     return Math.floor(this.now() / 1000)
   }
+}
+
+/** 打ち切られた通信（`fetch` が `signal` の abort で投げるもの） */
+export function abortError(): DOMException {
+  return new DOMException('The operation was aborted.', 'AbortError')
+}
+
+/**
+ * ワイヤ用: 止められた呼び出しの門を、`signal` の打ち切りと競わせて待つ（#433）。
+ * 打ち切られたら AbortError で終わる（実物の `fetch` と同じ。リクエストは反映しない）
+ */
+export async function awaitGate(gate: Promise<void>, signal?: AbortSignal | null): Promise<void> {
+  if (!signal) return gate
+  if (signal.aborted) throw abortError()
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(abortError())
+    signal.addEventListener('abort', onAbort, { once: true })
+    gate.then(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    })
+  })
+}
+
+/** ワイヤ用: 応答が永遠に来ない（`drop hang`）。`signal` が打ち切られたら AbortError で終わる */
+export function hangUntilAborted(signal?: AbortSignal | null): Promise<Response> {
+  return new Promise<Response>((_resolve, reject) => {
+    if (!signal) return
+    if (signal.aborted) return reject(abortError())
+    signal.addEventListener('abort', () => reject(abortError()), { once: true })
+  })
 }
 
 type FileLeaf = { mode: string; sha: string }

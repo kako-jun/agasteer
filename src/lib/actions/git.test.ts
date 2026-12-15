@@ -1060,13 +1060,14 @@ describe('observeOrphanPush: タイムアウト後の遅延結果観測 (#235)',
   }> {
     let resolvePush: ((v: unknown) => void) | undefined
     let rejectPush: ((e: unknown) => void) | undefined
-    mocks.executePush.mockImplementation(
-      () =>
-        new Promise((res, rej) => {
-          resolvePush = res
-          rejectPush = rej
-        })
-    )
+    // 着地の手順に入ったあとで応答が途切れた Push（orphan）。着地前は #433 で打ち切られ orphan にならない
+    mocks.executePush.mockImplementation((opts: { onLandingStart?: () => void }) => {
+      opts.onLandingStart?.()
+      return new Promise((res, rej) => {
+        resolvePush = res
+        rejectPush = rej
+      })
+    })
 
     vi.useFakeTimers()
     const pushPromise = pushToGitHub()

@@ -308,6 +308,18 @@ export interface PushOptions {
    * ステージ対応は src/lib/sync/push-stages.ts を参照。
    */
   onProgress?: PushProgressCallback
+  /**
+   * 打ち切り（#433）。着地の手順（`commitTree`）に入る前の読み取り（段階 5・4）にだけ付ける。
+   * 打ち切られたら、着地の手順には入らず失敗で終わる（リモートは何も変わらない）。
+   * 着地の手順（GitHub の tree・コミット・ref 更新、GitLab の Commits API）には付けない
+   * （送ったかもしれない書き込みを途中で捨てると、着地したかどうかが分からなくなる）
+   */
+  signal?: AbortSignal
+  /**
+   * 着地の手順（`commitTree`）に入る直前に 1 回だけ呼ぶ（#433）。呼ばれる前に打ち切った Push は
+   * リモートを変えていないことが保証される（呼び出し側が、打ち切ってよいか・飛行中フラグが要るかを決める）
+   */
+  onLandingStart?: () => void
 }
 
 /**
@@ -426,6 +438,8 @@ export async function pushAllWithTreeAPI(
   const archiveMetadata = isOptionsArg ? leavesOrOptions.archiveMetadata : undefined
   const isArchiveLoaded = isOptionsArg ? leavesOrOptions.isArchiveLoaded : false
   const onProgress = isOptionsArg ? leavesOrOptions.onProgress : undefined
+  const signal = isOptionsArg ? leavesOrOptions.signal : undefined
+  const onLandingStart = isOptionsArg ? leavesOrOptions.onLandingStart : undefined
   // 進捗通知はベストエフォート。コールバック内の例外で Push 本体を
   // 巻き込まない（catch 節が networkError と誤判定するのを防ぐ）
   const notifyStage = (remainingStages: number) => {
@@ -447,8 +461,9 @@ export async function pushAllWithTreeAPI(
   }
 
   const remote = createSyncRemote(settings)
-  // Push の手順の中の読み取り（従来の共有ヘッダで送る。形は同期先の実装が決める）
-  const pushExtras = { duringPush: true }
+  // Push の手順の中の読み取り（従来の共有ヘッダで送る。形は同期先の実装が決める）。
+  // 打ち切り（#433）があれば読み取りに付ける（無いときのリクエストは従来と同じ）
+  const pushExtras = signal ? { duringPush: true, signal } : { duringPush: true }
 
   // POST /git/trees を再試行してよいかの判定に使う（#326）
   const pushStartedAt = Date.now()
@@ -727,6 +742,14 @@ export async function pushAllWithTreeAPI(
       content: metadataContent,
     })
 
+    // #433: ここから先は着地の手順（書き込み）。打ち切られていたら入らない。
+    // 読み取りが返ったあとの手元の計算（ハッシュ・差分の組み立て）の間に打ち切られた場合も、ここで止まる。
+    // 打ち切りの判定とこの確認は同じ同期区間で行われるので、「打ち切ったのに書き込みが始まる」窓は無い
+    if (signal?.aborted) {
+      throw new DOMException('Push aborted before landing', 'AbortError')
+    }
+    onLandingStart?.()
+
     // 新 tree 作成（= 本文アップロード、支配的に重い）→ commit 作成 → ref 更新（着地）。
     // 各段階の開始時に進捗を通知する（ステージ3→2→1）
     const committed = await remote.commitTree({
@@ -795,7 +818,12 @@ export async function pushAllWithTreeAPI(
       parentSha: currentCommitSha ?? undefined,
     }
   } catch (error) {
-    console.error('Push error:', error)
+    if (signal?.aborted) {
+      // #433: 呼び出し側がタイムアウトで打ち切った（着地の手順の前）。リモートは何も変わっていない
+      console.warn('Push aborted before landing:', error)
+    } else {
+      console.error('Push error:', error)
+    }
     return {
       success: false,
       message: 'github.networkError',

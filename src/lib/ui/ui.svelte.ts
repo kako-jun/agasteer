@@ -63,6 +63,7 @@ export {
   showStickyPushToast,
   setPushToastCountdown,
   clearPushToast,
+  clearPushToastIfSticky,
 } from './push-toast.svelte'
 
 /**

@@ -216,7 +216,7 @@ stale-checkerが`isDirty`をチェックしてから実際のPull実行までの
 **仕組み:**
 
 1. Push APIリクエスト送信直前に`pushInFlightAt`タイムスタンプをLocalStorageに設定（#235: 設定した値=stampを`pushToGitHub`内で控えておく）
-2. レスポンス受信後（成功・失敗問わず）にクリア。タイムアウト時は意図的に**残し**、後述の orphan Push 観測に引き継ぐ。orphan 側の遅延クリアは「自分が設定した stamp と一致する場合のみ」の **guarded clear**（後続 Push が新しい値を設定していたら、それはその Push の救済マーカーなので触らない。#235）
+2. レスポンス受信後（成功・失敗問わず）にクリア。タイムアウト時は、着地の手順（tree・コミット・ref 更新）に入る前なら通信を打ち切ってクリアし（#433。着地していないので救済の対象にしない。残すと 1 時間以内に別の端末が進めた先端を自分の着地と誤認し、その変更を上書きした）、入っていたら意図的に**残し**、後述の orphan Push 観測に引き継ぐ。orphan 側の遅延クリアは「自分が設定した stamp と一致する場合のみ」の **guarded clear**（後続 Push が新しい値を設定していたら、それはその Push の救済マーカーなので触らない。#235）
 3. staleチェックでstale検出時にフラグが残っていれば、スリープ等によるレスポンス消失と判断
 
 **救済ヘルパー `tryRescueStalePush()`（#235）:**
@@ -270,7 +270,7 @@ Staleチェックがup_to_dateを返した場合（PushがGitHubに届かなか�
 
 ### タイムアウト後の orphan Push 観測（#235）
 
-Phase A のタイムアウト後も `executePush` の fetch チェーンは生きており、遅れて完走するとリモート ref を更新する（orphan Push）。遅れて 422（#387。先に他の端末が着地していた）を受けた場合は、失敗として扱うだけで `lastKnownCommitSha` は動かさない（フラグだけ解除。次の Push の stale 判定が先着を取り込む）。従来はこの結果を誰も観測せず「次回 stale check での救済」だけに頼っていたため、
+Phase A のタイムアウトが着地の手順（`commitTree`）に入ったあとなら、`executePush` の fetch チェーンは生きており（入る前なら #433 で打ち切るので orphan にならない）、遅れて完走するとリモート ref を更新する（orphan Push）。遅れて 422（#387。先に他の端末が着地していた）を受けた場合は、失敗として扱うだけで `lastKnownCommitSha` は動かさない（フラグだけ解除。次の Push の stale 判定が先着を取り込む）。従来はこの結果を誰も観測せず「次回 stale check での救済」だけに頼っていたため、
 
 - **遅延成功**: リモート HEAD が orphan のコミットになったのに `lastKnownCommitSha` は更新されず、`pushInFlightAt` も後続 Push の応答時に消されるため、以降の stale check が毎回 stale になり衝突ダイアログが出続けた（#235 の主症状）
 - **遅延失敗**: 誰も catch せず unhandledrejection
@@ -310,11 +310,11 @@ Phase A のタイムアウト後も `executePush` の fetch チェーンは生�
 
 `pushToGitHub()` は preflight phase（`isPushing=true`）と background phase（`isPushingBackground=true`）に分かれた。`pushInFlightAt` は **両フェーズを通じて 1 つの「現在飛んでいる Push」を示す共通フラグ**として機能する。
 
-| フラグ                | 意味                                                                                                                                                                                                |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `isPushing`           | preflight phase（IME flush / stale check / 競合ダイアログ）。UI ロック・編集不可                                                                                                                    |
-| `isPushingBackground` | background phase（HTTP 送信中）。編集再開可・別 Push/Pull はロック                                                                                                                                  |
-| `pushInFlightAt`      | 「Push 開始時刻」。preflight phase 終端で `Date.now()` を立てる。background phase の正常終了で消費し、タイムアウト時は残して orphan 観測（#235）の settle または次回 stale check の救済で消費される |
+| フラグ                | 意味                                                                                                                                                                                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `isPushing`           | preflight phase（IME flush / stale check / 競合ダイアログ）。UI ロック・編集不可                                                                                                                                                                                    |
+| `isPushingBackground` | background phase（HTTP 送信中）。編集再開可・別 Push/Pull はロック                                                                                                                                                                                                  |
+| `pushInFlightAt`      | 「Push 開始時刻」。preflight phase 終端で `Date.now()` を立てる。background phase の正常終了で消費し、タイムアウト時は、着地の手順の前なら打ち切ってその場で消費（#433）、入っていたら残して orphan 観測（#235）の settle または次回 stale check の救済で消費される |
 
 #### 救済機構との整合
 

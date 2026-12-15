@@ -111,3 +111,12 @@ export const REMOTE_CHECK_INTERVAL_MAX_MIN = 60
 export const REMOTE_CHECK_INTERVAL_DEFAULT_MIN = 5
 /** #348: 設定画面の「−」「＋」1 回あたりの増減幅（分） */
 export const REMOTE_CHECK_INTERVAL_STEP_MIN = 1
+
+/**
+ * #433: 同時 Push で負けた（ref 更新が 422）あと、再実行の前にリモートの先端を読み直す間隔（ミリ秒）。
+ * 配列の各要素が「待ってから読む」までの遅延。先端が負けた親から動いて見えたら、そこで再実行に進む。
+ * GitHub は ref の更新直後の読みが古い値を返すことがある（#316。数秒）。古い値のまま再実行すると同じ親で
+ * 作り直して 422 を繰り返す。最後まで動かなければ、そのまま再実行する（従来と同じ）。
+ * 合計の待ちは最大 3 秒（同時 Push で負けたときだけ）
+ */
+export const RACE_RETRY_HEAD_WAIT_MS = [0, 1_000, 2_000] as const

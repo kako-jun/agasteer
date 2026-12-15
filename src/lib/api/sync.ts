@@ -74,6 +74,10 @@ export interface ExecutePushOptions {
   isArchiveLoaded?: boolean
   /** Push 進捗通知（#238）。残りステージ数（5→1）を各ステージ開始時に通知 */
   onProgress?: PushProgressCallback
+  /** 打ち切り（#433）。そのまま pushAllWithTreeAPI へ渡す（読み取りの段階だけに効く） */
+  signal?: AbortSignal
+  /** 着地の手順（commitTree）に入る直前に呼ぶ（#433）。そのまま pushAllWithTreeAPI へ渡す */
+  onLandingStart?: () => void
 }
 
 /**
@@ -99,6 +103,8 @@ export async function executePush(options: ExecutePushOptions): Promise<PushResu
     archiveMetadata,
     isArchiveLoaded,
     onProgress,
+    signal,
+    onLandingStart,
   } = options
 
   // 操作ロック中はエラー
@@ -132,6 +138,8 @@ export async function executePush(options: ExecutePushOptions): Promise<PushResu
     archiveMetadata,
     isArchiveLoaded,
     onProgress,
+    signal,
+    onLandingStart,
   })
 
   return {
