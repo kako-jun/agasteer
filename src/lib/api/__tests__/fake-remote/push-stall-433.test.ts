@@ -15,6 +15,7 @@
  * | P3 | 詰まった Push（ref 更新の前）のまま、別の端末が Push → 手元で編集して Push | 別端末の変更が消えない（飛行中フラグの救済で他端末の先端を自分のものと誤認しない） |
  * | P4 | 同時 Push で負けた（422）直後、ref の読みが遅れて古い先端を返す | 負けた親の上に作り直さない（再実行は 1 回）。赤いエラーにならず、両方の変更が残る |
  * | P5 | 同時 Push で負けた再実行 | 1 回の操作のあいだ、トーストは消えず、カウントダウンは増えない（#238） |
+ * | P7 | 同時 Push で負けた直後の先端の読み直し（再実行の前の待ち）が無応答 | 1 回ごとに 5 秒で打ち切り、「動いていない」として先へ進む。30 秒のタイムアウトを待たずに再実行が通り、ロックが残らない |
  * | P6 | GitLab: ステージ4の読みで詰まる → タイムアウト → 再 Push | 古い Push は続きを書かない。新 Push は成功 |
  */
 import 'fake-indexeddb/auto'
@@ -334,6 +335,45 @@ describe('#433 同時 Push で負けた再実行（P4・P5）', () => {
       expect(trace.filter((t) => t.startsWith('complete'))).toEqual(['complete:success'])
       expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nA2\na3\n')
       expect(world.remote.fileText('.agasteer/notes/Work/b.md')).toBe('b1\nFROM-B\nb3\n')
+    },
+    TIMEOUT
+  )
+})
+
+describe('#433 先端の読み直しの詰まり（P7）', () => {
+  it(
+    'P7: 負けた直後の先端の読み直しが無応答でも、1 回 5 秒で打ち切って再実行が通る（30 秒のタイムアウトを待たない）',
+    async () => {
+      seedBase(world)
+      const a = await Device.create(world, 'A', TOKENS.A, REPO, false)
+      const b = await Device.create(world, 'B', TOKENS.B, REPO, false)
+      await a.pull()
+      await b.pull()
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nA2\na3\n')
+      b.edit('b', 'b1\nFROM-B\nb3\n')
+      const gate = world.remote.stallNext('updateRef')
+      const pa = a.pushStart()
+      await gate.arrived()
+      await b.push()
+      uiRecorder.resetPushTrace()
+      a.enter()
+      // A が負けた直後の先端の読み（再実行の前の待ち）を無応答にする
+      const headStall = world.remote.stallNext('getRef')
+      fakeTimeoutTimers()
+      gate.releaseAll()
+      await headStall.arrived()
+      // 30 秒のタイムアウトより前（1 回の上限の 5 秒を少し超えるだけ）に、読みは打ち切られて再実行が進む
+      await vi.advanceTimersByTimeAsync(6_000)
+      await pump(pa)
+      restoreTimeoutTimers()
+      const trace = uiRecorder.pushTrace()
+      expect(trace.filter((t) => t.startsWith('complete'))).toEqual(['complete:success'])
+      expect(a.calls.some((c) => c.fault === 'aborted')).toBe(true)
+      expect(a.stores.isPushingBackground.value).toBe(false)
+      expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nA2\na3\n')
+      expect(world.remote.fileText('.agasteer/notes/Work/b.md')).toBe('b1\nFROM-B\nb3\n')
+      headStall.releaseAll()
     },
     TIMEOUT
   )

@@ -80,6 +80,7 @@ import { _ } from '../i18n'
 import {
   MERGE_MAX_AUTO_ATTEMPTS,
   PUSH_TIMEOUT_MS,
+  RACE_RETRY_HEAD_READ_TIMEOUT_MS,
   RACE_RETRY_HEAD_WAIT_MS,
 } from '../sync/constants'
 import { getSyncTarget, type RepoKey } from '../sync/sync-target'
@@ -120,7 +121,19 @@ async function waitForHeadToLeave(rejectedParent: string | undefined): Promise<v
   if (!rejectedParent) return
   for (const delay of RACE_RETRY_HEAD_WAIT_MS) {
     if (delay > 0) await new Promise((r) => setTimeout(r, delay))
-    const head = await fetchRemoteHeadSha(settings.value)
+    // 読みが無応答でも、この待ちが Push のロックを抱えたまま残らないよう、1 回ごとに打ち切る。
+    // 打ち切られたら「先端はまだ動いていない」として次の待ちへ進む（全体の最大待ちは変えない）
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), RACE_RETRY_HEAD_READ_TIMEOUT_MS)
+    let head: Awaited<ReturnType<typeof fetchRemoteHeadSha>>
+    try {
+      head = await fetchRemoteHeadSha(settings.value, controller.signal)
+    } catch {
+      head = { status: 'network_error' }
+    } finally {
+      clearTimeout(timer)
+    }
+    if (controller.signal.aborted) continue
     if (head.status !== 'success' || head.commitSha !== rejectedParent) {
       recordDiag('race-head-wait', { delayMs: delay, moved: head.status === 'success' })
       return
