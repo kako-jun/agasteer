@@ -49,6 +49,94 @@ describe('checkStaleStatus: 最後に同期したコミットがある', () => {
   })
 })
 
+describe('checkStaleStatus: #316 ref 追従遅れ（由来が Push 成功のときだけ渡される lag 文脈）', () => {
+  const lag = { pushSha: 'push-sha', pushParentSha: 'parent-sha' }
+  const instantDeps = {
+    budgetMs: 3_000,
+    pollIntervalMs: 1_000,
+    sleep: async () => {},
+    now: (() => {
+      let t = 0
+      return () => (t += 1_000)
+    })(),
+  }
+
+  it('コミット取得で Push 成功 SHA の実在と親が確認できれば up_to_date', async () => {
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'parent-sha' })
+    const result = await checkStaleStatus(settings, 'push-sha', {
+      lag,
+      deps: {
+        ...instantDeps,
+        fetchCommitInfo: async () => ({ kind: 'ok', parentSha: 'parent-sha' }),
+        fetchHeadSha: async () => 'parent-sha',
+      },
+    })
+    expect(result).toEqual({ status: 'up_to_date' })
+  })
+
+  it('リモートが未知のコミットなら再確認せず従来の stale', async () => {
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'other-sha' })
+    const fetchCommitInfo = vi.fn(async () => ({ kind: 'failed' as const }))
+    const result = await checkStaleStatus(settings, 'push-sha', {
+      lag,
+      deps: { ...instantDeps, fetchCommitInfo, fetchHeadSha: async () => 'other-sha' },
+    })
+    expect(result).toEqual({
+      status: 'stale',
+      remoteCommitSha: 'other-sha',
+      localCommitSha: 'push-sha',
+    })
+    expect(fetchCommitInfo).not.toHaveBeenCalled()
+  })
+
+  it('予算内に追いつかなければ stale ではなく check_failed（安全に中止）', async () => {
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'parent-sha' })
+    const result = await checkStaleStatus(settings, 'push-sha', {
+      lag,
+      deps: {
+        ...instantDeps,
+        fetchCommitInfo: async () => ({ kind: 'failed' }),
+        fetchHeadSha: async () => 'parent-sha',
+      },
+    })
+    expect(result.status).toBe('check_failed')
+  })
+
+  it('ポーリング中に別の未知コミットへ進んだら、その SHA で stale', async () => {
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'parent-sha' })
+    const result = await checkStaleStatus(settings, 'push-sha', {
+      lag,
+      deps: {
+        ...instantDeps,
+        fetchCommitInfo: async () => ({ kind: 'failed' }),
+        fetchHeadSha: async () => 'other-sha',
+      },
+    })
+    expect(result).toEqual({
+      status: 'stale',
+      remoteCommitSha: 'other-sha',
+      localCommitSha: 'push-sha',
+    })
+  })
+
+  it('lag 文脈の pushSha が保持 SHA と一致しない場合は救済しない', async () => {
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'parent-sha' })
+    const result = await checkStaleStatus(settings, 'push-sha', {
+      lag: { pushSha: 'someone-else', pushParentSha: 'parent-sha' },
+      deps: {
+        ...instantDeps,
+        fetchCommitInfo: async () => ({ kind: 'ok', parentSha: 'parent-sha' }),
+        fetchHeadSha: async () => 'parent-sha',
+      },
+    })
+    expect(result).toEqual({
+      status: 'stale',
+      remoteCommitSha: 'parent-sha',
+      localCommitSha: 'push-sha',
+    })
+  })
+})
+
 describe('checkStaleStatus: 一度も同期していない（SHA が null）', () => {
   it('空のリモートは up_to_date（最初の Push が通る）', async () => {
     mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'empty_repository' })

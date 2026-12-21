@@ -84,6 +84,7 @@ import {
   RACE_RETRY_HEAD_WAIT_MS,
 } from '../sync/constants'
 import { getSyncTarget, type RepoKey } from '../sync/sync-target'
+import { markLastKnownFromPush } from '../sync/last-known-origin'
 import { observeOrphanPush } from './git-orphan'
 import { describeStaleCheckFailure } from './stale-check-failure'
 // #317: バグレポート用診断ログ（記録専用。既存の制御フローには影響しない）
@@ -681,6 +682,8 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       // noChangesで更新しないと、lastKnownCommitShaがドリフトして次回のstaleチェックで
       // 誤検出（pull/push選択ダイアログの誤表示）につながる。
       if (result.commitSha) {
+        // #316: 由来（Push 成功）と親 SHA を保持する。次回 stale 判定の遅れ救済はこの記録があるときだけ効く
+        markLastKnownFromPush(result.commitSha, result.parentSha ?? null)
         lastKnownCommitSha.value = result.commitSha
         isStale.value = false
       }

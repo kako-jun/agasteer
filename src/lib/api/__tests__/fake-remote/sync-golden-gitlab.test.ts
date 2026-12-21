@@ -170,6 +170,7 @@ const GITLAB_SCENARIO_IDS = [
   'T28-merge',
   'T28-cancel',
   'T32',
+  'T32-conflict',
   'T33',
   'T36',
   'T41-compare',

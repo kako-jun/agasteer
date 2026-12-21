@@ -46,6 +46,12 @@ export const DIAG_SCHEMA = {
   },
   /** stale 時のリモート HEAD コミットの親と日時 */
   'stale-remote-commit': { headSha: 'sha', parentSha: 'sha', commitDate: 'iso' },
+  /** #316: ref 追従遅れ候補への再確認の結果（confirmed-commit / caught-up / advanced / unresolved） */
+  'stale-ref-lag': {
+    outcome: ['confirmed-commit', 'caught-up', 'advanced', 'unresolved'],
+    remoteSha: 'sha',
+    localSha: 'sha',
+  },
   /** ref を PATCH した直後に読み直した値との一致確認 */
   'ref-verify': {
     pushedSha: 'sha',

@@ -113,6 +113,24 @@ export const REMOTE_CHECK_INTERVAL_DEFAULT_MIN = 5
 export const REMOTE_CHECK_INTERVAL_STEP_MIN = 1
 
 /**
+ * #316: stale 判定で「リモートが自分の Push 成功コミットより古く見える」（ref 読み取りの
+ * 追従遅れ候補）ときに、ref を再確認し続ける総予算（ミリ秒）。
+ *
+ * 実機（2026-12-21、Android / Chrome）では Push 成功から約 26 秒後の stale 判定でも
+ * ref が親コミットを返し続けた。総予算はその実測を上回る必要があるため 40 秒
+ * （実測の約 1.5 倍）とする。まず別経路（コミット取得）で Push 成功 SHA の実在を
+ * 正に確認できれば待ちは発生しない。この予算はここ 1 箇所だけが正本で、
+ * テストでは `checkStaleStatus` のオプションで差し替えられる。
+ */
+export const STALE_REF_LAG_BUDGET_MS = 40_000
+
+/**
+ * #316: 上の総予算の中で ref を読み直す間隔（ミリ秒）。読み直し 1 回は
+ * REST 2 回（リポ情報・ref）なので、2 秒間隔でも予算全体で最大 20 回程度に収まる。
+ */
+export const STALE_REF_LAG_POLL_INTERVAL_MS = 2_000
+
+/**
  * #433: 同時 Push で負けた（ref 更新が 422）あと、再実行の前にリモートの先端を読み直す間隔（ミリ秒）。
  * 配列の各要素が「待ってから読む」までの遅延。先端が負けた親から動いて見えたら、そこで再実行に進む。
  * GitHub は ref の更新直後の読みが古い値を返すことがある（#316。数秒）。古い値のまま再実行すると同じ親で

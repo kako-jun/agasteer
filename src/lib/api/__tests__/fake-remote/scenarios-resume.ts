@@ -155,7 +155,7 @@ export const RESUME_SCENARIOS: Scenario[] = [
   {
     id: 'T32',
     title:
-      'ref の遅延（#316）: PATCH 直後の GET が古い値を返すと stale と誤検出するが、押し切っても次の Push は兄弟コミットを作らない',
+      'ref の遅延（#316）: Push 成功後の ref 読みが古い親を返しても、コミット取得で自分の Push の実在と親が確認できれば衝突ダイアログは出ず、次の Push は兄弟コミットを作らない',
     async run({ world, repoName }) {
       seedBase(world)
       const rec = new GoldenRecorder(world, 'T32', 'S07・#316')
@@ -164,20 +164,53 @@ export const RESUME_SCENARIOS: Scenario[] = [
       await rec.mark('A が Pull')
       world.clock.advance(60_000)
       a.edit('a', 'a1\nA2\na3\n')
+      // 実機ログ（2026-12-21）の順序: Push 成功 → 直後の ref-verify が古い親を返す →
+      // 約 26 秒後の stale 判定でも古い親のまま → 再試行は成功し、その親は自分の Push。
+      // ここでは遅延の読み回数を多めにし、stale 判定の時点でも ref が古いままにする
       world.remote.refReadLag(2)
       await a.push()
       await rec.mark('A が Push（直後の ref の読みは 2 回、古い値を返す）')
       const first = world.remote.headOf()!
       world.clock.advance(60_000)
       a.edit('a', 'a1\nA2\nA3\n')
-      uiRecorder.answerChoice('push')
       await a.push()
-      await rec.mark('A がもう一度 Push')
-      expect(dialogOptions()).toEqual([['pull', 'push', 'cancel']])
+      await rec.mark('A がもう一度 Push（stale 判定は古い親を見るが、コミット取得で確認して続行）')
+      // #316 修正前はここで衝突ダイアログ（pull / push / cancel）が出た。修正後は出ない
+      expect(dialogOptions()).toEqual([])
       expect(world.remote.getCommit(world.remote.headOf()!).parents).toEqual([first])
       expect(a.state().lastKnownCommitSha).toBe(world.remote.headOf())
       expect(a.state().isDirty).toBe(false)
       return rec.finish([a])
+    },
+  },
+  {
+    id: 'T32-conflict',
+    title:
+      'ref の遅延の救済は実競合を省かない（#316）: リモートが別の端末の未知のコミットへ進んでいれば、従来どおり衝突ダイアログが出る',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T32-conflict', 'S07・#316')
+      const [a, b] = await twoDevices(world, repoName, rec)
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nA2\na3\n')
+      await a.push()
+      await rec.mark('A が Push（この Push 成功が A の保持 SHA の由来になる）')
+      world.clock.advance(60_000)
+      await b.pull()
+      b.edit('a', 'a1\nFROM-B\na3\n')
+      await b.push()
+      await rec.mark(
+        'B が A の Push を取り込んでから同じ行を編集して Push（A にとって未知のコミットへ前進）'
+      )
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nFROM-A\na3\n')
+      uiRecorder.answerChoice('push')
+      await a.push()
+      await rec.mark('A が同じ行を編集して Push（未知の前進なので確認は省かれない）')
+      expect(dialogOptions()).toEqual([['pull', 'push', 'cancel']])
+      expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nFROM-A\na3\n')
+      expect(a.state().lastKnownCommitSha).toBe(world.remote.headOf())
+      return rec.finish([a, b])
     },
   },
   {
@@ -197,10 +230,9 @@ export const RESUME_SCENARIOS: Scenario[] = [
         a.edit('a', `a1\nA${n}\na3\n`)
         // 兄弟コミットにならない根拠は #387（#396）の非 force の ref 更新。古い ref を親に作った Push は PATCH が 422 になり、
         // 再取得 → 自動マージ → 再 Push で 200 になる（2・3 回目とも）。
-        // 1 回目は遅延の前。2 回目以降は、古い ref を読んで stale と誤検出し、1 回聞かれる。
-        // #433: 422 のあとの再実行は、先端が負けた親から動いて見えるまで読み直してから進むので、
-        // 再実行の入口で同じ誤検出をもう一度聞かない（#433 の前は 2 回聞かれていた）
-        if (n >= 2) uiRecorder.answerChoice('push')
+        // 1 回目は遅延の前。2 回目以降の入口の stale 判定は、#316 の再確認（コミット取得で自分の
+        // Push の実在と親を確認）で続行できるため、誤検出のダイアログは出ない。
+        // #433: 422 のあとの再実行は、先端が負けた親から動いて見えるまで読み直してから進む
         await a.push()
         chain.push(world.remote.headOf()!)
         await rec.mark(`A が ${n} 回目の Push（ref の遅延中）`)
@@ -208,7 +240,7 @@ export const RESUME_SCENARIOS: Scenario[] = [
       for (let i = 1; i < chain.length; i++) {
         expect(world.remote.getCommit(chain[i]).parents).toEqual([chain[i - 1]])
       }
-      expect(dialogOptions()).toHaveLength(2)
+      expect(dialogOptions()).toHaveLength(0)
       expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nA3\na3\n')
       return rec.finish([a])
     },

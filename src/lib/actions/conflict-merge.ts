@@ -62,6 +62,7 @@ import {
 } from '../sync/three-way-merge'
 import { MERGE_COMPARE_TIMEOUT_MS, MERGE_HEAD_CHECK_TIMEOUT_MS } from '../sync/constants'
 import { getSyncTarget, type RepoKey } from '../sync/sync-target'
+import { markLastKnownFromPull } from '../sync/last-known-origin'
 import { appState, appActions } from '../app-state.svelte'
 
 /** 自動マージしない理由（ダイアログに表示する） */
@@ -584,6 +585,8 @@ export async function applyConflictMerge(
     plan.archive?.remote.notes,
     plan.archive?.remote.leaves
   )
+  // #316: マージでリモートに揃えた SHA は Pull 由来として記録する（遅れ救済の対象にしない）
+  markLastKnownFromPull(plan.remoteSha)
   lastKnownCommitSha.value = plan.remoteSha
   lastPulledPushCount.value = plan.home.remote.metadata.pushCount
   isStale.value = false

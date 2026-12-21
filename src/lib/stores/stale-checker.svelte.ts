@@ -26,8 +26,10 @@ import {
   githubConfigured,
 } from './stores.svelte'
 import { checkStaleStatus as checkStaleStatusRaw } from '../api/sync'
+import type { CheckStaleStatusOptions } from '../api/sync'
 import { getPushInFlightAt, setPushInFlightAt } from '../data/storage'
 import { PUSH_IN_FLIGHT_EXPIRY_MS } from '../sync/constants'
+import { getLastKnownContext, markLastKnownFromPush } from '../sync/last-known-origin'
 import { remoteCheckIntervalMs } from '../sync/intervals'
 
 /**
@@ -39,7 +41,14 @@ export async function executeStaleCheck(
   lastCommitSha: string | null
 ): Promise<StaleCheckResult> {
   try {
-    const result = await checkStaleStatusRaw(settingsValue, lastCommitSha)
+    // #316: 由来が Push 成功のときだけ、ref 追従遅れの再確認の文脈を渡す。
+    // Pull 由来・復元由来には救済を広げない（last-known-origin.ts 参照）
+    const ctx = getLastKnownContext(lastCommitSha)
+    const options: CheckStaleStatusOptions | undefined =
+      ctx?.origin === 'push' && ctx.pushSha
+        ? { lag: { pushSha: ctx.pushSha, pushParentSha: ctx.pushParentSha } }
+        : undefined
+    const result = await checkStaleStatusRaw(settingsValue, lastCommitSha, options)
     return result
   } finally {
     // チェック時刻を更新（成功・失敗・エラーに関わらず必ず実行）
@@ -135,6 +144,8 @@ export function tryRescueStalePush(
     // Pushは成功していたとみなし、SHAのみ更新してstaleを回避
     // スナップショットとダーティは変更しない（push後の追加編集を保護）
     console.log(`${logContext}: push-in-flight detected, updating SHA only`)
+    // #316: 救済で揃えた先は自分の Push のコミット。由来は Push 成功として保持する
+    markLastKnownFromPush(result.remoteCommitSha, result.localCommitSha)
     lastKnownCommitSha.value = result.remoteCommitSha
     setPushInFlightAt(undefined)
     isStale.value = false
