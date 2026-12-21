@@ -355,7 +355,8 @@ body {
 }
 
 .content-wrapper.single-pane {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   /* #437: 縦スクロールはペイン側に任せ、横ドラッグはページャーが受け取る */
   touch-action: pan-y;
 }
@@ -369,6 +370,29 @@ body {
   display: flex;
   width: 200%;
   height: 100%;
+  /* #440: grid アイテムの最小サイズ（min-content）に押し広げられ、
+     カラムが画面幅より広くなるのを防ぐ。縦方向も同様に、背の高い
+     内容（長文エディタ等）でトラックが伸びて内側のスクロールが
+     死なないよう min-height も 0 にする（#438 前はカラム自身が
+     grid アイテムで min-height: 0 を持っていた） */
+  min-width: 0;
+  min-height: 0;
+}
+
+/* #440: touch-action は継承されないため、実際に指が触れる内側の
+   スクロール要素にも pan-y を効かせる（これがないとブラウザが
+   ジェスチャーをスクロール用に取り上げ pointercancel になる） */
+.content-wrapper.single-pane .main-pane,
+.content-wrapper.single-pane .view-container,
+.content-wrapper.single-pane .preview-section,
+.content-wrapper.single-pane .cm-scroller {
+  touch-action: pan-y;
+}
+
+/* #440: 横スクロールが本当に要る要素は例外として残す
+   （ページャー側でも innerCanScrollHorizontally がそちらを優先する） */
+.content-wrapper.single-pane .preview-content pre {
+  touch-action: pan-x pan-y;
 }
 
 .content-wrapper.single-pane .pager-track.dragging {

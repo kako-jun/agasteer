@@ -328,6 +328,16 @@
     settlePager(target)
   }
 
+  // #440: ロック時に setPointerCapture でキャプチャを wrapper へ移すと、
+  // 元のタッチ対象（子要素）の暗黙キャプチャが解放され、その
+  // lostpointercapture がバブリングで wrapper に届いてドラッグが
+  // 即座に打ち切られてしまう。wrapper 自身がキャプチャを失った
+  // ときだけ打ち切る。
+  function handlePagerLostPointerCapture(e: PointerEvent) {
+    if (e.target !== pagerViewportEl) return
+    endPagerDrag(e, true)
+  }
+
   function handlePagerClickCapture(e: MouseEvent) {
     if (suppressNextClick) {
       suppressNextClick = false
@@ -489,7 +499,7 @@
       onpointermove={handlePagerPointerMove}
       onpointerup={(e) => endPagerDrag(e, false)}
       onpointercancel={(e) => endPagerDrag(e, true)}
-      onlostpointercapture={(e) => endPagerDrag(e, true)}
+      onlostpointercapture={handlePagerLostPointerCapture}
       onclickcapture={handlePagerClickCapture}
     >
       <div class="pane-divider" class:hidden={!appState.isDualPane}></div>
