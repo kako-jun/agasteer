@@ -6,6 +6,8 @@
     pushVariant?: 'success' | 'error' | ''
     /** Push 中の残りステージ数（5→1）。null なら非表示（#238） */
     pushCountdown?: number | null
+    /** Push トーストのアクション（再確認中のキャンセル等。#316）。null なら非表示 */
+    pushAction?: { label: string; run: () => void } | null
   }
 
   let {
@@ -14,6 +16,7 @@
     pushMessage = '',
     pushVariant = '',
     pushCountdown = null,
+    pushAction = null,
   }: Props = $props()
 </script>
 
@@ -42,6 +45,12 @@
           <span class="countdown" aria-live="polite">{pushCountdown}</span>
         {:else}
           {pushMessage}
+        {/if}
+        {#if pushAction}
+          <!-- #316: 再確認中のキャンセル。トーストはペインのガラス効果（inert）の外にあるため押せる -->
+          <button type="button" class="toast-action" onclick={() => pushAction.run()}>
+            {pushAction.label}
+          </button>
         {/if}
       </div>
     {/if}
@@ -80,6 +89,18 @@
     align-items: center;
     justify-content: center;
     line-height: 1.4;
+  }
+
+  /* #316: トースト内のアクション（キャンセル）ボタン */
+  .toast-action {
+    margin-left: 0.5rem;
+    padding: 0.15rem 0.6rem;
+    border: 1px solid currentColor;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
   }
 
   /* #238: FF 風カウントダウン付きの2行レイアウト */

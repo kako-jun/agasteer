@@ -843,7 +843,7 @@ describe('pushAllWithTreeAPI: 診断ログ連携 (#317)', () => {
     expect(verifyIdx).toBeGreaterThan(patchIdx)
   })
 
-  it('noChanges 経路では ref 読み直しが走らず、parentSha は現在の HEAD', async () => {
+  it('noChanges 経路では ref 読み直しが走らず、parentSha は付けない（HEAD の親は不明。#316）', async () => {
     const leafPath = '.agasteer/notes/MyNote/MyLeaf.md'
     const leafSha = await calculateGitBlobSha('fresh content')
     const existingMeta = {
@@ -866,7 +866,8 @@ describe('pushAllWithTreeAPI: 診断ログ連携 (#317)', () => {
 
     expect(res.message).toBe('github.noChanges')
     expect(res.commitSha).toBe('head-commit-sha')
-    expect(res.parentSha).toBe('head-commit-sha')
+    // HEAD は自分の作ったコミットではないため、その親を名乗らない
+    expect(res.parentSha).toBeUndefined()
     expect(refGets()).toHaveLength(1)
   })
 

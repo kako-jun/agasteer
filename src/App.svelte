@@ -24,6 +24,7 @@
   import {
     pushToastState,
     pushToastCountdown,
+    pushToastAction,
     pullToastState,
     modalState,
     showPullToast,
@@ -593,6 +594,7 @@
       pushMessage={pushToastState.value.message}
       pushVariant={pushToastState.value.variant}
       pushCountdown={pushToastCountdown.value}
+      pushAction={pushToastAction.value}
     />
 
     {#if appState.showInstallBanner}

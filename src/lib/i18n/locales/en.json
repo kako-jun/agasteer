@@ -463,7 +463,8 @@
   },
   "loading": {
     "pulling": "Pulling...",
-    "pushing": "Pushing..."
+    "pushing": "Pushing...",
+    "staleRechecking": "Rechecking the remote state…"
   },
   "github": {
     "tokenNotSet": "Token not set",

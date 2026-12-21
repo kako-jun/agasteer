@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => ({
   // #238: Push 完了トースト専用入口（通常完了・タイムアウト・orphan 遅延成功）
   showPushCompletionToast: vi.fn(),
   showStickyPushToast: vi.fn(),
+  setPushToastAction: vi.fn(),
   clearPushToast: vi.fn(),
   // #238: Push 進捗カウントダウン
   setPushToastCountdown: vi.fn(),
@@ -141,6 +142,7 @@ vi.mock('../ui', () => ({
   showPushToast: mocks.showPushToast,
   showPushCompletionToast: mocks.showPushCompletionToast,
   showStickyPushToast: mocks.showStickyPushToast,
+  setPushToastAction: mocks.setPushToastAction,
   clearPushToast: mocks.clearPushToast,
   setPushToastCountdown: mocks.setPushToastCountdown,
 }))
@@ -199,6 +201,7 @@ vi.mock('svelte', () => ({
 
 const { pushToGitHub } = await import('./git')
 const { resetLocalCompleteness } = await import('../stores/local-completeness')
+const { getLastKnownContext, resetLastKnownContext } = await import('../sync/last-known-origin')
 
 const LATE = 'a'.repeat(40)
 
@@ -294,6 +297,36 @@ describe('observeOrphanPush の診断記録 (#317)', () => {
     ])
     // 後続 Push のフラグ（stamp+1）は自分のものでないので inflight-clear は記録されない
     expect(clears()).toHaveLength(0)
+  })
+
+  it('follow: 由来の親 SHA は保持 SHA ではなく lateResult.parentSha で記録する (#316)', async () => {
+    resetLastKnownContext()
+    const { resolvePush, stamp } = await runTimeoutPush()
+    mocks.getPushInFlightAt.mockReturnValue(stamp)
+    // 保持 SHA（local-sha）は親ではない。親はこの Push が実際に乗った 'real-parent'
+    await settleAfter(10, () => resolvePush({ ...success, parentSha: 'real-parent' }))
+    expect(getLastKnownContext(LATE)).toEqual({
+      origin: 'push',
+      pushSha: LATE,
+      pushParentSha: 'real-parent',
+    })
+  })
+
+  it('verify-align: 由来の親 SHA は保持 SHA ではなく lateResult.parentSha で記録する (#316)', async () => {
+    resetLastKnownContext()
+    const { resolvePush, stamp } = await runTimeoutPush()
+    mocks.getPushInFlightAt.mockReturnValue(stamp + 1)
+    mocks.executeStaleCheck.mockResolvedValue({
+      status: 'stale',
+      localCommitSha: 'local-sha',
+      remoteCommitSha: LATE,
+    })
+    await settleAfter(10, () => resolvePush({ ...success, parentSha: 'real-parent' }))
+    expect(getLastKnownContext(LATE)).toEqual({
+      origin: 'push',
+      pushSha: LATE,
+      pushParentSha: 'real-parent',
+    })
   })
 
   it.each([

@@ -57,6 +57,9 @@ export interface ModalState {
 export {
   pushToastState,
   pushToastCountdown,
+  pushToastAction,
+  setPushToastAction,
+  type PushToastAction,
   PUSH_COUNTDOWN_MIN_HOLD_MS,
   showPushToast,
   showPushCompletionToast,

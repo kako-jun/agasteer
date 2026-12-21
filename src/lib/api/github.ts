@@ -699,12 +699,14 @@ export async function pushAllWithTreeAPI(
       existingArchiveMetadata,
     })
     if (!hasAnyChanges) {
-      // 変更がない場合は何もせずに成功を返す
+      // 変更がない場合は何もせずに成功を返す。
+      // parentSha は付けない: この HEAD は自分の作ったコミットではなく、その親は
+      // ここでは分からない。HEAD 自身を親として記録すると、由来（#316）が
+      // 「自分の Push 成功とその親」という意味とずれてしまう
       return {
         success: true,
         message: 'github.noChanges',
         commitSha: currentCommitSha ?? undefined,
-        parentSha: currentCommitSha ?? undefined,
       }
     }
 

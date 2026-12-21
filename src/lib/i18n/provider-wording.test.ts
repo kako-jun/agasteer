@@ -81,6 +81,14 @@ const GITLAB_ONLY_NEW_KEYS = [
 ]
 
 /**
+ * 同期先に依らない新しいキー。理由つきで列挙する（ここに無いキーが増えたら下のテストが落ちる）
+ */
+const GENERAL_NEW_KEYS: Record<string, string> = {
+  'loading.staleRechecking':
+    '#316: 手動 Push の ref 追従遅れ再確認中の進行表示。同期先の名前を含まない中立な文言',
+}
+
+/**
  * 同期先が決まる前（URL 未入力・未認識）だけ出す、中立の新しいキー（#384・設計書 §3.3）。
  * GitHub の利用者にも、URL を入れる前は見える（設定の見出し「GitHub連携」の代わり、
  * 無効にしたトークン欄の下の「先にリポジトリの URL を入れてください」、Push/Pull のアイコンの読み上げ「Push」「Pull」）
@@ -138,7 +146,7 @@ describe.each(['ja', 'en'] as const)('文言の差し込み（%s）', (lang) => 
     expect(Object.keys(base).filter((k) => !(k in now))).toEqual([])
   })
 
-  it('増えたキーは、直書きだった英語の 4 キーと、GitLab 専用の固定文言と、認識前の中立の見出しと、同期先に依らないキーだけ', () => {
+  it('増えたキーは、直書きだった英語の 4 キーと、GitLab 専用の固定文言と、認識前の中立の見出しと、理由つきで列挙した同期先に依らないキーだけ', () => {
     expect(
       Object.keys(now)
         .filter((k) => !(k in base))
@@ -148,6 +156,7 @@ describe.each(['ja', 'en'] as const)('文言の差し込み（%s）', (lang) => 
         ...Object.keys(NEW_KEY_EXPECTED_GITHUB_OUTPUT),
         ...GITLAB_ONLY_NEW_KEYS,
         ...NEUTRAL_NEW_KEYS,
+        ...Object.keys(GENERAL_NEW_KEYS),
         ...PROVIDER_INDEPENDENT_NEW_KEYS,
       ].sort()
     )

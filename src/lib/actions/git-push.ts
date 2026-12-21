@@ -6,6 +6,7 @@ import {
   clearPushToast,
   clearPushToastIfSticky,
   setPushToastCountdown,
+  setPushToastAction,
 } from '../ui'
 // #321: 競合は全経路共通の resolveConflict（比較 → 自動マージ、できなければダイアログ）を通す
 import { resolveConflict, forgetNotifiedMergeFailure } from './conflict-resolve'
@@ -84,6 +85,7 @@ import {
   RACE_RETRY_HEAD_WAIT_MS,
 } from '../sync/constants'
 import { getSyncTarget, type RepoKey } from '../sync/sync-target'
+import { markLastKnownFromPush, markLastKnownFromPull } from '../sync/last-known-origin'
 import { observeOrphanPush } from './git-orphan'
 import { describeStaleCheckFailure } from './stale-check-failure'
 // #317: バグレポート用診断ログ（記録専用。既存の制御フローには影響しない）
@@ -316,7 +318,50 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
     }
 
     // Stale編集かどうかチェック（共通関数で時刻も更新）
-    const staleResult = await executeStaleCheck(settings.value, lastKnownCommitSha.value)
+    // #316: 手動 Push では、ref 追従遅れの再確認が走る間（最大で総予算 40 秒）UI ロックの
+    // まま待つことになるため、再確認に入った時点で進行表示（Push トースト）を出し、
+    // キャンセル可能にする。キャンセルの signal は判定・再確認の全 fetch に貫通する。
+    // キャンセル時は結果が check_failed になるが、ユーザーが自分で止めた操作なので
+    // エラー表示はせず静かに中止する。無人の自動 Push は表示もキャンセルもしない
+    const recheckAbort = options?.unattended ? null : new AbortController()
+    let recheckShown = false
+    let staleResult: StaleCheckResult
+    try {
+      staleResult = await executeStaleCheck(settings.value, lastKnownCommitSha.value, {
+        ...(recheckAbort
+          ? {
+              signal: recheckAbort.signal,
+              onLagRecheck: () => {
+                recheckShown = true
+                showStickyPushToast($_('loading.staleRechecking'))
+                setPushToastAction({
+                  label: $_('common.cancel'),
+                  run: () => recheckAbort.abort(),
+                })
+              },
+            }
+          : {}),
+      })
+    } catch (e) {
+      // #316 再レビュー: executeStaleCheck が例外を投げた経路でも、再確認トーストと
+      // キャンセルボタンを残さない（正常 return 経路の片付けに寄せる）。例外は投げ直す
+      if (recheckShown) {
+        setPushToastAction(null)
+        clearPushToast()
+      }
+      throw e
+    }
+    if (recheckAbort?.signal.aborted) {
+      // ユーザーが再確認をキャンセルした。何も送らずに終わる（表示も片付ける）
+      clearPushToast()
+      recordDiag('push-aborted-recheck-cancelled', { auto: options?.unattended === true })
+      return
+    }
+    if (recheckShown) {
+      // 再確認の表示はここまで。以後の表示（競合ダイアログ・送信中トースト）に譲る
+      setPushToastAction(null)
+      clearPushToast()
+    }
 
     // #235 / #360 T37: リモートの状態が取れない（check_failed）ときは、手動でも自動でも Push しない。
     // 送信は手元の全体でリモートを置き換えるので、判定できないまま送ると他の端末の変更を消しかねない。
@@ -681,6 +726,15 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
       // noChangesで更新しないと、lastKnownCommitShaがドリフトして次回のstaleチェックで
       // 誤検出（pull/push選択ダイアログの誤表示）につながる。
       if (result.commitSha) {
+        if (result.message === 'github.noChanges') {
+          // #316: noChanges の HEAD は自分の送ったコミットとは限らない（他端末の
+          // コミットかもしれない）。「Push 成功」由来にすると、その HEAD に対する
+          // 遅れ救済が誤って効きうるため、リモートに揃えた記録（Pull 由来）にする
+          markLastKnownFromPull(result.commitSha)
+        } else {
+          // #316: 由来（Push 成功）と親 SHA を保持する。次回 stale 判定の遅れ救済はこの記録があるときだけ効く
+          markLastKnownFromPush(result.commitSha, result.parentSha ?? null)
+        }
         lastKnownCommitSha.value = result.commitSha
         isStale.value = false
       }

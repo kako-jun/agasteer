@@ -14,6 +14,7 @@
 
 import { recordDiag } from '../diagnostics/record'
 import type { RepoKey } from '../sync/sync-target'
+import { markLastKnownFromRestore } from '../sync/last-known-origin'
 import {
   notes,
   leaves,
@@ -129,6 +130,8 @@ async function applyRehydrateForRepo(repoKey: RepoKey): Promise<void> {
   // setPersistedCommitSha への書き込みはスキップされる）
   const oldCommitSha = lastKnownCommitSha.value
   lastKnownCommitSha.value = getPersistedCommitSha()
+  // #316: 復元由来として記録する（遅れ救済は広げない）
+  markLastKnownFromRestore(lastKnownCommitSha.value)
   // #317: 診断ログ（記録専用）
   recordDiag('rehydrate-sha', { oldSha: oldCommitSha, newSha: lastKnownCommitSha.value })
   metadata.value = (await getPersistedMetadata()) ?? {

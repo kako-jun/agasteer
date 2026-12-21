@@ -14,6 +14,7 @@ import { _ } from '../i18n'
 // #317: バグレポート用診断ログ（記録専用）
 import { recordDiag } from '../diagnostics/record'
 import { getSyncTarget } from '../sync/sync-target'
+import { markLastKnownFromPush } from '../sync/last-known-origin'
 
 /**
  * #235: タイムアウトで UI をあきらめた後の orphan Push を観測する。
@@ -89,6 +90,10 @@ export function observeOrphanPush(pushPromise: Promise<PushResult>, inFlightStam
           console.log(
             `Orphan push settled successfully after timeout; updating lastKnownCommitSha to ${lateResult.commitSha}`
           )
+          // #316: orphan の着地も Push 成功。親はこの Push が実際に乗った親
+          // （lateResult.parentSha = Push 開始時に読んだ HEAD）。保持 SHA は別の
+          // 経路で進んでいることがあるため、親として記録してはならない
+          markLastKnownFromPush(lateResult.commitSha, lateResult.parentSha ?? null)
           lastKnownCommitSha.value = lateResult.commitSha
           isStale.value = false
           recordDiag('orphan-settled', {
@@ -127,6 +132,7 @@ export function observeOrphanPush(pushPromise: Promise<PushResult>, inFlightStam
               console.log(
                 `Orphan push verification: remote HEAD matches orphan commit; aligning lastKnownCommitSha to ${check.remoteCommitSha}`
               )
+              markLastKnownFromPush(check.remoteCommitSha, lateResult.parentSha ?? null)
               lastKnownCommitSha.value = check.remoteCommitSha
               recordDiag('orphan-settled', {
                 stamp: inFlightStamp,

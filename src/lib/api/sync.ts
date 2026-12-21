@@ -2,6 +2,9 @@ import type { Note, Leaf, Settings, Metadata, StaleCheckResult } from '../types'
 import { pushAllWithTreeAPI, pullFromGitHub, fetchRemoteHeadSha } from './github'
 import type { PullOptions, RateLimitInfo } from './github'
 import type { PushProgressCallback } from '../sync/push-stages'
+import { STALE_REF_LAG_BUDGET_MS, STALE_REF_LAG_POLL_INTERVAL_MS } from '../sync/constants'
+import { resolveStaleRefLag, type RefLagDeps } from '../sync/stale-ref-lag'
+import { recordDiag } from '../diagnostics/record'
 
 export type { PullOptions, PullPriority, LeafSkeleton, RateLimitInfo } from './github'
 export type { StaleCheckResult } from '../types'
@@ -221,15 +224,66 @@ export async function executePull(settings: Settings, options?: PullOptions): Pr
  * @param lastKnownCommitSha - 最後に同期した時点のcommit SHA（一度も同期していなければnull）
  * @returns StaleCheckResult - 明確な状態を持つ結果オブジェクト
  */
+/**
+ * #316: ref 追従遅れの再確認に使う文脈と差し替え口。
+ * `lag` は由来が Push 成功のときだけ呼び出し側（executeStaleCheck）が渡す。
+ * `deps` はテスト用の差し替え（通常は実リモート・実時計を使う）。
+ */
+export interface CheckStaleStatusOptions {
+  lag?: {
+    /** 自分の Push 成功 SHA（= lastKnownCommitSha と一致していること） */
+    pushSha: string
+    /** Push 開始時に読んだ親 SHA（既知列） */
+    pushParentSha: string | null
+    /** 再確認の総予算の差し替え（テスト用。通常は STALE_REF_LAG_BUDGET_MS） */
+    budgetMs?: number
+    /** 読み直し間隔の差し替え（テスト用） */
+    pollIntervalMs?: number
+    signal?: AbortSignal
+  }
+  /** 打ち切り。初回 HEAD 取得と再確認の全 fetch に貫通させる（#316） */
+  signal?: AbortSignal
+  /** 遅れ候補と判定し、再確認（コミット取得・ポーリング）に入る直前に 1 回だけ呼ぶ（進行表示用） */
+  onLagRecheck?: () => void
+  deps?: Partial<RefLagDeps>
+}
+
 export async function checkStaleStatus(
   settings: Settings,
-  lastKnownCommitSha: string | null
+  lastKnownCommitSha: string | null,
+  options?: CheckStaleStatusOptions
 ): Promise<StaleCheckResult> {
-  const result = await fetchRemoteHeadSha(settings)
+  const result = await fetchRemoteHeadSha(settings, options?.signal ?? options?.lag?.signal)
 
   switch (result.status) {
     case 'success':
       if (lastKnownCommitSha && result.commitSha !== lastKnownCommitSha) {
+        // #316: リモートが自分の Push 成功 SHA より古く見える場合は、競合と即断せず
+        // ref の追従遅れ候補として再確認する（由来が Push 成功のときだけ渡される）
+        if (options?.lag && options.lag.pushSha === lastKnownCommitSha) {
+          const lagResult = await resolveLag(settings, result.commitSha, options)
+          if (lagResult === 'up_to_date') return { status: 'up_to_date' }
+          if (lagResult === 'unresolved') {
+            // 上限を超えてもリモート状態を確認できない。競合ダイアログや上書きへ
+            // 進まず、check_failed として安全に中止する（Push は中止、定期チェックは現状維持）
+            return {
+              status: 'check_failed',
+              reason: {
+                status: 'network_error',
+                error: new Error('stale ref lag unresolved within budget (#316)'),
+              },
+            }
+          }
+          if (lagResult !== null) {
+            // ポーリング中に別の未知コミットへ進んでいた → その SHA で従来の stale
+            return {
+              status: 'stale',
+              remoteCommitSha: lagResult,
+              localCommitSha: lastKnownCommitSha,
+            }
+          }
+          // lagResult === null: 遅れ候補ではない → 従来の stale へ
+        }
         return {
           status: 'stale',
           remoteCommitSha: result.commitSha,
@@ -254,5 +308,93 @@ export async function checkStaleStatus(
     case 'network_error':
       // チェック失敗 - 理由を添えて返す
       return { status: 'check_failed', reason: result }
+  }
+}
+
+/**
+ * #316: 遅れ候補の再確認を実行する。
+ * @returns 'up_to_date'（確認できたので続行）/ 'unresolved'（上限超過。安全に中止）/
+ *   進んでいた先の SHA（従来の stale）/ null（遅れ候補ではない。従来の stale）
+ */
+async function resolveLag(
+  settings: Settings,
+  remoteSha: string,
+  options: CheckStaleStatusOptions
+): Promise<'up_to_date' | 'unresolved' | string | null> {
+  const lag = options.lag!
+  // 遅れ候補（リモートが Push 成功 SHA の親に一致）のときだけ、再確認に入る前に
+  // 呼び出し側へ知らせる。手動 Push の進行表示（再確認中＋キャンセル）はこれを受けた側が出す。
+  // 候補でない・既に追いついている場合は再確認自体が走らないため知らせない
+  if (lag.pushParentSha !== null && remoteSha === lag.pushParentSha) {
+    options.onLagRecheck?.()
+  }
+  const deps: RefLagDeps = {
+    fetchHeadSha:
+      options.deps?.fetchHeadSha ??
+      (async (signal?: AbortSignal) => {
+        const head = await fetchRemoteHeadSha(settings, signal)
+        return head.status === 'success' ? head.commitSha : null
+      }),
+    fetchCommitInfo:
+      options.deps?.fetchCommitInfo ??
+      (async (sha: string, signal?: AbortSignal) => {
+        try {
+          // 遅れ候補のときだけ使う別経路。sync.ts は広く import されるため、
+          // リモート実装一式は静的 import せず、必要になった時点で読み込む
+          const { createSyncRemote } = await import('./remote')
+          const info = await createSyncRemote(settings).getCommitInfo(
+            sha,
+            signal ? { signal } : undefined
+          )
+          return info.kind === 'ok'
+            ? { kind: 'ok' as const, parentSha: info.parentSha }
+            : { kind: 'failed' as const }
+        } catch {
+          return { kind: 'failed' as const }
+        }
+      }),
+    budgetMs: options.deps?.budgetMs ?? lag.budgetMs ?? STALE_REF_LAG_BUDGET_MS,
+    pollIntervalMs:
+      options.deps?.pollIntervalMs ?? lag.pollIntervalMs ?? STALE_REF_LAG_POLL_INTERVAL_MS,
+    sleep:
+      options.deps?.sleep ??
+      ((ms: number, signal?: AbortSignal) =>
+        // 打ち切られたら間隔の途中でも即座に戻る（キャンセルが次の読み直しまで遅れないように）
+        new Promise<void>((resolve) => {
+          if (signal?.aborted) {
+            resolve()
+            return
+          }
+          const timer = setTimeout(done, ms)
+          function done() {
+            clearTimeout(timer)
+            signal?.removeEventListener('abort', done)
+            resolve()
+          }
+          signal?.addEventListener('abort', done, { once: true })
+        })),
+    now: options.deps?.now ?? (() => Date.now()),
+    signal: options.deps?.signal ?? options.signal ?? lag.signal,
+  }
+  const outcome = await resolveStaleRefLag({
+    remoteSha,
+    pushSha: lag.pushSha,
+    pushParentSha: lag.pushParentSha,
+    deps,
+  })
+  if (outcome.kind === 'not-candidate') return null
+  recordDiag('stale-ref-lag', {
+    outcome: outcome.kind,
+    remoteSha,
+    localSha: lag.pushSha,
+  })
+  switch (outcome.kind) {
+    case 'confirmed-commit':
+    case 'caught-up':
+      return 'up_to_date'
+    case 'advanced':
+      return outcome.remoteSha
+    case 'unresolved':
+      return 'unresolved'
   }
 }

@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => ({
   // #238: Push 完了トースト専用入口（通常完了・タイムアウト・orphan 遅延成功）
   showPushCompletionToast: vi.fn(),
   showStickyPushToast: vi.fn(),
+  setPushToastAction: vi.fn(),
   clearPushToast: vi.fn(),
   // #238: Push 進捗カウントダウン
   setPushToastCountdown: vi.fn(),
@@ -150,6 +151,7 @@ vi.mock('../ui', () => ({
   showPushToast: mocks.showPushToast,
   showPushCompletionToast: mocks.showPushCompletionToast,
   showStickyPushToast: mocks.showStickyPushToast,
+  setPushToastAction: mocks.setPushToastAction,
   clearPushToast: mocks.clearPushToast,
   setPushToastCountdown: mocks.setPushToastCountdown,
 }))

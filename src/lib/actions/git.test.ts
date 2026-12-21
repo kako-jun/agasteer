@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => ({
   // #238: Push 完了トースト専用入口（通常完了・タイムアウト・orphan 遅延成功）
   showPushCompletionToast: vi.fn(),
   showStickyPushToast: vi.fn(),
+  setPushToastAction: vi.fn(),
   clearPushToast: vi.fn(),
   // #238: Push 進捗カウントダウン
   setPushToastCountdown: vi.fn(),
@@ -156,6 +157,7 @@ vi.mock('../ui', () => ({
   showPushToast: mocks.showPushToast,
   showPushCompletionToast: mocks.showPushCompletionToast,
   showStickyPushToast: mocks.showStickyPushToast,
+  setPushToastAction: mocks.setPushToastAction,
   clearPushToast: mocks.clearPushToast,
   setPushToastCountdown: mocks.setPushToastCountdown,
 }))
@@ -229,6 +231,7 @@ vi.mock('svelte', () => ({
 
 const { pushToGitHub, pullFromGitHub } = await import('./git')
 const { resetLocalCompleteness } = await import('../stores/local-completeness')
+const { getLastKnownContext, resetLastKnownContext } = await import('../sync/last-known-origin')
 // #332 B: 手動 Push は、端末の内容が完全でないと確認が出る。既存のテストは「完全」な端末を前提にする
 beforeEach(() => {
   resetLocalCompleteness({ pulledOnce: true, cacheBroken: false })
@@ -732,6 +735,33 @@ describe('pushToGitHub Phase 2成功時のmetadata.pushCount追従 (#293)', () =
     expect(stores.metadata.value.pushCount).toBe(9)
   })
 
+  it('noChanges の HEAD は Push 成功由来にしない（他端末のコミットかもしれないため Pull 由来で記録。#316）', async () => {
+    resetLastKnownContext()
+    mocks.executePush.mockResolvedValue(pushNoChangesResult)
+
+    await pushToGitHub()
+
+    expect(getLastKnownContext('remote-sha')).toEqual({
+      origin: 'pull',
+      pushSha: null,
+      pushParentSha: null,
+    })
+  })
+
+  it('通常の Push 成功は Push 成功由来（親 SHA つき）で記録する（#316）', async () => {
+    resetLastKnownContext()
+    mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 5 })
+    mocks.executePush.mockResolvedValue({ ...pushSuccessResult, parentSha: 'parent-sha' })
+
+    await pushToGitHub()
+
+    expect(getLastKnownContext('remote-sha')).toEqual({
+      origin: 'push',
+      pushSha: 'remote-sha',
+      pushParentSha: 'parent-sha',
+    })
+  })
+
   it('archiveMetadata.value.pushCountは本Push成功処理で変化しない（home/archiveの非対称性の回帰確認）', async () => {
     mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 5 })
     mocks.executePush.mockResolvedValue(pushSuccessResult)
@@ -740,6 +770,118 @@ describe('pushToGitHub Phase 2成功時のmetadata.pushCount追従 (#293)', () =
 
     expect(stores.metadata.value.pushCount).toBe(5)
     expect(stores.archiveMetadata.value.pushCount).toBe(3)
+  })
+})
+
+describe('手動 Push の ref 追従遅れ再確認: 進行表示とキャンセル (#316)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stores.isPulling.value = false
+    stores.isPushing.value = false
+    stores.isPushingBackground.value = false
+    stores.isStale.value = false
+    stores.lastKnownCommitSha.value = 'local-sha'
+    stores.lastPushTime.value = 0
+    stores.notes.value = [{ id: 'note-1', name: 'Note', parentId: null, order: 0 }]
+    stores.leaves.value = [{ id: 'leaf-1', noteId: 'note-1', content: 'orig', order: 0 }]
+    appState.isArchiveLoading = false
+    appState.isFirstPriorityFetched = true
+    mocks.flushPendingSaves.mockResolvedValue(undefined)
+    mocks.fetchRemotePushCount.mockResolvedValue({ status: 'success', pushCount: 2 })
+  })
+
+  it('再確認に入ると進行表示（トースト）とキャンセルボタンを出し、終われば片付ける', async () => {
+    mocks.executeStaleCheck.mockImplementation(
+      async (_s: unknown, _sha: unknown, opts?: { onLagRecheck?: () => void }) => {
+        opts?.onLagRecheck?.()
+        return { status: 'up_to_date' }
+      }
+    )
+    mocks.executePush.mockResolvedValue({
+      success: true,
+      message: 'github.pushSuccess',
+      variant: 'success',
+      commitSha: 'new-sha',
+      parentSha: 'local-sha',
+    })
+
+    await pushToGitHub()
+
+    expect(mocks.showStickyPushToast).toHaveBeenCalledWith('loading.staleRechecking')
+    const action = mocks.setPushToastAction.mock.calls.find((c) => c[0] !== null)?.[0]
+    expect(action?.label).toBe('common.cancel')
+    expect(action?.run).toBeTypeOf('function')
+    // 再確認が終わったらアクションは下ろされる
+    expect(mocks.setPushToastAction).toHaveBeenLastCalledWith(null)
+    expect(mocks.executePush).toHaveBeenCalled()
+  })
+
+  it('キャンセルすると signal が貫通先で切れ、Push は送らず静かに中止する', async () => {
+    let seenSignal: AbortSignal | undefined
+    mocks.executeStaleCheck.mockImplementation(
+      async (
+        _s: unknown,
+        _sha: unknown,
+        opts?: { onLagRecheck?: () => void; signal?: AbortSignal }
+      ) => {
+        seenSignal = opts?.signal
+        opts?.onLagRecheck?.()
+        // ユーザーがトーストのキャンセルを押した状況を再現する
+        const action = mocks.setPushToastAction.mock.calls.find((c) => c[0] !== null)?.[0]
+        action?.run()
+        return {
+          status: 'check_failed',
+          reason: { status: 'network_error', error: new Error('aborted') },
+        }
+      }
+    )
+
+    await pushToGitHub()
+
+    expect(seenSignal?.aborted).toBe(true)
+    expect(mocks.executePush).not.toHaveBeenCalled()
+    // キャンセルはエラーではないので、失敗トーストは出さない
+    expect(mocks.showPushCompletionToast).not.toHaveBeenCalled()
+    expect(stores.isPushing.value).toBe(false)
+  })
+
+  it('無人の自動 Push では再確認の表示もキャンセルも出さない（signal も渡さない）', async () => {
+    mocks.executeStaleCheck.mockImplementation(
+      async (_s: unknown, _sha: unknown, opts?: { onLagRecheck?: () => void }) => {
+        expect(opts?.onLagRecheck).toBeUndefined()
+        return { status: 'up_to_date' }
+      }
+    )
+    mocks.executePush.mockResolvedValue({
+      success: true,
+      message: 'github.pushSuccess',
+      variant: 'success',
+      commitSha: 'new-sha',
+      parentSha: 'local-sha',
+    })
+
+    await pushToGitHub({ unattended: true })
+
+    expect(mocks.showStickyPushToast).not.toHaveBeenCalledWith('loading.staleRechecking')
+    expect(mocks.executePush).toHaveBeenCalled()
+  })
+
+  it('executeStaleCheck が例外を投げたら、再確認トーストとキャンセルボタンを片付けて例外を投げ直す', async () => {
+    mocks.executeStaleCheck.mockImplementation(
+      async (_s: unknown, _sha: unknown, opts?: { onLagRecheck?: () => void }) => {
+        opts?.onLagRecheck?.()
+        throw new Error('stale check exploded')
+      }
+    )
+
+    await expect(pushToGitHub()).rejects.toThrow('stale check exploded')
+
+    // 再確認の表示は出たが、例外経路でもアクションを下ろしトーストを消す
+    expect(mocks.showStickyPushToast).toHaveBeenCalledWith('loading.staleRechecking')
+    expect(mocks.setPushToastAction).toHaveBeenLastCalledWith(null)
+    expect(mocks.clearPushToast).toHaveBeenCalled()
+    expect(mocks.executePush).not.toHaveBeenCalled()
+    expect(stores.isPushing.value).toBe(false)
   })
 })
 

@@ -68,6 +68,7 @@ import { _ } from '../i18n'
 import { recordDiag } from '../diagnostics/record'
 import { runPendingRepoSyncIfIdle as runPendingRepoSyncIfIdleShared } from '../sync/repo-sync-queue'
 import { getSyncTarget, isSyncConfigured } from '../sync/sync-target'
+import { markLastKnownFromPull } from '../sync/last-known-origin'
 
 export async function runPendingRepoSyncIfIdle(): Promise<void> {
   // #297 should2: rehydrateForRepo 実行中なら先に完了を待ってからアイドル判定する。
@@ -477,6 +478,8 @@ export async function pullFromGitHub(
       }
 
       if (result.commitSha) {
+        // #316: 由来は Pull（Push 成功ではないので遅れ救済の対象にしない）
+        markLastKnownFromPull(result.commitSha)
         lastKnownCommitSha.value = result.commitSha
       }
       lastPulledPushCount.value = result.metadata.pushCount

@@ -36,6 +36,8 @@ export const DIAG_SCHEMA = {
   },
   /** preflight の stale 判定が取れず（check_failed）Push を中止した（#360 T37）。auto=無人の自動 Push */
   'push-aborted-check-failed': { auto: 'bool' },
+  /** #316: 手動 Push の ref 追従遅れ再確認をユーザーがキャンセルし、Push を中止した */
+  'push-aborted-recheck-cancelled': { auto: 'bool' },
   /** preflight の stale 検出（判定そのものの値） */
   'stale-detected': { remoteSha: 'sha', localSha: 'sha' },
   /** stale 直後の HEAD 再取得（記録のみ。判定には使わない） */
@@ -46,6 +48,12 @@ export const DIAG_SCHEMA = {
   },
   /** stale 時のリモート HEAD コミットの親と日時 */
   'stale-remote-commit': { headSha: 'sha', parentSha: 'sha', commitDate: 'iso' },
+  /** #316: ref 追従遅れ候補への再確認の結果（confirmed-commit / caught-up / advanced / unresolved） */
+  'stale-ref-lag': {
+    outcome: ['confirmed-commit', 'caught-up', 'advanced', 'unresolved'],
+    remoteSha: 'sha',
+    localSha: 'sha',
+  },
   /** ref を PATCH した直後に読み直した値との一致確認 */
   'ref-verify': {
     pushedSha: 'sha',
