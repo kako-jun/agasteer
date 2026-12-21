@@ -356,6 +356,52 @@ body {
 
 .content-wrapper.single-pane {
   grid-template-columns: 1fr;
+  /* #437: 縦スクロールはペイン側に任せ、横ドラッグはページャーが受け取る */
+  touch-action: pan-y;
+}
+
+/* #437 ページャー: 横向きでは従来の grid レイアウトをそのまま使うため透過させる */
+.pager-track {
+  display: contents;
+}
+
+.content-wrapper.single-pane .pager-track {
+  display: flex;
+  width: 200%;
+  height: 100%;
+  will-change: transform;
+}
+
+.content-wrapper.single-pane .left-column,
+.content-wrapper.single-pane .right-column {
+  flex: 0 0 50%;
+  width: 50%;
+}
+
+.pager-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  z-index: 120;
+  padding: 4px 6px;
+}
+
+.pager-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: none;
+  padding: 0;
+  background: var(--text);
+  opacity: 0.3;
+  cursor: pointer;
+}
+
+.pager-dot.active {
+  opacity: 0.85;
 }
 
 .pane-divider {

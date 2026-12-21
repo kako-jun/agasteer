@@ -78,6 +78,7 @@ import {
 // archive-load.svelte.ts へ抽出済み。handleWorldChange / restoreStateFromUrl
 // いずれもロード本体を performArchiveLoad() 経由で呼ぶ（#307 で二重実装を統合）。
 import { performArchiveLoad } from './archive-load.svelte'
+import { resolveUnspecifiedPaneTarget } from './pane-pager'
 // #314 N3: restoreStateFromUrl の待ち合わせロジック（世代管理・同期アイドル待ち・
 // アーカイブ待機・pane スナップショット比較）を分離したモジュール。
 import * as urlRestore from './pane-navigation-url-restore.svelte'
@@ -279,7 +280,10 @@ async function scrollLeafLineWhenReady(
   }
 }
 
-export async function handleSearchResultClick(result: SearchMatch, pane: Pane = 'left') {
+export async function handleSearchResultClick(result: SearchMatch, pane?: Pane) {
+  // #437: ペイン指定なし（縦向きのクリック／Enter）は今見えているペインで開く。
+  // 横向きでは従来どおり左ペイン。
+  pane = pane ?? resolveUnspecifiedPaneTarget(appState.isDualPane, appState.visiblePane)
   const targetNotes = result.world === 'archive' ? archiveNotes.value : notes.value
   const targetLeaves = result.world === 'archive' ? archiveLeaves.value : leaves.value
 
@@ -712,9 +716,14 @@ export function updateUrlFromState() {
   )
   params.set('left', leftPath)
 
-  const rightPath = appState.isDualPane
-    ? buildPath(rightNote.value, rightLeaf.value, rightNotes, rightView.value, rightWorld.value)
-    : leftPath
+  // #437: 縦向きでも右ペインのパスを URL・履歴に保持する（リロード／戻るで居場所を失わない）
+  const rightPath = buildPath(
+    rightNote.value,
+    rightLeaf.value,
+    rightNotes,
+    rightView.value,
+    rightWorld.value
+  )
   params.set('right', rightPath)
 
   const newUrl = `?${params.toString()}`
@@ -791,9 +800,8 @@ export async function restoreStateFromUrl() {
     if (!leftPath) leftPath = '/'
 
     const leftWorldInfo = extractWorldPrefix(leftPath)
-    // 単ペイン表示中は right パスを無視する（#314: 使われない pane のために
-    // アーカイブロードを待つ必要はない。最終的に「follow left」で上書きされる）。
-    const rp: string | null = rightPath && appState.isDualPane ? rightPath : null
+    // #437: 縦向きでも右ペインは常時マウントされるため、right パスも常に復元する。
+    const rp: string | null = rightPath ?? null
     const rightWorldInfo = rp ? extractWorldPrefix(rp) : { world: 'home' as const }
 
     const hasArchiveConfig = isSyncConfigured(settings.value)

@@ -27,14 +27,20 @@ URL-based routing means you can use the browser's back/forward buttons. Bookmark
 
 ---
 
-## Swipe Navigation (Mobile)
+## Swipe to Switch Panes (Mobile Portrait)
 
-On mobile devices, you can swipe left or right to move between sibling notes or sub-notes.
+On a phone in portrait orientation, the left and right panes are shown as two pages side by side. Swipe horizontally and the pages follow your finger, smoothly switching to the other pane. This works both in the note list and while editing a leaf.
 
-- **Swipe left**: Go to the next note
-- **Swipe right**: Go to the previous note
+- **Swipe left**: Go to the right pane
+- **Swipe right**: Go to the left pane
+- Drag only a little and let go, and you snap back to the current pane
+- The dots at the bottom of the screen show which pane you are viewing (you can also tap a dot to switch)
 
-This works on the note list screen only. Swipe is not active while editing a leaf.
+While you are selecting text, or over content that can scroll sideways (such as code blocks), that interaction takes priority. A swipe that starts at the very edge of the screen is left to the OS "back" gesture.
+
+In landscape orientation both panes are shown side by side as before. In portrait, the right pane's location is kept in the URL, so reloads and browser back/forward keep your place.
+
+In portrait, search results open in the pane you are currently viewing.
 
 ---
 

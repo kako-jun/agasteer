@@ -1,0 +1,124 @@
+import { describe, it, expect } from 'vitest'
+import {
+  PAGER,
+  isEdgeStart,
+  shouldAbandonForVertical,
+  isHorizontalLock,
+  rubberBandOffset,
+  decidePagerRelease,
+  pagerBaseOffset,
+  resolveUnspecifiedPaneTarget,
+  pagerAnimationMs,
+} from './pane-pager'
+
+const W = 400
+
+describe('isEdgeStart', () => {
+  it('左端・右端の除外ゾーン内は true', () => {
+    expect(isEdgeStart(0, W)).toBe(true)
+    expect(isEdgeStart(PAGER.edgeExclusionPx - 1, W)).toBe(true)
+    expect(isEdgeStart(W - 1, W)).toBe(true)
+    expect(isEdgeStart(W - PAGER.edgeExclusionPx + 1, W)).toBe(true)
+  })
+  it('中央付近は false', () => {
+    expect(isEdgeStart(PAGER.edgeExclusionPx, W)).toBe(false)
+    expect(isEdgeStart(W / 2, W)).toBe(false)
+  })
+})
+
+describe('shouldAbandonForVertical', () => {
+  it('縦が横の2倍超なら放棄', () => {
+    expect(shouldAbandonForVertical(20, 41)).toBe(true)
+    expect(shouldAbandonForVertical(0, 30)).toBe(true)
+  })
+  it('横が勝っていれば放棄しない', () => {
+    expect(shouldAbandonForVertical(50, 20)).toBe(false)
+    expect(shouldAbandonForVertical(30, 55)).toBe(false) // 2倍未満
+  })
+  it('微小な動きでは放棄しない', () => {
+    expect(shouldAbandonForVertical(0, 5)).toBe(false)
+  })
+})
+
+describe('isHorizontalLock', () => {
+  it('横移動がロック距離を超え縦以上ならロック', () => {
+    expect(isHorizontalLock(-30, 10)).toBe(true)
+    expect(isHorizontalLock(30, -30)).toBe(true)
+  })
+  it('移動が小さい／縦が大きいとロックしない', () => {
+    expect(isHorizontalLock(5, 0)).toBe(false)
+    expect(isHorizontalLock(20, 30)).toBe(false)
+  })
+})
+
+describe('rubberBandOffset', () => {
+  it('左ペインで右へ引くとゴム引きされる', () => {
+    expect(rubberBandOffset(100, 'left', W)).toBeCloseTo(100 * PAGER.rubberBandFactor)
+  })
+  it('左ペインで左へ（行ける方向）はそのまま', () => {
+    expect(rubberBandOffset(-100, 'left', W)).toBe(-100)
+  })
+  it('右ペインで左へ引きすぎるとゴム引きされる', () => {
+    expect(rubberBandOffset(-W - 100, 'right', W)).toBeCloseTo(-W - 100 * PAGER.rubberBandFactor)
+  })
+  it('右ペインで右へ（行ける方向）はそのまま', () => {
+    expect(rubberBandOffset(-W + 100, 'right', W)).toBe(-W + 100)
+  })
+})
+
+describe('decidePagerRelease', () => {
+  it('閾値（幅の27%）以上ドラッグしたら切り替わる', () => {
+    const at = W * PAGER.thresholdRatio
+    expect(
+      decidePagerRelease({ offsetPx: -at, velocityPxPerMs: 0, width: W, current: 'left' })
+    ).toBe('right')
+    expect(
+      decidePagerRelease({ offsetPx: -W + at, velocityPxPerMs: 0, width: W, current: 'right' })
+    ).toBe('left')
+  })
+  it('閾値未満では元のペインに戻る', () => {
+    expect(
+      decidePagerRelease({ offsetPx: -50, velocityPxPerMs: 0, width: W, current: 'left' })
+    ).toBe('left')
+    expect(
+      decidePagerRelease({ offsetPx: -W + 50, velocityPxPerMs: 0, width: W, current: 'right' })
+    ).toBe('right')
+  })
+  it('短い距離でもフリック速度があれば切り替わる', () => {
+    expect(
+      decidePagerRelease({ offsetPx: -40, velocityPxPerMs: -0.6, width: W, current: 'left' })
+    ).toBe('right')
+    expect(
+      decidePagerRelease({ offsetPx: -W + 40, velocityPxPerMs: 0.6, width: W, current: 'right' })
+    ).toBe('left')
+  })
+  it('逆方向の速度ではフリックにならない', () => {
+    expect(
+      decidePagerRelease({ offsetPx: -40, velocityPxPerMs: 0.6, width: W, current: 'left' })
+    ).toBe('left')
+  })
+  it('端で外向きに引いて離しても現在地のまま', () => {
+    expect(
+      decidePagerRelease({ offsetPx: 30, velocityPxPerMs: 0.8, width: W, current: 'left' })
+    ).toBe('left')
+    expect(
+      decidePagerRelease({ offsetPx: -W - 30, velocityPxPerMs: -0.8, width: W, current: 'right' })
+    ).toBe('right')
+  })
+})
+
+describe('pagerBaseOffset / resolveUnspecifiedPaneTarget / pagerAnimationMs', () => {
+  it('base offset', () => {
+    expect(pagerBaseOffset('left', W)).toBe(0)
+    expect(pagerBaseOffset('right', W)).toBe(-W)
+  })
+  it('ペイン指定なしは横向き=左、縦向き=見えているペイン', () => {
+    expect(resolveUnspecifiedPaneTarget(true, 'right')).toBe('left')
+    expect(resolveUnspecifiedPaneTarget(false, 'right')).toBe('right')
+    expect(resolveUnspecifiedPaneTarget(false, 'left')).toBe('left')
+  })
+  it('reduced motion では短縮', () => {
+    expect(pagerAnimationMs(true)).toBe(PAGER.reducedMotionAnimationMs)
+    expect(pagerAnimationMs(false)).toBe(PAGER.animationMs)
+  })
+})
