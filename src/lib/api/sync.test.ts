@@ -51,15 +51,19 @@ describe('checkStaleStatus: 最後に同期したコミットがある', () => {
 
 describe('checkStaleStatus: #316 ref 追従遅れ（由来が Push 成功のときだけ渡される lag 文脈）', () => {
   const lag = { pushSha: 'push-sha', pushParentSha: 'parent-sha' }
-  const instantDeps = {
-    budgetMs: 3_000,
-    pollIntervalMs: 1_000,
-    sleep: async () => {},
-    now: (() => {
-      let t = 0
-      return () => (t += 1_000)
-    })(),
-  }
+  // 時計は sleep でだけ進む（実時計と同じく、now() の呼び出し回数では進まない）。
+  // 呼び出し回数で進む時計だと、予算チェックの回数を変えただけで結果が変わってしまう
+  const instantDeps = (() => {
+    let t = 0
+    return {
+      budgetMs: 3_000,
+      pollIntervalMs: 1_000,
+      sleep: async (ms: number) => {
+        t += ms
+      },
+      now: () => t,
+    }
+  })()
 
   it('コミット取得で Push 成功 SHA の実在と親が確認できれば up_to_date', async () => {
     mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'parent-sha' })
@@ -117,6 +121,54 @@ describe('checkStaleStatus: #316 ref 追従遅れ（由来が Push 成功のと�
       remoteCommitSha: 'other-sha',
       localCommitSha: 'push-sha',
     })
+  })
+
+  it('signal は初回 HEAD 取得と再確認の fetch に貫通する', async () => {
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'parent-sha' })
+    const controller = new AbortController()
+    const fetchCommitInfo = vi.fn(async (_sha: string, _signal?: AbortSignal) => ({
+      kind: 'failed' as const,
+    }))
+    const fetchHeadSha = vi.fn(async (_signal?: AbortSignal) => 'parent-sha')
+    const result = await checkStaleStatus(settings, 'push-sha', {
+      lag,
+      signal: controller.signal,
+      deps: { ...instantDeps, fetchCommitInfo, fetchHeadSha },
+    })
+    expect(result.status).toBe('check_failed')
+    // 初回 HEAD 取得（fetchRemoteHeadSha は signal 引数をサポート済み）
+    expect(mocks.fetchRemoteHeadSha).toHaveBeenCalledWith(settings, controller.signal)
+    // 再確認側の fetch にも、呼び出し側の signal を合成した signal が渡る
+    const commitSignal = fetchCommitInfo.mock.calls[0][1]
+    expect(commitSignal).toBeInstanceOf(AbortSignal)
+    expect(commitSignal).not.toBe(controller.signal)
+    const headSignal = fetchHeadSha.mock.calls[0][0]
+    expect(headSignal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('onLagRecheck は遅れ候補のときだけ 1 回呼ばれる', async () => {
+    const onLagRecheck = vi.fn()
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'parent-sha' })
+    await checkStaleStatus(settings, 'push-sha', {
+      lag,
+      onLagRecheck,
+      deps: {
+        ...instantDeps,
+        fetchCommitInfo: async () => ({ kind: 'ok', parentSha: 'parent-sha' }),
+        fetchHeadSha: async () => 'parent-sha',
+      },
+    })
+    expect(onLagRecheck).toHaveBeenCalledTimes(1)
+
+    // 未知のコミット（候補でない）ときは呼ばれない
+    onLagRecheck.mockClear()
+    mocks.fetchRemoteHeadSha.mockResolvedValue({ status: 'success', commitSha: 'other-sha' })
+    await checkStaleStatus(settings, 'push-sha', {
+      lag,
+      onLagRecheck,
+      deps: { ...instantDeps, fetchCommitInfo: async () => ({ kind: 'failed' }) },
+    })
+    expect(onLagRecheck).not.toHaveBeenCalled()
   })
 
   it('lag 文脈の pushSha が保持 SHA と一致しない場合は救済しない', async () => {

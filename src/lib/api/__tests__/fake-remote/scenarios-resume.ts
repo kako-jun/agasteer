@@ -16,7 +16,7 @@ import {
   seedBase,
 } from './scenario-kit'
 import { uiRecorder } from './ui-recorder'
-import { dialogOptions, twoDevices } from './scenarios-conflict'
+import { advanceRemote, dialogOptions, twoDevices } from './scenarios-conflict'
 import type { Scenario } from './scenarios'
 
 const nonGet = (d: Device) => d.calls.filter((c) => c.method !== 'GET')
@@ -211,6 +211,126 @@ export const RESUME_SCENARIOS: Scenario[] = [
       expect(world.remote.fileText('.agasteer/notes/Work/a.md')).toBe('a1\nFROM-A\na3\n')
       expect(a.state().lastKnownCommitSha).toBe(world.remote.headOf())
       return rec.finish([a, b])
+    },
+  },
+  {
+    id: 'T32-poll-catchup',
+    title:
+      'ref の遅延（#316）: コミット取得で確認できないときはポーリングで ref を読み直し、追いついたら衝突ダイアログなしで Push が通る',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T32-poll-catchup', 'S07・#316')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      await a.pull()
+      await rec.mark('A が Pull')
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nA2\na3\n')
+      // ref の読みは Push 成功後しばらく古い親を返す（読み直しで順に追いつく）
+      world.remote.refReadLag(3)
+      await a.push()
+      await rec.mark('A が Push（直後の ref の読みは古い値を返す）')
+      const first = world.remote.headOf()!
+      // コミット取得は 1 回失敗させ、別経路の確認では決まらずポーリングに入ることにする
+      world.remote.failNext('getCommit', 500)
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nA2\nA3\n')
+      await a.push()
+      await rec.mark('A がもう一度 Push（コミット取得は失敗し、ポーリングで ref が追いついて続行）')
+      expect(dialogOptions()).toEqual([])
+      expect(world.remote.getCommit(world.remote.headOf()!).parents).toEqual([first])
+      expect(a.state().lastKnownCommitSha).toBe(world.remote.headOf())
+      expect(a.state().isDirty).toBe(false)
+      return rec.finish([a])
+    },
+  },
+  {
+    id: 'T32-poll-advanced',
+    title:
+      'ref の遅延（#316）: ポーリング中にリモートが別の未知コミットへ進んだら従来の stale として扱い、自動マージで取り込んで Push が通る',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T32-poll-advanced', 'S07・#316')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      await a.pull()
+      await rec.mark('A が Pull')
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nA2\na3\n')
+      world.remote.refReadLag(99)
+      await a.push()
+      await rec.mark('A が Push（ref の読みは古い親を返し続ける）')
+      const first = world.remote.headOf()!
+      // ポーリング中の ref 読み直し（コミット取得が終わった後の最初の getRef）の直前に、
+      // リモートを別のコミットへ進める。遅れの読みもここで解除する
+      const baseCommits = world.remote.opCounts.get('getCommit') ?? 0
+      let advanced = false
+      const off = world.remote.onBefore('getRef', () => {
+        if (advanced) return
+        if ((world.remote.opCounts.get('getCommit') ?? 0) <= baseCommits) return
+        advanced = true
+        advanceRemote(
+          world,
+          { '.agasteer/notes/Home/c.md': 'c1\nFROM-REMOTE\nc3\n' },
+          'remote moves'
+        )
+        world.remote.refReadLag(0)
+      })
+      world.remote.failNext('getCommit', 500)
+      world.clock.advance(60_000)
+      a.edit('b', 'b1\nFROM-A\nb3\n')
+      await a.push()
+      off()
+      await rec.mark(
+        'A がもう一度 Push（ポーリング中にリモートが進み、stale として自動マージして続行）'
+      )
+      expect(advanced).toBe(true)
+      expect(dialogOptions()).toEqual([])
+      // リモートの変更（c）と自分の変更（b）の両方が残る
+      expect(world.remote.fileText('.agasteer/notes/Home/c.md')).toBe('c1\nFROM-REMOTE\nc3\n')
+      expect(world.remote.fileText('.agasteer/notes/Work/b.md')).toBe('b1\nFROM-A\nb3\n')
+      expect(world.remote.getCommit(world.remote.headOf()!).parents).not.toEqual([first])
+      expect(a.state().lastKnownCommitSha).toBe(world.remote.headOf())
+      return rec.finish([a])
+    },
+  },
+  {
+    id: 'T32-poll-unresolved',
+    title:
+      'ref の遅延（#316）: ポーリングしても予算（40 秒）内に追いつかなければ check_failed で Push を中止し、リモートは変わらない',
+    async run({ world, repoName }) {
+      seedBase(world)
+      const rec = new GoldenRecorder(world, 'T32-poll-unresolved', 'S07・#316')
+      const a = await Device.create(world, 'A', TOKENS.A, repoName)
+      await a.pull()
+      await rec.mark('A が Pull')
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nA2\na3\n')
+      world.remote.refReadLag(99)
+      await a.push()
+      await rec.mark('A が Push（ref の読みは古い親を返し続ける）')
+      const first = world.remote.headOf()!
+      world.remote.failNext('getCommit', 500)
+      world.clock.advance(60_000)
+      a.edit('a', 'a1\nA2\nA3\n')
+      const baseCommits = world.remote.opCounts.get('getCommit') ?? 0
+      const pending = a.pushStart()
+      // ポーリングに入った（コミット取得が走った）ことを確認してから、時計を予算の向こうへ進める。
+      // 進めるまでは実時間の sleep（2 秒間隔）で読み直しが続く
+      for (
+        let i = 0;
+        i < 200 && (world.remote.opCounts.get('getCommit') ?? 0) <= baseCommits;
+        i++
+      ) {
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      expect(world.remote.opCounts.get('getCommit') ?? 0).toBeGreaterThan(baseCommits)
+      world.clock.advance(41_000)
+      await pending
+      await rec.mark('A がもう一度 Push（再確認が予算を超え、check_failed で中止）')
+      expect(dialogOptions()).toEqual([])
+      expect(world.remote.headOf()).toBe(first)
+      expect(a.state().lastKnownCommitSha).toBe(first)
+      expect(a.state().isDirty).toBe(true)
+      return rec.finish([a])
     },
   },
   {

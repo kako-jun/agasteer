@@ -494,6 +494,11 @@
       "ui": [
         {
           "kind": "toast",
+          "fn": "showStickyPushToast",
+          "message": "loading.staleRechecking"
+        },
+        {
+          "kind": "toast",
           "fn": "showPushToast",
           "message": "loading.pushing"
         },

@@ -31,24 +31,93 @@ import { getPushInFlightAt, setPushInFlightAt } from '../data/storage'
 import { PUSH_IN_FLIGHT_EXPIRY_MS } from '../sync/constants'
 import { getLastKnownContext, markLastKnownFromPush } from '../sync/last-known-origin'
 import { remoteCheckIntervalMs } from '../sync/intervals'
+import { getSyncTarget } from '../sync/sync-target'
+
+/** executeStaleCheck の追加オプション（#316） */
+export interface ExecuteStaleCheckOptions {
+  /** 打ち切り。stale 判定と ref 追従遅れの再確認の全 fetch に貫通させる */
+  signal?: AbortSignal
+  /** 遅れ候補と判定し再確認に入る直前に 1 回だけ呼ばれる（手動 Push の進行表示用） */
+  onLagRecheck?: () => void
+}
+
+/**
+ * 実行中の stale チェック（#316 の重複排除）。
+ * 再確認のポーリングは最大で総予算（40 秒）続くため、その間に定期チェックや
+ * Pull/Push の preflight が重なると、同じ再確認が二重に走ってしまう。
+ * 同じリポ・同じ保持 SHA に対するチェックが実行中なら、その Promise を共有する。
+ * 別のリポ・別の SHA なら、実行中のものが終わってから自分のを実行する
+ * （並走させない。終わった時点でリポが切り替わっていれば下のリポ一致ガードが効く）。
+ */
+let staleCheckInFlight: { key: string; promise: Promise<StaleCheckResult> } | null = null
 
 /**
  * staleチェックを実行し、時刻を更新する共通関数
  * 全ての呼び元（定期チェック、Pull/Push前）でこの関数を使用する
  */
-export async function executeStaleCheck(
+export function executeStaleCheck(
   settingsValue: Settings,
-  lastCommitSha: string | null
+  lastCommitSha: string | null,
+  options?: ExecuteStaleCheckOptions
 ): Promise<StaleCheckResult> {
+  const key = `${getSyncTarget(settingsValue).key}|${lastCommitSha ?? ''}`
+  if (staleCheckInFlight) {
+    if (staleCheckInFlight.key === key && !options?.signal) {
+      // 同じ対象のチェックが実行中 → 同じ結果を共有する（再確認を二重に走らせない）
+      return staleCheckInFlight.promise
+    }
+    // 別対象のチェックが実行中 → 終わってから自分のを実行する
+    const chained = staleCheckInFlight.promise.then(
+      () => executeStaleCheck(settingsValue, lastCommitSha, options),
+      () => executeStaleCheck(settingsValue, lastCommitSha, options)
+    )
+    return chained
+  }
+  const promise = runStaleCheck(settingsValue, lastCommitSha, options)
+  staleCheckInFlight = { key, promise }
+  const clear = () => {
+    if (staleCheckInFlight?.promise === promise) staleCheckInFlight = null
+  }
+  void promise.then(clear, clear)
+  return promise
+}
+
+async function runStaleCheck(
+  settingsValue: Settings,
+  lastCommitSha: string | null,
+  options?: ExecuteStaleCheckOptions
+): Promise<StaleCheckResult> {
+  // リポ一致ガード（#316）: チェック中にリポが切り替わると、旧リポ向けの結果が
+  // 新リポのグローバル状態（isStale・lastKnownCommitSha 等）に適用されうる。
+  // git-orphan.ts の orphan 観測と同じ考え方で、開始時のリポと違っていたら
+  // 結果を check_failed に倒し、呼び出し側に何も適用させない
+  const repoKeyAtStart = getSyncTarget(settingsValue).key
   try {
     // #316: 由来が Push 成功のときだけ、ref 追従遅れの再確認の文脈を渡す。
     // Pull 由来・復元由来には救済を広げない（last-known-origin.ts 参照）
     const ctx = getLastKnownContext(lastCommitSha)
-    const options: CheckStaleStatusOptions | undefined =
-      ctx?.origin === 'push' && ctx.pushSha
+    const checkOptions: CheckStaleStatusOptions = {
+      ...(ctx?.origin === 'push' && ctx.pushSha
         ? { lag: { pushSha: ctx.pushSha, pushParentSha: ctx.pushParentSha } }
-        : undefined
-    const result = await checkStaleStatusRaw(settingsValue, lastCommitSha, options)
+        : {}),
+      ...(options?.signal ? { signal: options.signal } : {}),
+      ...(options?.onLagRecheck ? { onLagRecheck: options.onLagRecheck } : {}),
+    }
+    const result = await checkStaleStatusRaw(
+      settingsValue,
+      lastCommitSha,
+      Object.keys(checkOptions).length > 0 ? checkOptions : undefined
+    )
+    if (getSyncTarget(settings.value).key !== repoKeyAtStart) {
+      console.warn('Stale check finished after repo switch; discarding result for the old repo')
+      return {
+        status: 'check_failed',
+        reason: {
+          status: 'network_error',
+          error: new Error('stale check discarded: repo switched during check (#316)'),
+        },
+      }
+    }
     return result
   } finally {
     // チェック時刻を更新（成功・失敗・エラーに関わらず必ず実行）

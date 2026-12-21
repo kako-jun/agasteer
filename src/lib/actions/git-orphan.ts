@@ -90,8 +90,10 @@ export function observeOrphanPush(pushPromise: Promise<PushResult>, inFlightStam
           console.log(
             `Orphan push settled successfully after timeout; updating lastKnownCommitSha to ${lateResult.commitSha}`
           )
-          // #316: orphan の着地も Push 成功。親は追従前の保持 SHA
-          markLastKnownFromPush(lateResult.commitSha, lastKnownCommitSha.value)
+          // #316: orphan の着地も Push 成功。親はこの Push が実際に乗った親
+          // （lateResult.parentSha = Push 開始時に読んだ HEAD）。保持 SHA は別の
+          // 経路で進んでいることがあるため、親として記録してはならない
+          markLastKnownFromPush(lateResult.commitSha, lateResult.parentSha ?? null)
           lastKnownCommitSha.value = lateResult.commitSha
           isStale.value = false
           recordDiag('orphan-settled', {
@@ -130,7 +132,7 @@ export function observeOrphanPush(pushPromise: Promise<PushResult>, inFlightStam
               console.log(
                 `Orphan push verification: remote HEAD matches orphan commit; aligning lastKnownCommitSha to ${check.remoteCommitSha}`
               )
-              markLastKnownFromPush(check.remoteCommitSha, lastKnownCommitSha.value)
+              markLastKnownFromPush(check.remoteCommitSha, lateResult.parentSha ?? null)
               lastKnownCommitSha.value = check.remoteCommitSha
               recordDiag('orphan-settled', {
                 stamp: inFlightStamp,

@@ -18,6 +18,30 @@ export const pushToastState = {
 }
 
 /**
+ * Push トーストのアクション（ボタン）表示（#316）。
+ *
+ * 手動 Push の preflight で ref 追従遅れの再確認が走る間だけ、トーストに
+ * 「キャンセル」ボタンを出すために使う。トーストが差し替わる・消えるときに
+ * 一緒に下ろす（displayPushToast / clearPushToast 側で担保）。
+ */
+export interface PushToastAction {
+  label: string
+  run: () => void
+}
+
+let _pushToastAction = $state<PushToastAction | null>(null)
+export const pushToastAction = {
+  get value() {
+    return _pushToastAction
+  },
+}
+
+/** トーストにアクション（ボタン）を付ける。表示中のトーストに対してだけ使う */
+export function setPushToastAction(action: PushToastAction | null) {
+  _pushToastAction = action
+}
+
+/**
  * Push トーストのカウントダウン（残りステージ数、#238）
  *
  * sticky Push トースト表示中に FF 風カウントダウンとして 2 行目に表示する。
@@ -147,6 +171,7 @@ export function showPushCompletionToast(message: string, variant: 'success' | 'e
 /** Push トーストを実際に差し替えて2秒の自動消滅タイマーを張る（内部用） */
 function displayPushToast(message: string, variant: 'success' | 'error' | '') {
   pushToastState.value = { message, variant }
+  _pushToastAction = null
   stickyShown = false
   // 完了/エラートーストへの差し替え時点でカウントダウンは役目を終える
   _pushToastCountdown = null
@@ -177,6 +202,7 @@ function displayPushToast(message: string, variant: 'success' | 'error' | '') {
  */
 export function showStickyPushToast(message: string, options?: { continuing?: boolean }) {
   pushToastState.value = { message, variant: '' }
+  _pushToastAction = null
   stickyShown = true
   if (options?.continuing) {
     // #433: 1 回の操作の続き（同時 Push で負けた再実行）。表示中のカウントダウンとペーシングはそのまま残す
@@ -216,6 +242,7 @@ export function setPushToastCountdown(remainingStages: number) {
  */
 export function clearPushToast() {
   pushToastState.value = { message: '', variant: '' }
+  _pushToastAction = null
   stickyShown = false
   resetCountdownPacing()
   _pushToastCountdown = null

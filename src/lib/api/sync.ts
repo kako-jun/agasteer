@@ -241,6 +241,10 @@ export interface CheckStaleStatusOptions {
     pollIntervalMs?: number
     signal?: AbortSignal
   }
+  /** 打ち切り。初回 HEAD 取得と再確認の全 fetch に貫通させる（#316） */
+  signal?: AbortSignal
+  /** 遅れ候補と判定し、再確認（コミット取得・ポーリング）に入る直前に 1 回だけ呼ぶ（進行表示用） */
+  onLagRecheck?: () => void
   deps?: Partial<RefLagDeps>
 }
 
@@ -249,7 +253,7 @@ export async function checkStaleStatus(
   lastKnownCommitSha: string | null,
   options?: CheckStaleStatusOptions
 ): Promise<StaleCheckResult> {
-  const result = await fetchRemoteHeadSha(settings)
+  const result = await fetchRemoteHeadSha(settings, options?.signal ?? options?.lag?.signal)
 
   switch (result.status) {
     case 'success':
@@ -318,21 +322,30 @@ async function resolveLag(
   options: CheckStaleStatusOptions
 ): Promise<'up_to_date' | 'unresolved' | string | null> {
   const lag = options.lag!
+  // 遅れ候補（リモートが Push 成功 SHA の親に一致）のときだけ、再確認に入る前に
+  // 呼び出し側へ知らせる。手動 Push の進行表示（再確認中＋キャンセル）はこれを受けた側が出す。
+  // 候補でない・既に追いついている場合は再確認自体が走らないため知らせない
+  if (lag.pushParentSha !== null && remoteSha === lag.pushParentSha) {
+    options.onLagRecheck?.()
+  }
   const deps: RefLagDeps = {
     fetchHeadSha:
       options.deps?.fetchHeadSha ??
-      (async () => {
-        const head = await fetchRemoteHeadSha(settings)
+      (async (signal?: AbortSignal) => {
+        const head = await fetchRemoteHeadSha(settings, signal)
         return head.status === 'success' ? head.commitSha : null
       }),
     fetchCommitInfo:
       options.deps?.fetchCommitInfo ??
-      (async (sha: string) => {
+      (async (sha: string, signal?: AbortSignal) => {
         try {
           // 遅れ候補のときだけ使う別経路。sync.ts は広く import されるため、
           // リモート実装一式は静的 import せず、必要になった時点で読み込む
           const { createSyncRemote } = await import('./remote')
-          const info = await createSyncRemote(settings).getCommitInfo(sha)
+          const info = await createSyncRemote(settings).getCommitInfo(
+            sha,
+            signal ? { signal } : undefined
+          )
           return info.kind === 'ok'
             ? { kind: 'ok' as const, parentSha: info.parentSha }
             : { kind: 'failed' as const }
@@ -343,9 +356,25 @@ async function resolveLag(
     budgetMs: options.deps?.budgetMs ?? lag.budgetMs ?? STALE_REF_LAG_BUDGET_MS,
     pollIntervalMs:
       options.deps?.pollIntervalMs ?? lag.pollIntervalMs ?? STALE_REF_LAG_POLL_INTERVAL_MS,
-    sleep: options.deps?.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))),
+    sleep:
+      options.deps?.sleep ??
+      ((ms: number, signal?: AbortSignal) =>
+        // 打ち切られたら間隔の途中でも即座に戻る（キャンセルが次の読み直しまで遅れないように）
+        new Promise<void>((resolve) => {
+          if (signal?.aborted) {
+            resolve()
+            return
+          }
+          const timer = setTimeout(done, ms)
+          function done() {
+            clearTimeout(timer)
+            signal?.removeEventListener('abort', done)
+            resolve()
+          }
+          signal?.addEventListener('abort', done, { once: true })
+        })),
     now: options.deps?.now ?? (() => Date.now()),
-    signal: options.deps?.signal ?? lag.signal,
+    signal: options.deps?.signal ?? options.signal ?? lag.signal,
   }
   const outcome = await resolveStaleRefLag({
     remoteSha,

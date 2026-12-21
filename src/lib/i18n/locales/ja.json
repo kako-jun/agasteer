@@ -476,7 +476,8 @@
   },
   "loading": {
     "pulling": "Pullします",
-    "pushing": "Pushします"
+    "pushing": "Pushします",
+    "staleRechecking": "リモートの状態を再確認しています…"
   },
   "github": {
     "tokenNotSet": "トークンが未設定です",

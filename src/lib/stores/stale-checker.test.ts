@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PUSH_IN_FLIGHT_EXPIRY_MS } from '../sync/constants'
-import type { StaleCheckResult } from '../types'
+import type { Settings, StaleCheckResult } from '../types'
 
 // stale-checker が参照するストアを ValueStore オブジェクトで置き換える
 // （git.test.ts と同じ流儀。値の書き換わりを直接 assert できる）
@@ -37,8 +37,14 @@ vi.mock('../data/storage', () => ({
   setPushInFlightAt: mocks.setPushInFlightAt,
 }))
 
-const { tryRescueStalePush, applyStaleResult, shouldAutoPull } =
+const { tryRescueStalePush, applyStaleResult, shouldAutoPull, executeStaleCheck } =
   await import('./stale-checker.svelte')
+const {
+  markLastKnownFromPush,
+  markLastKnownFromPull,
+  markLastKnownFromRestore,
+  resetLastKnownContext,
+} = await import('../sync/last-known-origin')
 
 const staleResult: Extract<StaleCheckResult, { status: 'stale' }> = {
   status: 'stale',
@@ -66,6 +72,128 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+describe('executeStaleCheck: 由来ゲート (#316)', () => {
+  beforeEach(() => {
+    resetLastKnownContext()
+    mocks.checkStaleStatus.mockResolvedValue({ status: 'up_to_date' })
+  })
+
+  it('由来が Push 成功のときだけ lag 文脈（pushSha・親 SHA）を渡す', async () => {
+    markLastKnownFromPush('local-sha', 'parent-sha')
+    await executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    expect(mocks.checkStaleStatus).toHaveBeenCalledWith(stores.settings.value, 'local-sha', {
+      lag: { pushSha: 'local-sha', pushParentSha: 'parent-sha' },
+    })
+  })
+
+  it('由来が Pull のときは lag を渡さない', async () => {
+    markLastKnownFromPull('local-sha')
+    await executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    expect(mocks.checkStaleStatus).toHaveBeenCalledWith(
+      stores.settings.value,
+      'local-sha',
+      undefined
+    )
+  })
+
+  it('由来が復元（restore）のときは lag を渡さない', async () => {
+    markLastKnownFromRestore('local-sha')
+    await executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    expect(mocks.checkStaleStatus).toHaveBeenCalledWith(
+      stores.settings.value,
+      'local-sha',
+      undefined
+    )
+  })
+
+  it('記録後に別の SHA へ差し替わっていたら（SHA 不一致）lag を渡さない', async () => {
+    markLastKnownFromPush('other-sha', 'parent-sha')
+    await executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    expect(mocks.checkStaleStatus).toHaveBeenCalledWith(
+      stores.settings.value,
+      'local-sha',
+      undefined
+    )
+  })
+
+  it('signal と onLagRecheck はそのまま checkStaleStatus へ渡る', async () => {
+    markLastKnownFromPush('local-sha', 'parent-sha')
+    const controller = new AbortController()
+    const onLagRecheck = vi.fn()
+    await executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha', {
+      signal: controller.signal,
+      onLagRecheck,
+    })
+    expect(mocks.checkStaleStatus).toHaveBeenCalledWith(stores.settings.value, 'local-sha', {
+      lag: { pushSha: 'local-sha', pushParentSha: 'parent-sha' },
+      signal: controller.signal,
+      onLagRecheck,
+    })
+  })
+})
+
+describe('executeStaleCheck: in-flight 重複排除とリポ一致ガード (#316)', () => {
+  function deferred<T>() {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((r) => {
+      resolve = r
+    })
+    return { promise, resolve }
+  }
+
+  beforeEach(() => {
+    resetLastKnownContext()
+  })
+
+  it('同じリポ・同じ SHA のチェックが実行中なら、同じ Promise を共有し二重に実行しない', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValue(d.promise)
+    const p1 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    const p2 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    expect(p2).toBe(p1)
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(1)
+    d.resolve({ status: 'up_to_date' })
+    await expect(p1).resolves.toEqual({ status: 'up_to_date' })
+    // 終わった後の次のチェックは新しく実行される
+    mocks.checkStaleStatus.mockResolvedValue({ status: 'up_to_date' })
+    await executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('別 SHA のチェックが実行中なら、終わってから自分のを実行する（並走しない）', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValueOnce(d.promise)
+    mocks.checkStaleStatus.mockResolvedValue({ status: 'up_to_date' })
+    const p1 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    const p2 = executeStaleCheck(stores.settings.value as unknown as Settings, 'other-sha')
+    // 1 本目が終わるまでは 2 本目は始まらない
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(1)
+    d.resolve({ status: 'up_to_date' })
+    await p1
+    await expect(p2).resolves.toEqual({ status: 'up_to_date' })
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(2)
+    expect(mocks.checkStaleStatus).toHaveBeenLastCalledWith(
+      stores.settings.value,
+      'other-sha',
+      undefined
+    )
+  })
+
+  it('チェック中にリポが切り替わったら、旧リポ向けの結果は破棄して check_failed を返す', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValue(d.promise)
+    const p = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    // チェックの応答待ちの間にリポを切り替える
+    stores.settings.value = { token: 'token', repoName: 'owner/other-repo', branch: 'main' }
+    d.resolve({ status: 'stale', remoteCommitSha: 'remote-sha', localCommitSha: 'local-sha' })
+    const result = await p
+    stores.settings.value = { token: 'token', repoName: 'owner/repo', branch: 'main' }
+    expect(result.status).toBe('check_failed')
+    // 新リポの状態には何も適用されていない（isStale は立たない）
+    expect(stores.isStale.value).toBe(false)
+  })
 })
 
 describe('tryRescueStalePush (#235)', () => {
