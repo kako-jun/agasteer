@@ -17,6 +17,7 @@
     lastPulledPushCount,
     pullProgressInfo,
     focusedPane,
+    isPushing,
   } from './lib/stores'
   import { _ } from './lib/i18n'
 
@@ -59,7 +60,6 @@
   import { handleGlobalKeyDown } from './lib/keyboard-nav.svelte'
   import { lightboxState } from './lib/ui/lightbox.svelte'
   import {
-    PAGER,
     isEdgeStart,
     shouldAbandonForVertical,
     isHorizontalLock,
@@ -147,11 +147,18 @@
     pointerId: number
     startX: number
     startY: number
-    lastX: number
-    lastTime: number
-    velocity: number
+    samples: { x: number; time: number }[]
     locked: boolean
     abandoned: boolean
+  }
+
+  // 解放時点の速度は直近100msのサンプルから求める（途中で止めてから離した
+  // ケースで古い速度がフリック判定に残らないように）
+  function releaseVelocity(session: DragSession, endX: number, endTime: number): number {
+    const windowStart = endTime - 100
+    const first = session.samples.find((sm) => sm.time >= windowStart)
+    if (!first || endTime <= first.time) return 0
+    return (endX - first.x) / (endTime - first.time)
   }
   let drag: DragSession | null = null
 
@@ -168,6 +175,8 @@
 
   function pagerBlocked(): boolean {
     return (
+      isPushing.value ||
+      appState.isLoadingUI ||
       modalState.value.show ||
       appState.showSettings ||
       appState.showWelcome ||
@@ -187,11 +196,14 @@
   // 横スクロール可能な内側要素（コードブロック・表・CodeMirror等）が
   // ドラッグ方向にまだスクロールできるなら、そちらを優先する
   function innerCanScrollHorizontally(target: EventTarget | null, deltaX: number): boolean {
+    // 最も内側の横スクロール可能要素だけを見る（外側のコンテナまで辿ると
+    // 広い表などを含む画面全体でページャーが死ぬため）
     let el = target as HTMLElement | null
     while (el && el !== pagerViewportEl) {
       if (el.scrollWidth > el.clientWidth + 1) {
-        if (deltaX < 0 && el.scrollLeft < el.scrollWidth - el.clientWidth - 1) return true
-        if (deltaX > 0 && el.scrollLeft > 0) return true
+        if (deltaX < 0) return el.scrollLeft < el.scrollWidth - el.clientWidth - 1
+        if (deltaX > 0) return el.scrollLeft > 0
+        return false
       }
       el = el.parentElement
     }
@@ -208,6 +220,12 @@
   }
 
   function settlePager(target: Pane, animate = true) {
+    // 切り替え元のペインが inert/aria-hidden になる前に、その中のフォーカスを外す
+    // （行き先への自動フォーカスはしない）
+    if (target !== appState.visiblePane && pagerViewportEl) {
+      const active = document.activeElement as HTMLElement | null
+      if (active && pagerViewportEl.contains(active)) active.blur()
+    }
     if (!pagerViewportEl) {
       appState.visiblePane = target
       focusedPane.value = target
@@ -222,18 +240,17 @@
 
   function handlePagerPointerDown(e: PointerEvent) {
     if (appState.isDualPane) return
-    if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+    if (e.pointerType !== 'touch') return
     if (drag) return
     if (pagerBlocked() || isComposing || hasTextSelection()) return
-    const width = pagerViewportEl?.clientWidth ?? 0
-    if (isEdgeStart(e.clientX, width)) return // OSの戻るジェスチャーに譲る
+    const rect = pagerViewportEl?.getBoundingClientRect()
+    const width = rect?.width ?? 0
+    if (isEdgeStart(e.clientX - (rect?.left ?? 0), width)) return // OSの戻るジェスチャーに譲る
     drag = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      lastX: e.clientX,
-      lastTime: e.timeStamp,
-      velocity: 0,
+      samples: [{ x: e.clientX, time: e.timeStamp }],
       locked: false,
       abandoned: false,
     }
@@ -266,10 +283,8 @@
       return
     }
 
-    const dt = e.timeStamp - drag.lastTime
-    if (dt > 0) drag.velocity = (e.clientX - drag.lastX) / dt
-    drag.lastX = e.clientX
-    drag.lastTime = e.timeStamp
+    drag.samples.push({ x: e.clientX, time: e.timeStamp })
+    if (drag.samples.length > 20) drag.samples.shift()
 
     const width = pagerViewportEl?.clientWidth ?? 0
     const offset = pagerBaseOffset(appState.visiblePane, width) + dx
@@ -282,7 +297,12 @@
     drag = null
     if (!session.locked) return
     pagerDragging = false
-    suppressNextClick = true
+    // 2: click抑制は通常解放時のみ。pointercancel後はclickが来ないため
+    // フラグを立てない（立てると次の正規タップを食う）。保険として失効も付ける
+    if (!cancelled) {
+      suppressNextClick = true
+      setTimeout(() => (suppressNextClick = false), 400)
+    }
     const width = pagerViewportEl?.clientWidth ?? 0
     const dx = e.clientX - session.startX
     const offset = pagerBaseOffset(appState.visiblePane, width) + dx
@@ -290,7 +310,7 @@
       ? appState.visiblePane
       : decidePagerRelease({
           offsetPx: offset,
-          velocityPxPerMs: session.velocity,
+          velocityPxPerMs: releaseVelocity(session, e.clientX, e.timeStamp),
           width,
           current: appState.visiblePane,
         })
@@ -306,12 +326,45 @@
   }
 
   // 回転・リサイズ時: ドラッグ中でなければ見えているペインの位置に合わせる
+  let prevIsDualPane = appState.isDualPane
   $effect(() => {
     const pane = appState.visiblePane
-    void appState.isDualPane
+    const dual = appState.isDualPane
+    // 横向き→縦向き: 横向きで最後に操作していたペイン（focusedPane）を引き継ぐ
+    if (prevIsDualPane && !dual && pane !== focusedPane.value) {
+      prevIsDualPane = dual
+      appState.visiblePane = focusedPane.value
+      return
+    }
+    prevIsDualPane = dual
+    // 見ていたペインを次回起動時にも保つ（URLにはペインのパスだけが入るため）
+    try {
+      localStorage.setItem('agasteer.visiblePane', pane)
+    } catch {
+      // プライベートモード等では保持しない
+    }
     if (!pagerDragging && pagerTrackEl && pagerViewportEl) {
       applyTrackTransform(pagerBaseOffset(pane, pagerViewportEl.clientWidth), false)
     }
+  })
+
+  onMount(() => {
+    try {
+      const saved = localStorage.getItem('agasteer.visiblePane')
+      if (saved === 'left' || saved === 'right') appState.visiblePane = saved
+    } catch {
+      // 保持されていなければ左ペインのまま
+    }
+    const onResize = () => {
+      if (!appState.isDualPane && !pagerDragging && pagerTrackEl && pagerViewportEl) {
+        applyTrackTransform(
+          pagerBaseOffset(appState.visiblePane, pagerViewportEl.clientWidth),
+          false
+        )
+      }
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
   })
 
   // paneState をリアクティブに更新
@@ -431,14 +484,15 @@
       onpointermove={handlePagerPointerMove}
       onpointerup={(e) => endPagerDrag(e, false)}
       onpointercancel={(e) => endPagerDrag(e, true)}
+      onlostpointercapture={(e) => endPagerDrag(e, true)}
       onclickcapture={handlePagerClickCapture}
     >
       <div class="pane-divider" class:hidden={!appState.isDualPane}></div>
-      <div class="pager-track" bind:this={pagerTrackEl}>
+      <div class="pager-track" class:dragging={pagerDragging} bind:this={pagerTrackEl}>
         <div
           class="left-column"
           inert={!appState.isDualPane && (pagerDragging || appState.visiblePane !== 'left')}
-          aria-hidden={!appState.isDualPane && appState.visiblePane !== 'left'}
+          aria-hidden={!appState.isDualPane && !pagerDragging && appState.visiblePane !== 'left'}
         >
           <PaneView
             pane="left"
@@ -450,7 +504,7 @@
         <div
           class="right-column"
           inert={!appState.isDualPane && (pagerDragging || appState.visiblePane !== 'right')}
-          aria-hidden={!appState.isDualPane && appState.visiblePane !== 'right'}
+          aria-hidden={!appState.isDualPane && !pagerDragging && appState.visiblePane !== 'right'}
         >
           <PaneView
             pane="right"
@@ -460,23 +514,21 @@
         </div>
       </div>
       {#if !appState.isDualPane}
-        <div class="pager-dots" role="tablist" aria-label="Pane">
+        <div class="pager-dots" role="group" aria-label="Pane">
           <button
             type="button"
             class="pager-dot"
             class:active={appState.visiblePane === 'left'}
-            aria-label={$_('search.openInLeftPane')}
-            aria-selected={appState.visiblePane === 'left'}
-            role="tab"
+            aria-label={$_('pager.showLeftPane')}
+            aria-pressed={appState.visiblePane === 'left'}
             onclick={() => settlePager('left')}
           ></button>
           <button
             type="button"
             class="pager-dot"
             class:active={appState.visiblePane === 'right'}
-            aria-label={$_('search.openInRightPane')}
-            aria-selected={appState.visiblePane === 'right'}
-            role="tab"
+            aria-label={$_('pager.showRightPane')}
+            aria-pressed={appState.visiblePane === 'right'}
             onclick={() => settlePager('right')}
           ></button>
         </div>

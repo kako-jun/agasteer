@@ -185,7 +185,7 @@
                 onclick={() =>
                   isDualPane ? handleResultClick(result, 'left') : handleResultClick(result)}
                 onmouseenter={() => (selectedResultIndex.value = index)}
-                aria-label={$_('search.openInLeftPane')}
+                aria-label={isDualPane ? $_('search.openInLeftPane') : undefined}
               >
                 <div class="result-path">{result.path}</div>
                 <div class="result-snippet">

@@ -369,6 +369,9 @@ body {
   display: flex;
   width: 200%;
   height: 100%;
+}
+
+.content-wrapper.single-pane .pager-track.dragging {
   will-change: transform;
 }
 
@@ -390,17 +393,25 @@ body {
 }
 
 .pager-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+  width: 24px;
+  height: 24px;
   border: none;
   padding: 0;
-  background: var(--text);
-  opacity: 0.3;
+  background: transparent;
   cursor: pointer;
+  position: relative;
 }
 
-.pager-dot.active {
+.pager-dot::after {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  background: var(--text);
+  opacity: 0.3;
+}
+
+.pager-dot.active::after {
   opacity: 0.85;
 }
 
