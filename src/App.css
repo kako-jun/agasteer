@@ -384,7 +384,16 @@ body {
    ジェスチャーをスクロール用に取り上げ pointercancel になる） */
 .content-wrapper.single-pane .main-pane,
 .content-wrapper.single-pane .view-container,
-.content-wrapper.single-pane .preview-section,
+.content-wrapper.single-pane .preview-section {
+  touch-action: pan-y;
+}
+
+/* #440: エディタ（CodeMirror）も pan-y とするが、内側横スクロール優先の
+   例外にはしない（pre とは扱いが違う）。縦向きエディタでは横スワイプは
+   常にペイン切替とし、長行の横スクロールはタッチでは行わない。
+   innerCanScrollHorizontally でも cm-scroller は優先対象から外している。
+   pan-x pan-y に戻すとブラウザがジェスチャーを取り上げ、リーフ画面で
+   スワイプが効かなくなるため */
 .content-wrapper.single-pane .cm-scroller {
   touch-action: pan-y;
 }

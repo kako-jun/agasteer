@@ -68,6 +68,8 @@
     decidePagerRelease,
     pagerBaseOffset,
     pagerAnimationMs,
+    innerElementCanScrollHorizontally,
+    type HorizontalScrollCandidate,
   } from './lib/pane-pager'
   import type { Pane } from './lib/navigation'
 
@@ -202,21 +204,29 @@
     return !!sel && !sel.isCollapsed && sel.toString().length > 0
   }
 
-  // 横スクロール可能な内側要素（コードブロック・表・CodeMirror等）が
-  // ドラッグ方向にまだスクロールできるなら、そちらを優先する
+  // 横スクロール可能な内側要素（プレビューのコードブロック・表など）が
+  // ドラッグ方向にまだスクロールできるなら、そちらを優先する。
+  // 判定本体は pane-pager.ts（対象はタッチで実際に横スクロールできる
+  // 要素だけ。エディタ配下と pan-y のコンテナは常に対象外。#440）
   function innerCanScrollHorizontally(target: EventTarget | null, deltaX: number): boolean {
-    // 最も内側の横スクロール可能要素だけを見る（外側のコンテナまで辿ると
-    // 広い表などを含む画面全体でページャーが死ぬため）
+    const chain: HorizontalScrollCandidate[] = []
     let el = target as HTMLElement | null
     while (el && el !== pagerViewportEl) {
-      if (el.scrollWidth > el.clientWidth + 1) {
-        if (deltaX < 0) return el.scrollLeft < el.scrollWidth - el.clientWidth - 1
-        if (deltaX > 0) return el.scrollLeft > 0
-        return false
-      }
+      const cs = getComputedStyle(el)
+      chain.push({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        scrollLeft: el.scrollLeft,
+        isEditorElement: el.classList.contains('cm-scroller') || el.classList.contains('cm-editor'),
+        isHorizontalScrollContainer: cs.overflowX === 'auto' || cs.overflowX === 'scroll',
+        touchAllowsHorizontalPan:
+          cs.touchAction === 'auto' ||
+          cs.touchAction === 'manipulation' ||
+          cs.touchAction.includes('pan-x'),
+      })
       el = el.parentElement
     }
-    return false
+    return innerElementCanScrollHorizontally(chain, deltaX)
   }
 
   function applyTrackTransform(offsetPx: number, animate: boolean) {
