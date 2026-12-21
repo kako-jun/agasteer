@@ -28,7 +28,7 @@ import {
 import { checkStaleStatus as checkStaleStatusRaw } from '../api/sync'
 import type { CheckStaleStatusOptions } from '../api/sync'
 import { getPushInFlightAt, setPushInFlightAt } from '../data/storage'
-import { PUSH_IN_FLIGHT_EXPIRY_MS } from '../sync/constants'
+import { PUSH_IN_FLIGHT_EXPIRY_MS, STALE_CHECK_TIMEOUT_MS } from '../sync/constants'
 import { getLastKnownContext, markLastKnownFromPush } from '../sync/last-known-origin'
 import { remoteCheckIntervalMs } from '../sync/intervals'
 import { getSyncTarget } from '../sync/sync-target'
@@ -51,6 +51,110 @@ export interface ExecuteStaleCheckOptions {
  */
 let staleCheckInFlight: { key: string; promise: Promise<StaleCheckResult> } | null = null
 
+/** check_failed の結果オブジェクトを作る（共有・離脱・上限超過の各経路で使う） */
+function staleCheckFailed(error: Error): StaleCheckResult {
+  return { status: 'check_failed', reason: { status: 'network_error', error } }
+}
+
+/**
+ * signal 付きの呼び出しが実行中チェックを共有する（#316 再レビュー）。
+ *
+ * signal があるからといって共有せず直列に自前チェックを走らせると、先行分の待ち
+ * （最大約 40 秒）に加えて自前の再確認（最大約 40 秒）が二重にかかる。共有しつつ、
+ * 共有側のキャンセルは「共有自体は止めず、離脱して check_failed を返す」形にする
+ * （共有元の定期チェック等はそのまま完走する）。呼び出し側（手動 Push）は
+ * check_failed を受けて安全に中止し、自分でキャンセルした場合は signal の
+ * aborted を見て静かに終わる。
+ */
+function shareStaleCheckWithDetach(
+  shared: Promise<StaleCheckResult>,
+  signal: AbortSignal
+): Promise<StaleCheckResult> {
+  if (signal.aborted) {
+    return Promise.resolve(
+      staleCheckFailed(new Error('stale check share detached: already aborted (#316)'))
+    )
+  }
+  return new Promise<StaleCheckResult>((resolve, reject) => {
+    const onAbort = () => {
+      resolve(staleCheckFailed(new Error('stale check share detached: aborted (#316)')))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    shared.then(
+      (result) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(result)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      }
+    )
+  })
+}
+
+/**
+ * 別対象の実行中チェックの完了を待つ。signal が切れたら待機を離脱して false を返す
+ * （自分のチェックも実行しない。手動 Push のキャンセルが先行チェックの完了待ちに
+ * 吸われて効かなくなるのを防ぐ）。
+ */
+function waitForStaleCheckOrAbort(
+  inFlight: Promise<StaleCheckResult>,
+  signal?: AbortSignal
+): Promise<boolean> {
+  if (!signal) {
+    return inFlight.then(
+      () => true,
+      () => true
+    )
+  }
+  if (signal.aborted) return Promise.resolve(false)
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => resolve(false)
+    signal.addEventListener('abort', onAbort, { once: true })
+    const settled = () => {
+      signal.removeEventListener('abort', onAbort)
+      resolve(true)
+    }
+    void inFlight.then(settled, settled)
+  })
+}
+
+/**
+ * stale チェック 1 回にハング上限（STALE_CHECK_TIMEOUT_MS）を付ける（#316 再レビュー）。
+ *
+ * signal の無い初回 HEAD 取得が応答しないと実行中チェックが永遠に終わらず、
+ * 共有・待機する後続も無期限に待ってしまう。上限を超えたら check_failed に倒して
+ * 実行中スロットを空け、後続が回復できるようにする（裏で続く実処理の結果は捨てる。
+ * runStaleCheck の finally による時刻更新だけは従来どおり走る）。
+ */
+function runStaleCheckWithTimeout(
+  settingsValue: Settings,
+  lastCommitSha: string | null,
+  options?: ExecuteStaleCheckOptions
+): Promise<StaleCheckResult> {
+  const run = runStaleCheck(settingsValue, lastCommitSha, options)
+  return new Promise<StaleCheckResult>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      resolve(
+        staleCheckFailed(
+          new Error(`stale check timed out after ${STALE_CHECK_TIMEOUT_MS}ms (#316)`)
+        )
+      )
+    }, STALE_CHECK_TIMEOUT_MS)
+    run.then(
+      (result) => {
+        clearTimeout(timer)
+        resolve(result)
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}
+
 /**
  * staleチェックを実行し、時刻を更新する共通関数
  * 全ての呼び元（定期チェック、Pull/Push前）でこの関数を使用する
@@ -62,18 +166,31 @@ export function executeStaleCheck(
 ): Promise<StaleCheckResult> {
   const key = `${getSyncTarget(settingsValue).key}|${lastCommitSha ?? ''}`
   if (staleCheckInFlight) {
-    if (staleCheckInFlight.key === key && !options?.signal) {
-      // 同じ対象のチェックが実行中 → 同じ結果を共有する（再確認を二重に走らせない）
-      return staleCheckInFlight.promise
+    if (staleCheckInFlight.key === key) {
+      if (!options?.signal) {
+        // 同じ対象のチェックが実行中 → 同じ結果を共有する（再確認を二重に走らせない）
+        return staleCheckInFlight.promise
+      }
+      // 同じ対象 + signal 付き → 共有する。キャンセルは共有を止めず離脱する
+      return shareStaleCheckWithDetach(staleCheckInFlight.promise, options.signal)
     }
-    // 別対象のチェックが実行中 → 終わってから自分のを実行する
-    const chained = staleCheckInFlight.promise.then(
+    // 別対象のチェックが実行中 → 終わってから自分のを実行する。
+    // 待ちの上限は先行チェック自体のハング上限（STALE_CHECK_TIMEOUT_MS）で担保される
+    const inFlight = staleCheckInFlight.promise
+    if (options?.signal) {
+      return waitForStaleCheckOrAbort(inFlight, options.signal).then((settled) =>
+        settled
+          ? executeStaleCheck(settingsValue, lastCommitSha, options)
+          : staleCheckFailed(new Error('stale check wait detached: aborted (#316)'))
+      )
+    }
+    const chained = inFlight.then(
       () => executeStaleCheck(settingsValue, lastCommitSha, options),
       () => executeStaleCheck(settingsValue, lastCommitSha, options)
     )
     return chained
   }
-  const promise = runStaleCheck(settingsValue, lastCommitSha, options)
+  const promise = runStaleCheckWithTimeout(settingsValue, lastCommitSha, options)
   staleCheckInFlight = { key, promise }
   const clear = () => {
     if (staleCheckInFlight?.promise === promise) staleCheckInFlight = null

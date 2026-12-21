@@ -325,21 +325,32 @@ export async function pushToGitHub(options?: PushToGitHubOptions): Promise<void>
     // エラー表示はせず静かに中止する。無人の自動 Push は表示もキャンセルもしない
     const recheckAbort = options?.unattended ? null : new AbortController()
     let recheckShown = false
-    const staleResult = await executeStaleCheck(settings.value, lastKnownCommitSha.value, {
-      ...(recheckAbort
-        ? {
-            signal: recheckAbort.signal,
-            onLagRecheck: () => {
-              recheckShown = true
-              showStickyPushToast($_('loading.staleRechecking'))
-              setPushToastAction({
-                label: $_('common.cancel'),
-                run: () => recheckAbort.abort(),
-              })
-            },
-          }
-        : {}),
-    })
+    let staleResult: StaleCheckResult
+    try {
+      staleResult = await executeStaleCheck(settings.value, lastKnownCommitSha.value, {
+        ...(recheckAbort
+          ? {
+              signal: recheckAbort.signal,
+              onLagRecheck: () => {
+                recheckShown = true
+                showStickyPushToast($_('loading.staleRechecking'))
+                setPushToastAction({
+                  label: $_('common.cancel'),
+                  run: () => recheckAbort.abort(),
+                })
+              },
+            }
+          : {}),
+      })
+    } catch (e) {
+      // #316 再レビュー: executeStaleCheck が例外を投げた経路でも、再確認トーストと
+      // キャンセルボタンを残さない（正常 return 経路の片付けに寄せる）。例外は投げ直す
+      if (recheckShown) {
+        setPushToastAction(null)
+        clearPushToast()
+      }
+      throw e
+    }
     if (recheckAbort?.signal.aborted) {
       // ユーザーが再確認をキャンセルした。何も送らずに終わる（表示も片付ける）
       clearPushToast()

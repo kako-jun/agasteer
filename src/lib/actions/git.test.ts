@@ -865,6 +865,24 @@ describe('手動 Push の ref 追従遅れ再確認: 進行表示とキャンセ
     expect(mocks.showStickyPushToast).not.toHaveBeenCalledWith('loading.staleRechecking')
     expect(mocks.executePush).toHaveBeenCalled()
   })
+
+  it('executeStaleCheck が例外を投げたら、再確認トーストとキャンセルボタンを片付けて例外を投げ直す', async () => {
+    mocks.executeStaleCheck.mockImplementation(
+      async (_s: unknown, _sha: unknown, opts?: { onLagRecheck?: () => void }) => {
+        opts?.onLagRecheck?.()
+        throw new Error('stale check exploded')
+      }
+    )
+
+    await expect(pushToGitHub()).rejects.toThrow('stale check exploded')
+
+    // 再確認の表示は出たが、例外経路でもアクションを下ろしトーストを消す
+    expect(mocks.showStickyPushToast).toHaveBeenCalledWith('loading.staleRechecking')
+    expect(mocks.setPushToastAction).toHaveBeenLastCalledWith(null)
+    expect(mocks.clearPushToast).toHaveBeenCalled()
+    expect(mocks.executePush).not.toHaveBeenCalled()
+    expect(stores.isPushing.value).toBe(false)
+  })
 })
 
 describe('メディア挿入フェーズの待ち合わせ (#254)', () => {

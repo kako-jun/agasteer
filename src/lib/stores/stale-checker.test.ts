@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PUSH_IN_FLIGHT_EXPIRY_MS } from '../sync/constants'
+import { PUSH_IN_FLIGHT_EXPIRY_MS, STALE_CHECK_TIMEOUT_MS } from '../sync/constants'
 import type { Settings, StaleCheckResult } from '../types'
 
 // stale-checker が参照するストアを ValueStore オブジェクトで置き換える
@@ -179,6 +179,95 @@ describe('executeStaleCheck: in-flight 重複排除とリポ一致ガード (#31
       'other-sha',
       undefined
     )
+  })
+
+  it('同じ対象 + signal 付きのチェックが実行中なら共有し、自前チェックを二重に実行しない', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValue(d.promise)
+    const controller = new AbortController()
+    const p1 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    const p2 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha', {
+      signal: controller.signal,
+    })
+    // 共有するので raw チェックは 1 回だけ。直列待ち＋全量再実行にはならない
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(1)
+    d.resolve({ status: 'up_to_date' })
+    await expect(p1).resolves.toEqual({ status: 'up_to_date' })
+    await expect(p2).resolves.toEqual({ status: 'up_to_date' })
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(1)
+  })
+
+  it('同じ対象 + signal 付き共有でキャンセルしたら、共有を止めず離脱して check_failed を返し、共有元は完走する', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValue(d.promise)
+    const controller = new AbortController()
+    const p1 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    const p2 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha', {
+      signal: controller.signal,
+    })
+    controller.abort()
+    // 共有側は先行チェックの完了を待たずに check_failed で離脱する
+    await expect(p2).resolves.toMatchObject({ status: 'check_failed' })
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(1)
+    // 共有元はキャンセルされず、結果が返る
+    d.resolve({ status: 'stale', remoteCommitSha: 'remote-sha', localCommitSha: 'local-sha' })
+    await expect(p1).resolves.toEqual({
+      status: 'stale',
+      remoteCommitSha: 'remote-sha',
+      localCommitSha: 'local-sha',
+    })
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(1)
+  })
+
+  it('同じ対象 + 既に abort 済みの signal なら、共有を待たず即座に check_failed を返す', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValue(d.promise)
+    const controller = new AbortController()
+    controller.abort()
+    const p1 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    await expect(
+      executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha', {
+        signal: controller.signal,
+      })
+    ).resolves.toMatchObject({ status: 'check_failed' })
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(1)
+    d.resolve({ status: 'up_to_date' })
+    await expect(p1).resolves.toEqual({ status: 'up_to_date' })
+  })
+
+  it('先行チェックが応答しなければハング上限で check_failed になり、共有する後続も無期限に待たず、次回は回復する', async () => {
+    // 初回 HEAD 取得が返らない（signal 無しで詰まる）状況を再現する
+    mocks.checkStaleStatus.mockReturnValue(new Promise<StaleCheckResult>(() => {}))
+    const controller = new AbortController()
+    const p1 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    const p2 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha', {
+      signal: controller.signal,
+    })
+    await vi.advanceTimersByTimeAsync(STALE_CHECK_TIMEOUT_MS)
+    await expect(p1).resolves.toMatchObject({ status: 'check_failed' })
+    await expect(p2).resolves.toMatchObject({ status: 'check_failed' })
+    // 実行中スロットが空いているので、次のチェックは新しく実行される（詰まったままにならない）
+    mocks.checkStaleStatus.mockResolvedValue({ status: 'up_to_date' })
+    await expect(
+      executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    ).resolves.toEqual({ status: 'up_to_date' })
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('別 SHA の実行中チェックを signal 付きで待つ間にキャンセルしたら、自分のチェックを実行せず check_failed を返す', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValue(d.promise)
+    const controller = new AbortController()
+    const p1 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    const p2 = executeStaleCheck(stores.settings.value as unknown as Settings, 'other-sha', {
+      signal: controller.signal,
+    })
+    controller.abort()
+    await expect(p2).resolves.toMatchObject({ status: 'check_failed' })
+    d.resolve({ status: 'up_to_date' })
+    await expect(p1).resolves.toEqual({ status: 'up_to_date' })
+    // 先行が終わっても、キャンセル済みの自分のチェックは実行されない
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(1)
   })
 
   it('チェック中にリポが切り替わったら、旧リポ向けの結果は破棄して check_failed を返す', async () => {
