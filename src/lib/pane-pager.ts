@@ -121,3 +121,54 @@ export function resolveUnspecifiedPaneTarget(isDualPane: boolean, visiblePane: P
 export function pagerAnimationMs(reducedMotion: boolean): number {
   return reducedMotion ? PAGER.reducedMotionAnimationMs : PAGER.animationMs
 }
+
+/** innerElementCanScrollHorizontally が見る、祖先チェーン各要素の要約 */
+export interface HorizontalScrollCandidate {
+  scrollWidth: number
+  clientWidth: number
+  scrollLeft: number
+  /** CodeMirror のエディタ配下の要素か（.cm-scroller / .cm-editor） */
+  isEditorElement: boolean
+  /** overflow-x が auto / scroll の実スクロールコンテナか */
+  isHorizontalScrollContainer: boolean
+  /** computed touch-action が横パンを許すか（auto / manipulation / pan-x を含む） */
+  touchAllowsHorizontalPan: boolean
+}
+
+/**
+ * ドラッグ開始点の内側にある横スクロール可能要素が、ドラッグ方向に
+ * まだスクロールできるか。できるならページャーよりそちらを優先する。
+ * chain は開始点の要素から外側へ辿った祖先の列。
+ *
+ * 優先の対象は「タッチで実際に横スクロールできる要素」だけにする:
+ * 実スクロールコンテナ（overflow-x: auto/scroll）であり、かつ
+ * touch-action が横パンを許すもの。pre（コードブロック）が該当する。
+ * 次のものは対象外で、優先させると「ページャーは放棄したのに何も
+ * 起きない」無反応ジェスチャーになる（#440）:
+ * - エディタ（CodeMirror）配下: 縦向きエディタでは横スワイプは常に
+ *   ペイン切替とし、長行の横スクロールはタッチでは行わない。
+ *   cm-scroller を優先させると、ブラウザがジェスチャーを取り上げて
+ *   pointercancel になるか無反応になるかで、リーフ画面でスワイプが
+ *   効かなくなるため。
+ * - ページャーが横を握る pan-y のコンテナ（.main-pane / .view-container /
+ *   .preview-section / .cm-scroller）: ブラウザは横スクロールしない。
+ *   長い段落などで scrollWidth が膨らんでいても優先させない。
+ * - スクロールコンテナでない要素（overflow: visible の長い段落など）:
+ *   scrollWidth が大きくてもそもそもスクロールできない。
+ */
+export function innerElementCanScrollHorizontally(
+  chain: HorizontalScrollCandidate[],
+  deltaX: number
+): boolean {
+  // エディタ配下なら内側横スクロール優先の対象外
+  if (chain.some((c) => c.isEditorElement)) return false
+  // 最も内側の「タッチで実際に横スクロールできるコンテナ」だけで決める
+  for (const c of chain) {
+    if (!c.isHorizontalScrollContainer || !c.touchAllowsHorizontalPan) continue
+    if (c.scrollWidth <= c.clientWidth + 1) continue
+    if (deltaX < 0) return c.scrollLeft < c.scrollWidth - c.clientWidth - 1
+    if (deltaX > 0) return c.scrollLeft > 0
+    return false
+  }
+  return false
+}

@@ -36,7 +36,7 @@ On a phone in portrait orientation, the left and right panes are shown as two pa
 - Drag only a little and let go, and you snap back to the current pane
 - The dots at the bottom of the screen show which pane you are viewing (you can also tap a dot to switch)
 
-While you are selecting text, or over content that can scroll sideways (such as code blocks), that interaction takes priority. A swipe that starts at the very edge of the screen is left to the OS "back" gesture.
+While you are selecting text, or over content that can scroll sideways (such as code blocks in the preview), that interaction takes priority. On the editor, however, a horizontal swipe always switches panes (long lines cannot be scrolled sideways by touch in portrait). A swipe that starts at the very edge of the screen is left to the OS "back" gesture.
 
 In landscape orientation both panes are shown side by side as before. In portrait, the right pane's location is kept in the URL, so reloads and browser back/forward keep your place.
 

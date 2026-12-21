@@ -9,6 +9,8 @@ import {
   pagerBaseOffset,
   resolveUnspecifiedPaneTarget,
   pagerAnimationMs,
+  innerElementCanScrollHorizontally,
+  type HorizontalScrollCandidate,
 } from './pane-pager'
 
 const W = 400
@@ -104,6 +106,92 @@ describe('decidePagerRelease', () => {
     expect(
       decidePagerRelease({ offsetPx: -W - 30, velocityPxPerMs: -0.8, width: W, current: 'right' })
     ).toBe('right')
+  })
+})
+
+describe('innerElementCanScrollHorizontally', () => {
+  function cand(opts: Partial<HorizontalScrollCandidate>): HorizontalScrollCandidate {
+    return {
+      scrollWidth: 100,
+      clientWidth: 100,
+      scrollLeft: 0,
+      isEditorElement: false,
+      isHorizontalScrollContainer: false,
+      touchAllowsHorizontalPan: false,
+      ...opts,
+    }
+  }
+  // pre（コードブロック）: 実スクロールコンテナ＋横パン可
+  const pre = (scrollLeft: number) =>
+    cand({
+      scrollWidth: 900,
+      clientWidth: 300,
+      scrollLeft,
+      isHorizontalScrollContainer: true,
+      touchAllowsHorizontalPan: true,
+    })
+  // ページャーが横を握る pan-y のコンテナ（main-pane / preview-section 等）
+  const panYContainer = (scrollLeft = 0) =>
+    cand({
+      scrollWidth: 4800,
+      clientWidth: 390,
+      scrollLeft,
+      isHorizontalScrollContainer: true,
+      touchAllowsHorizontalPan: false,
+    })
+
+  it('pre がドラッグ方向にスクロールできるなら true（優先）', () => {
+    expect(innerElementCanScrollHorizontally([pre(0)], -50)).toBe(true)
+    expect(innerElementCanScrollHorizontally([pre(100)], 50)).toBe(true)
+  })
+
+  it('pre がその方向にはもうスクロールできないなら false', () => {
+    expect(innerElementCanScrollHorizontally([pre(600)], -50)).toBe(false)
+    expect(innerElementCanScrollHorizontally([pre(0)], 50)).toBe(false)
+  })
+
+  it('pre の内側の code からでも pre で判定する', () => {
+    const code = cand({ scrollWidth: 900, clientWidth: 900 })
+    expect(innerElementCanScrollHorizontally([code, pre(0)], -50)).toBe(true)
+  })
+
+  it('cm-scroller が横に溢れていても false（エディタはペイン切替が優先）', () => {
+    const scroller = cand({
+      scrollWidth: 2000,
+      clientWidth: 300,
+      scrollLeft: 0,
+      isEditorElement: true,
+      isHorizontalScrollContainer: true,
+      touchAllowsHorizontalPan: false,
+    })
+    expect(innerElementCanScrollHorizontally([scroller], -50)).toBe(false)
+    expect(innerElementCanScrollHorizontally([scroller], 50)).toBe(false)
+  })
+
+  it('エディタ配下の要素（長行）からでも false', () => {
+    const line = cand({})
+    const content = cand({ scrollWidth: 2000, clientWidth: 300 })
+    const scroller = cand({
+      scrollWidth: 2000,
+      clientWidth: 300,
+      isEditorElement: true,
+      isHorizontalScrollContainer: true,
+    })
+    expect(innerElementCanScrollHorizontally([line, content, scroller], -50)).toBe(false)
+  })
+
+  it('pan-y のコンテナが長い段落で膨らんでいても false（プレビューの余白など）', () => {
+    expect(innerElementCanScrollHorizontally([panYContainer()], -50)).toBe(false)
+  })
+
+  it('スクロールコンテナでない長い段落の上からでも false', () => {
+    const paragraph = cand({ scrollWidth: 4800, clientWidth: 358 })
+    expect(innerElementCanScrollHorizontally([paragraph, panYContainer()], -50)).toBe(false)
+  })
+
+  it('横スクロール可能な要素がなければ false', () => {
+    expect(innerElementCanScrollHorizontally([cand({})], -50)).toBe(false)
+    expect(innerElementCanScrollHorizontally([], -50)).toBe(false)
   })
 })
 
