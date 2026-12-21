@@ -140,6 +140,14 @@
   let pagerViewportEl = $state<HTMLDivElement | null>(null)
   let pagerTrackEl = $state<HTMLDivElement | null>(null)
   let pagerDragging = $state(false)
+  // 見ていたペインの復元は $effect より前に行う（effect 側の初回書き込みが
+  // 保存値を上書きしてしまうため、コンポーネント初期化時に同期で読む）
+  try {
+    const saved = localStorage.getItem('agasteer.visiblePane')
+    if (saved === 'left' || saved === 'right') appState.visiblePane = saved
+  } catch {
+    // 保持されていなければ左ペインのまま
+  }
   let isComposing = false
   let suppressNextClick = false
 
@@ -222,9 +230,10 @@
   function settlePager(target: Pane, animate = true) {
     // 切り替え元のペインが inert/aria-hidden になる前に、その中のフォーカスを外す
     // （行き先への自動フォーカスはしない）
-    if (target !== appState.visiblePane && pagerViewportEl) {
+    if (target !== appState.visiblePane && pagerTrackEl) {
       const active = document.activeElement as HTMLElement | null
-      if (active && pagerViewportEl.contains(active)) active.blur()
+      const sourceColumn = pagerTrackEl.children[appState.visiblePane === 'left' ? 0 : 1]
+      if (active && sourceColumn?.contains(active)) active.blur()
     }
     if (!pagerViewportEl) {
       appState.visiblePane = target
@@ -297,23 +306,24 @@
     drag = null
     if (!session.locked) return
     pagerDragging = false
-    // 2: click抑制は通常解放時のみ。pointercancel後はclickが来ないため
+    // click抑制は通常解放時のみ。pointercancel後はclickが来ないため
     // フラグを立てない（立てると次の正規タップを食う）。保険として失効も付ける
-    if (!cancelled) {
+    if (!cancelled && !session.abandoned) {
       suppressNextClick = true
       setTimeout(() => (suppressNextClick = false), 400)
     }
     const width = pagerViewportEl?.clientWidth ?? 0
     const dx = e.clientX - session.startX
     const offset = pagerBaseOffset(appState.visiblePane, width) + dx
-    const target = cancelled
-      ? appState.visiblePane
-      : decidePagerRelease({
-          offsetPx: offset,
-          velocityPxPerMs: releaseVelocity(session, e.clientX, e.timeStamp),
-          width,
-          current: appState.visiblePane,
-        })
+    const target =
+      cancelled || session.abandoned
+        ? appState.visiblePane
+        : decidePagerRelease({
+            offsetPx: offset,
+            velocityPxPerMs: releaseVelocity(session, e.clientX, e.timeStamp),
+            width,
+            current: appState.visiblePane,
+          })
     settlePager(target)
   }
 
@@ -349,12 +359,6 @@
   })
 
   onMount(() => {
-    try {
-      const saved = localStorage.getItem('agasteer.visiblePane')
-      if (saved === 'left' || saved === 'right') appState.visiblePane = saved
-    } catch {
-      // 保持されていなければ左ペインのまま
-    }
     const onResize = () => {
       if (!appState.isDualPane && !pagerDragging && pagerTrackEl && pagerViewportEl) {
         applyTrackTransform(
