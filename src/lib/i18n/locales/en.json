@@ -526,5 +526,9 @@
     "message": "Install app for a better experience",
     "install": "Install",
     "dismiss": "Later"
+  },
+  "pager": {
+    "showLeftPane": "Show left pane",
+    "showRightPane": "Show right pane"
   }
 }

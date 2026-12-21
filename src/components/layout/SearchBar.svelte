@@ -68,7 +68,8 @@
     inputElement?.focus()
   }
 
-  function handleResultClick(result: SearchMatch, pane: Pane = 'left') {
+  function handleResultClick(result: SearchMatch, pane?: Pane) {
+    // #437: 縦向きではペインを指定せず、「今見えているペイン」で開く（呼び出し側で解決）
     onResultClick(result, pane)
     // 検索結果は閉じずに開いたままにする
   }
@@ -181,9 +182,10 @@
             >
               <button
                 class="result-item result-item-left"
-                onclick={() => handleResultClick(result, 'left')}
+                onclick={() =>
+                  isDualPane ? handleResultClick(result, 'left') : handleResultClick(result)}
                 onmouseenter={() => (selectedResultIndex.value = index)}
-                aria-label={$_('search.openInLeftPane')}
+                aria-label={isDualPane ? $_('search.openInLeftPane') : undefined}
               >
                 <div class="result-path">{result.path}</div>
                 <div class="result-snippet">

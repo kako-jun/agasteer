@@ -195,7 +195,6 @@ agasteer/
 │   │   │   ├── conflict-dialog.ts       # Push/Pull衝突ダイアログ（#200で共通化、#321で競合内容の表示）
 │   │   │   ├── conflict-merge.ts        # #321 衝突時の3方向比較と「両方の変更をマージ」の反映
 │   │   │   ├── conflict-resolve.ts      # #321 競合ダイアログ全経路の共通入口（比較→ダイアログ→反映）
-│   │   │   ├── swipe.ts                 # スワイプナビゲーション（Svelte action）
 │   │   │   ├── portal.ts                # ポータル（Svelte action）
 │   │   │   └── index.ts                 # actions系エクスポート
 │   │   ├── api/
@@ -564,7 +563,7 @@ CodeMirrorの拡張ロジックをDOM非依存の形に分離し、node環境の
 
 **Svelteアクション（actions/）:**
 
-- `actions/swipe.ts`: スワイプナビゲーション（use:swipeディレクティブ）
+- 縦向きページャー（#437）: `lib/pane-pager.ts`（判定ロジック）+ `App.svelte` のポインター処理で横スワイプによるペイン切り替えを実装（旧 `actions/swipe.ts` は廃止）
 - `actions/portal.ts`: ポータル（use:portalディレクティブ、要素をbody直下に移動）
 
 **ユーティリティ（utils/）:**

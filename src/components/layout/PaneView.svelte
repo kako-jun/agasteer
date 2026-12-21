@@ -243,8 +243,6 @@
       onUpdateLeafBadge={(leafId, icon, color) =>
         actions.updateLeafBadge(leafId, icon, color, pane)}
       leafSkeletonMap={paneState.value.leafSkeletonMap}
-      onSwipeLeft={() => actions.goToNextSibling(pane)}
-      onSwipeRight={() => actions.goToPrevSibling(pane)}
       isArchive={isArchiveWorld}
     />
   {:else if currentView === 'edit' && currentLeaf}

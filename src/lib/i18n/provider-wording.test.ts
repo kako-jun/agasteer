@@ -102,6 +102,13 @@ const NEUTRAL_NEW_KEYS = [
 ]
 
 /**
+ * 同期先に依らない新しいキー（#437）。`{provider}` を持たず、GitHub／GitLab のどちらの画面にも
+ * 同じ文言が出る。直書きだった英語のキーと違い、ja・en それぞれに訳して置く。
+ * `pager.*` はスマホのページャー（ペイン切り替えドット）の読み上げ
+ */
+const PROVIDER_INDEPENDENT_NEW_KEYS = ['pager.showLeftPane', 'pager.showRightPane']
+
+/**
  * 基準（GitHub だけの時代の文言）から意図して変えたキー。理由つき（#384 PR 12b・設計書 §3.4・§4.14）。
  * GitHub の利用者にも変わって見える。ここに無いキーの文字列が基準と違えば下のテストが落ちる
  */
@@ -150,6 +157,7 @@ describe.each(['ja', 'en'] as const)('文言の差し込み（%s）', (lang) => 
         ...GITLAB_ONLY_NEW_KEYS,
         ...NEUTRAL_NEW_KEYS,
         ...Object.keys(GENERAL_NEW_KEYS),
+        ...PROVIDER_INDEPENDENT_NEW_KEYS,
       ].sort()
     )
   })
