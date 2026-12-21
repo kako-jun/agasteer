@@ -201,6 +201,7 @@ let _isImporting = $state(false)
 let _isTesting = $state(false)
 let _isArchiveLoading = $state(false)
 let _isDualPane = $state(false)
+let _visiblePane = $state<'left' | 'right'>('left')
 let _selectedIndexLeft = $state(0)
 let _selectedIndexRight = $state(0)
 let _leftEditorView = $state<EditorPaneRef | null>(null)
@@ -319,6 +320,14 @@ export const appState = {
   },
   set isDualPane(v: boolean) {
     _isDualPane = v
+  },
+  // #437: 縦向きページャーで今見えているペイン。横向きでは両方見えるため
+  // 意味を持たないが、回転で縦向きに戻ったときに見ていたペインを保つ。
+  get visiblePane() {
+    return _visiblePane
+  },
+  set visiblePane(v: 'left' | 'right') {
+    _visiblePane = v
   },
   get selectedIndexLeft() {
     return _selectedIndexLeft

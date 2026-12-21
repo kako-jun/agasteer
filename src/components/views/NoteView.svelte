@@ -4,7 +4,6 @@
   import { _ } from '../../lib/i18n'
   import type { Note, Leaf } from '../../lib/types'
   import type { LeafSkeleton } from '../../lib/api'
-  import { swipe } from '../../lib/actions'
   import { dirtyNoteIds, dirtyLeafIds } from '../../lib/stores'
   import NoteCard from '../cards/NoteCard.svelte'
   import BadgeButton from '../badges/BadgeButton.svelte'
@@ -34,8 +33,6 @@
     onUpdateNoteBadge: (noteId: string, icon: string, color: string) => void
     onUpdateLeafBadge: (leafId: string, icon: string, color: string) => void
     leafSkeletonMap?: Map<string, LeafSkeleton>
-    onSwipeLeft?: (() => void) | undefined
-    onSwipeRight?: (() => void) | undefined
     isArchive?: boolean
   }
 
@@ -64,8 +61,6 @@
     onUpdateNoteBadge,
     onUpdateLeafBadge,
     leafSkeletonMap = new Map(),
-    onSwipeLeft = undefined,
-    onSwipeRight = undefined,
     isArchive = false,
   }: Props = $props()
 
@@ -170,10 +165,7 @@
   }
 </script>
 
-<section
-  class="view-container"
-  use:swipe={{ onSwipeLeft, onSwipeRight, disabled: !onSwipeLeft && !onSwipeRight }}
->
+<section class="view-container">
   <div class="card-grid">
     {#if subNotes.length === 0 && displayItems.length === 0 && isFirstPriorityFetched}
       <div class="empty-state">

@@ -526,5 +526,9 @@
     "message": "アプリとしてインストールできます",
     "install": "インストール",
     "dismiss": "後で"
+  },
+  "pager": {
+    "showLeftPane": "左ペインを表示",
+    "showRightPane": "右ペインを表示"
   }
 }
