@@ -49,7 +49,41 @@ export interface ExecuteStaleCheckOptions {
  * 別のリポ・別の SHA なら、実行中のものが終わってから自分のを実行する
  * （並走させない。終わった時点でリポが切り替わっていれば下のリポ一致ガードが効く）。
  */
-let staleCheckInFlight: { key: string; promise: Promise<StaleCheckResult> } | null = null
+/**
+ * 実行中チェックの再確認（lag）状態（#316 3巡目）。
+ * 先行チェックが再確認に入ったかどうかを保持し、後から共有した側へ中継する。
+ * - started: 先行チェックが遅れ候補になり再確認に入った（後から共有した側へ即時発火する）
+ * - discarded: ハング上限で破棄済み（裏側処理が遅れて候補になっても誰にも知らせない）
+ * - listeners: 再確認開始を待つ共有側コールバック（発火したら外す）
+ */
+interface LagRelayState {
+  started: boolean
+  discarded: boolean
+  listeners: Set<() => void>
+}
+
+let staleCheckInFlight: {
+  key: string
+  promise: Promise<StaleCheckResult>
+  lag: LagRelayState
+} | null = null
+
+/**
+ * 共有側の onLagRecheck を再確認状態へ登録する。既に再確認中なら即時に 1 回呼ぶ
+ * （後から共有した手動 Push にも進行表示＋キャンセルの機会を与える）。
+ * @returns 登録を外す関数（即時発火した場合は何もしない関数）
+ */
+function registerLagListener(lag: LagRelayState, onLagRecheck: () => void): () => void {
+  if (lag.discarded) return () => {}
+  if (lag.started) {
+    onLagRecheck()
+    return () => {}
+  }
+  lag.listeners.add(onLagRecheck)
+  return () => {
+    lag.listeners.delete(onLagRecheck)
+  }
+}
 
 /** check_failed の結果オブジェクトを作る（共有・離脱・上限超過の各経路で使う） */
 function staleCheckFailed(error: Error): StaleCheckResult {
@@ -68,25 +102,34 @@ function staleCheckFailed(error: Error): StaleCheckResult {
  */
 function shareStaleCheckWithDetach(
   shared: Promise<StaleCheckResult>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  lag?: LagRelayState,
+  onLagRecheck?: () => void
 ): Promise<StaleCheckResult> {
   if (signal.aborted) {
     return Promise.resolve(
       staleCheckFailed(new Error('stale check share detached: already aborted (#316)'))
     )
   }
+  // 共有側の再確認表示を先行チェックへ中継する（#316 3巡目 should 2）。
+  // 先行が再確認中なら即時発火、まだなら開始時に発火する。離脱したら登録を外し、
+  // 離脱後に表示だけが遅れて出ることも防ぐ
+  const unregisterLag = lag && onLagRecheck ? registerLagListener(lag, onLagRecheck) : () => {}
   return new Promise<StaleCheckResult>((resolve, reject) => {
     const onAbort = () => {
+      unregisterLag()
       resolve(staleCheckFailed(new Error('stale check share detached: aborted (#316)')))
     }
     signal.addEventListener('abort', onAbort, { once: true })
     shared.then(
       (result) => {
         signal.removeEventListener('abort', onAbort)
+        unregisterLag()
         resolve(result)
       },
       (error: unknown) => {
         signal.removeEventListener('abort', onAbort)
+        unregisterLag()
         reject(error)
       }
     )
@@ -131,11 +174,19 @@ function waitForStaleCheckOrAbort(
 function runStaleCheckWithTimeout(
   settingsValue: Settings,
   lastCommitSha: string | null,
-  options?: ExecuteStaleCheckOptions
+  options: ExecuteStaleCheckOptions | undefined,
+  lag: LagRelayState
 ): Promise<StaleCheckResult> {
-  const run = runStaleCheck(settingsValue, lastCommitSha, options)
+  const run = runStaleCheck(settingsValue, lastCommitSha, options, lag)
   return new Promise<StaleCheckResult>((resolve, reject) => {
     const timer = setTimeout(() => {
+      // 破棄済みにする（#316 3巡目 should 1）。裏側処理は止められないため、結果を
+      // 捨てるだけでは足りない: 初回 HEAD が上限超で返り遅れ候補になると、裏側の
+      // resolveLag が onLagRecheck を呼び、終了済み Push の後に再確認トーストが
+      // 復活してしまう。runStaleCheck が渡す多重化コールバックは discarded を見て
+      // 呼び出し側・共有側のどちらへも知らせない
+      lag.discarded = true
+      lag.listeners.clear()
       resolve(
         staleCheckFailed(
           new Error(`stale check timed out after ${STALE_CHECK_TIMEOUT_MS}ms (#316)`)
@@ -168,11 +219,22 @@ export function executeStaleCheck(
   if (staleCheckInFlight) {
     if (staleCheckInFlight.key === key) {
       if (!options?.signal) {
-        // 同じ対象のチェックが実行中 → 同じ結果を共有する（再確認を二重に走らせない）
+        // 同じ対象のチェックが実行中 → 同じ結果を共有する（再確認を二重に走らせない）。
+        // 再確認表示のコールバックがあれば、先行チェックの再確認状態へ中継登録する
+        if (options?.onLagRecheck) {
+          const lag = staleCheckInFlight.lag
+          const unregister = registerLagListener(lag, options.onLagRecheck)
+          void staleCheckInFlight.promise.then(unregister, unregister)
+        }
         return staleCheckInFlight.promise
       }
       // 同じ対象 + signal 付き → 共有する。キャンセルは共有を止めず離脱する
-      return shareStaleCheckWithDetach(staleCheckInFlight.promise, options.signal)
+      return shareStaleCheckWithDetach(
+        staleCheckInFlight.promise,
+        options.signal,
+        staleCheckInFlight.lag,
+        options.onLagRecheck
+      )
     }
     // 別対象のチェックが実行中 → 終わってから自分のを実行する。
     // 待ちの上限は先行チェック自体のハング上限（STALE_CHECK_TIMEOUT_MS）で担保される
@@ -190,8 +252,9 @@ export function executeStaleCheck(
     )
     return chained
   }
-  const promise = runStaleCheckWithTimeout(settingsValue, lastCommitSha, options)
-  staleCheckInFlight = { key, promise }
+  const lag: LagRelayState = { started: false, discarded: false, listeners: new Set() }
+  const promise = runStaleCheckWithTimeout(settingsValue, lastCommitSha, options, lag)
+  staleCheckInFlight = { key, promise, lag }
   const clear = () => {
     if (staleCheckInFlight?.promise === promise) staleCheckInFlight = null
   }
@@ -202,7 +265,8 @@ export function executeStaleCheck(
 async function runStaleCheck(
   settingsValue: Settings,
   lastCommitSha: string | null,
-  options?: ExecuteStaleCheckOptions
+  options: ExecuteStaleCheckOptions | undefined,
+  lag: LagRelayState
 ): Promise<StaleCheckResult> {
   // リポ一致ガード（#316）: チェック中にリポが切り替わると、旧リポ向けの結果が
   // 新リポのグローバル状態（isStale・lastKnownCommitSha 等）に適用されうる。
@@ -213,12 +277,35 @@ async function runStaleCheck(
     // #316: 由来が Push 成功のときだけ、ref 追従遅れの再確認の文脈を渡す。
     // Pull 由来・復元由来には救済を広げない（last-known-origin.ts 参照）
     const ctx = getLastKnownContext(lastCommitSha)
+    const hasLag = ctx?.origin === 'push' && !!ctx.pushSha
+    // lag 文脈があるときだけ onLagRecheck を多重化する（#316 3巡目）:
+    // - 再確認開始を lag 状態に記録し、後から共有した側（listeners）へも中継する
+    // - ハング上限で破棄済み（discarded）なら、裏側の遅れた発火を誰にも知らせない
+    // - 開始通知は 1 回だけ（started で二重発火を防ぐ）
+    // lag 文脈が無い経路では再確認自体が走らないため、従来どおり素通しする
+    const multiplexedLagRecheck = hasLag
+      ? () => {
+          if (lag.discarded || lag.started) return
+          lag.started = true
+          const listeners = [...lag.listeners]
+          lag.listeners.clear()
+          try {
+            options?.onLagRecheck?.()
+          } finally {
+            for (const listener of listeners) listener()
+          }
+        }
+      : undefined
     const checkOptions: CheckStaleStatusOptions = {
-      ...(ctx?.origin === 'push' && ctx.pushSha
+      ...(hasLag && ctx?.pushSha
         ? { lag: { pushSha: ctx.pushSha, pushParentSha: ctx.pushParentSha } }
         : {}),
       ...(options?.signal ? { signal: options.signal } : {}),
-      ...(options?.onLagRecheck ? { onLagRecheck: options.onLagRecheck } : {}),
+      ...(multiplexedLagRecheck
+        ? { onLagRecheck: multiplexedLagRecheck }
+        : options?.onLagRecheck
+          ? { onLagRecheck: options.onLagRecheck }
+          : {}),
     }
     const result = await checkStaleStatusRaw(
       settingsValue,

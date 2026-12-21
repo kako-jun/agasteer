@@ -83,8 +83,11 @@ describe('executeStaleCheck: 由来ゲート (#316)', () => {
   it('由来が Push 成功のときだけ lag 文脈（pushSha・親 SHA）を渡す', async () => {
     markLastKnownFromPush('local-sha', 'parent-sha')
     await executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    // onLagRecheck は再確認状態の記録・共有側への中継・破棄後の抑止を行う多重化
+    // コールバックになる（#316 3巡目）。lag 文脈が渡ること自体は従来どおり固定する
     expect(mocks.checkStaleStatus).toHaveBeenCalledWith(stores.settings.value, 'local-sha', {
       lag: { pushSha: 'local-sha', pushParentSha: 'parent-sha' },
+      onLagRecheck: expect.any(Function),
     })
   })
 
@@ -118,7 +121,7 @@ describe('executeStaleCheck: 由来ゲート (#316)', () => {
     )
   })
 
-  it('signal と onLagRecheck はそのまま checkStaleStatus へ渡る', async () => {
+  it('signal はそのまま渡り、onLagRecheck は多重化されて元の呼び出しへ転送される', async () => {
     markLastKnownFromPush('local-sha', 'parent-sha')
     const controller = new AbortController()
     const onLagRecheck = vi.fn()
@@ -129,8 +132,15 @@ describe('executeStaleCheck: 由来ゲート (#316)', () => {
     expect(mocks.checkStaleStatus).toHaveBeenCalledWith(stores.settings.value, 'local-sha', {
       lag: { pushSha: 'local-sha', pushParentSha: 'parent-sha' },
       signal: controller.signal,
-      onLagRecheck,
+      onLagRecheck: expect.any(Function),
     })
+    // 意図は弱めない: 多重化コールバックを呼べば元の onLagRecheck が 1 回だけ呼ばれる
+    const passed = mocks.checkStaleStatus.mock.calls[0]?.[2] as
+      | { onLagRecheck?: () => void }
+      | undefined
+    passed?.onLagRecheck?.()
+    passed?.onLagRecheck?.()
+    expect(onLagRecheck).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -282,6 +292,124 @@ describe('executeStaleCheck: in-flight 重複排除とリポ一致ガード (#31
     expect(result.status).toBe('check_failed')
     // 新リポの状態には何も適用されていない（isStale は立たない）
     expect(stores.isStale.value).toBe(false)
+  })
+})
+
+describe('executeStaleCheck: 3巡目 should — 破棄後の抑止と共有側への中継 (#316)', () => {
+  function deferred<T>() {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((r) => {
+      resolve = r
+    })
+    return { promise, resolve }
+  }
+
+  beforeEach(() => {
+    resetLastKnownContext()
+    markLastKnownFromPush('local-sha', 'parent-sha')
+  })
+
+  /** checkStaleStatus に渡った（多重化済み）onLagRecheck を取り出す */
+  function capturedRecheck(): () => void {
+    const opts = mocks.checkStaleStatus.mock.calls[0]?.[2] as
+      | { onLagRecheck?: () => void }
+      | undefined
+    expect(opts?.onLagRecheck).toBeTypeOf('function')
+    return opts!.onLagRecheck!
+  }
+
+  it('タイムアウトで破棄した後に裏側が遅れ候補になっても onLagRecheck は発火しない', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValue(d.promise)
+    const onLagRecheck = vi.fn()
+    const p = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha', {
+      onLagRecheck,
+    })
+    const lateRecheck = capturedRecheck()
+    // 上限を超える → wrapper は check_failed で終了させる（Push はここで終わる）
+    await vi.advanceTimersByTimeAsync(STALE_CHECK_TIMEOUT_MS)
+    await expect(p).resolves.toMatchObject({ status: 'check_failed' })
+    // 裏側処理が遅れて HEAD を受け、遅れ候補として再確認に入ろうとする
+    lateRecheck()
+    expect(onLagRecheck).not.toHaveBeenCalled()
+    // 裏側を片付ける（結果は捨てられたまま変わらない）
+    d.resolve({ status: 'up_to_date' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onLagRecheck).not.toHaveBeenCalled()
+  })
+
+  it('破棄前なら onLagRecheck は通常どおり発火する（抑止の対照）', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValue(d.promise)
+    const onLagRecheck = vi.fn()
+    const p = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha', {
+      onLagRecheck,
+    })
+    capturedRecheck()()
+    expect(onLagRecheck).toHaveBeenCalledTimes(1)
+    d.resolve({ status: 'up_to_date' })
+    await expect(p).resolves.toEqual({ status: 'up_to_date' })
+  })
+
+  it('共有経路: 先行チェックが再確認に入ったら、後から共有した手動 Push 側にも知らせる', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValue(d.promise)
+    // 先行チェックは定期チェック由来（onLagRecheck なし）
+    const p1 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    const controller = new AbortController()
+    const sharerRecheck = vi.fn()
+    const p2 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha', {
+      signal: controller.signal,
+      onLagRecheck: sharerRecheck,
+    })
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(1)
+    expect(sharerRecheck).not.toHaveBeenCalled()
+    // 先行チェックが遅れ候補になり再確認に入る → 共有側にも発火する
+    capturedRecheck()()
+    expect(sharerRecheck).toHaveBeenCalledTimes(1)
+    d.resolve({ status: 'up_to_date' })
+    await expect(p1).resolves.toEqual({ status: 'up_to_date' })
+    await expect(p2).resolves.toEqual({ status: 'up_to_date' })
+  })
+
+  it('共有経路: 再確認が始まった後に共有した手動 Push 側へ即時に知らせ、そこからのキャンセルで離脱できる', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValue(d.promise)
+    const p1 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    // 先行チェックが先に再確認に入る
+    capturedRecheck()()
+    const controller = new AbortController()
+    const sharerRecheck = vi.fn()
+    const p2 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha', {
+      signal: controller.signal,
+      onLagRecheck: sharerRecheck,
+    })
+    // 共有した時点で既に再確認中 → 即時に表示の機会が来る
+    expect(sharerRecheck).toHaveBeenCalledTimes(1)
+    // その表示のキャンセルで、共有元を止めずに手動 Push 側だけ離脱できる
+    controller.abort()
+    await expect(p2).resolves.toMatchObject({ status: 'check_failed' })
+    d.resolve({ status: 'up_to_date' })
+    await expect(p1).resolves.toEqual({ status: 'up_to_date' })
+    expect(mocks.checkStaleStatus).toHaveBeenCalledTimes(1)
+  })
+
+  it('共有経路: 離脱した共有側には、その後の再確認開始を知らせない', async () => {
+    const d = deferred<StaleCheckResult>()
+    mocks.checkStaleStatus.mockReturnValue(d.promise)
+    const p1 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha')
+    const controller = new AbortController()
+    const sharerRecheck = vi.fn()
+    const p2 = executeStaleCheck(stores.settings.value as unknown as Settings, 'local-sha', {
+      signal: controller.signal,
+      onLagRecheck: sharerRecheck,
+    })
+    controller.abort()
+    await expect(p2).resolves.toMatchObject({ status: 'check_failed' })
+    capturedRecheck()()
+    expect(sharerRecheck).not.toHaveBeenCalled()
+    d.resolve({ status: 'up_to_date' })
+    await expect(p1).resolves.toEqual({ status: 'up_to_date' })
   })
 })
 
