@@ -589,19 +589,19 @@ describe('#443: プレビューの順序（リモート先行）とアクセン�
     expect(texts.indexOf('    L1')).toBeGreaterThan(localHeads[0])
   })
 
-  it('アクセントは見出し行と抜粋ブロックの行だけに付き、ダイアログ側の行には付かない', () => {
+  it('アクセントは説明にあたる行だけに付き、抜粋の本文行とダイアログ側の行には付かない', () => {
     const byText = new Map(detail.map((l) => [l.text, l.accent === true]))
-    // 見出し行
+    // 見出し行（説明）
     expect(byText.get('   modal.mergeRemote')).toBe(true)
     expect(byText.get('   modal.mergeLocal')).toBe(true)
-    // 抜粋行
-    expect(byText.get('    R1')).toBe(true)
-    expect(byText.get('    L1')).toBe(true)
-    // 抜粋の打ち切り（あと n 行）もブロックの一部としてアクセント
+    // 抜粋行は実際のテキストの中身なので通常色
+    expect(byText.get('    R1')).toBe(false)
+    expect(byText.get('    L1')).toBe(false)
+    // 抜粋の打ち切り（あと n 行）は説明としてアクセント
     expect(detail.some((l) => l.text.includes('modal.mergeMoreLines') && l.accent === true)).toBe(
       true
     )
-    // 空の抜粋（なし）もアクセント
+    // 空の抜粋（なし）も説明としてアクセント
     expect(byText.get('    modal.mergeEmpty')).toBe(true)
     // ダイアログ側の行（パス・種類・行範囲）は通常色
     expect(byText.get('Work/Todo')).toBe(false)
