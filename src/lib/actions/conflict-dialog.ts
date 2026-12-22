@@ -155,14 +155,15 @@ const MAX_EXCERPT_LINES = 3
 const MAX_EXCERPT_CHARS = 80
 
 /**
- * 抜粋ブロックの行（#443: 抜粋は引用プレビューなので、見出し行とあわせて
- * すべてアクセント指定にする。空の場合の mergeEmpty・「あと n 行」もブロックの一部）
+ * 抜粋ブロックの行（#443: 色分けは「diff の説明か、実際のテキストの中身か」で分ける。
+ * 説明にあたる mergeEmpty・「あと n 行」だけをアクセント指定にし、
+ * 実際のテキストの中身である抜粋行は通常色にする）
  */
 function excerpt(lines: readonly string[], $_: Translate): ModalDetailLine[] {
   if (lines.length === 0) return [{ text: `    ${$_('modal.mergeEmpty')}`, accent: true }]
-  const shown = lines.slice(0, MAX_EXCERPT_LINES).map((line) => {
+  const shown: ModalDetailLine[] = lines.slice(0, MAX_EXCERPT_LINES).map((line) => {
     const cut = line.length > MAX_EXCERPT_CHARS ? `${line.slice(0, MAX_EXCERPT_CHARS)}...` : line
-    return { text: `    ${cut}`, accent: true }
+    return { text: `    ${cut}` }
   })
   if (lines.length > MAX_EXCERPT_LINES) {
     shown.push({
@@ -209,8 +210,9 @@ function assertNeverKind(x: never): never {
  * 本文・タイトルを含むが、テキストとして描画されるだけで診断ログには残さない。
  *
  * #443: 行範囲ごとの抜粋はリモートを先に出す（取り込む側を先に見る）。
- * 見出し行と抜粋行は引用プレビューとしてアクセント指定にし、パス・種類・
- * 行範囲などのダイアログ側の行は通常色のままにする。
+ * 色分けは「diff の説明か、実際のテキストの中身か」で分け、説明にあたる
+ * 見出し行・「（なし）」・「あと n 行」だけをアクセント指定にする。抜粋行と、
+ * パス・種類・行範囲などのダイアログ側の行は通常色のままにする。
  */
 export function formatConflictDetail(
   conflicts: readonly WorldConflict[],
