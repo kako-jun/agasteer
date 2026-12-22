@@ -414,15 +414,19 @@ body {
   width: 50%;
 }
 
+/* #440: ドットはフッタ（高さ40px）の上に逃がす。フッタ中央のボタンと
+   重なると押せなくなるため、フッタ上端から従来と同じ 6px の隙間を空ける */
 .pager-dots {
   position: absolute;
   left: 50%;
-  bottom: 6px;
+  bottom: 46px;
   transform: translateX(-50%);
   display: flex;
   gap: 8px;
   z-index: 120;
   padding: 4px 6px;
+  /* コンテナのパディング部分はタップを通し、塞ぐ範囲をドットだけにする */
+  pointer-events: none;
 }
 
 .pager-dot {
@@ -433,6 +437,7 @@ body {
   background: transparent;
   cursor: pointer;
   position: relative;
+  pointer-events: auto;
 }
 
 .pager-dot::after {
