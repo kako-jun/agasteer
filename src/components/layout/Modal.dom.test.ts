@@ -89,6 +89,32 @@ describe('構造化 detail（#443）', () => {
     ])
   })
 
+  it('競合ブロック間の区切り空行（text: ""）も行として描画される', async () => {
+    render({
+      detail: [
+        { text: 'Work/Todo' },
+        { text: '    remote line', accent: true },
+        { text: '' },
+        { text: 'Work/Note' },
+        { text: '    local line', accent: true },
+      ],
+    })
+    await tick()
+    const lines = lineEls()
+    // 空行も含めて全行が .modal-detail-line として存在すること（構造の確認）。
+    // 空行の高さそのものは CSS 側（.modal-detail-line の min-height: 1.5em）で
+    // 保証しており、jsdom では実レイアウト高さを測れないためここでは検証しない。
+    expect(lines.map((el) => el.textContent)).toEqual([
+      'Work/Todo',
+      '    remote line',
+      '',
+      'Work/Note',
+      '    local line',
+    ])
+    expect(lines[2].classList.contains('modal-detail-line')).toBe(true)
+    expect(lines[2].classList.contains('modal-detail-accent')).toBe(false)
+  })
+
   it('抜粋テキストは HTML として解釈されず、テキストとして描画される', async () => {
     const payload = '<img src=x onerror=alert(1)>'
     render({ detail: [{ text: payload, accent: true }] })
