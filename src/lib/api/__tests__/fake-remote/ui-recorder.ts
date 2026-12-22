@@ -133,7 +133,7 @@ export function uiOverrides(): Record<string, unknown> {
       message: string,
       options: { value: string }[],
       _position?: string,
-      detail?: string
+      detail?: string | { text: string; accent?: boolean }[]
     ) => {
       const s = shared()
       if (s.choices.length === 0) {
@@ -142,13 +142,16 @@ export function uiOverrides(): Record<string, unknown> {
       const answer = s.choices.shift() as ChoiceAnswer
       const chose = typeof answer === 'function' ? await answer() : answer
       s.shown.push(options.map((o) => o.value))
+      // #443: 構造化形式（行配列）の詳細欄は、ゴールデンでは従来どおり
+      // 行テキストを改行でつないだ文字列として記録する（色付けは記録対象外）
+      const detailText = Array.isArray(detail) ? detail.map((line) => line.text).join('\n') : detail
       s.events.push({
         kind: 'dialog',
         fn: 'choiceAsync',
         message,
         options: options.map((o) => o.value),
         chose,
-        ...(s.details && detail !== undefined ? { detail } : {}),
+        ...(s.details && detailText !== undefined ? { detail: detailText } : {}),
       })
       return chose
     },

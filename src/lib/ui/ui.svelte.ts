@@ -30,6 +30,24 @@ export interface ChoiceOption {
 }
 
 /**
+ * モーダル詳細欄の1行（#443）
+ *
+ * `accent: true` の行はテーマのアクセントカラーで表示する。本文そのものではなく
+ * 引用プレビューである行（競合ダイアログのリモート／ローカル抜粋など）を、
+ * ダイアログ側の説明行と見た目で区別するための指定。
+ */
+export interface ModalDetailLine {
+  text: string
+  accent?: boolean
+}
+
+/**
+ * モーダル詳細欄の内容。従来のプレーンな文字列か、行ごとに色付けできる構造化形式（#443）。
+ * どちらもテキストとして描画する（HTML にしない）ので、ノート本文などを含めてよい。
+ */
+export type ModalDetail = string | ModalDetailLine[]
+
+/**
  * モーダルの状態
  */
 export interface ModalState {
@@ -42,10 +60,10 @@ export interface ModalState {
   choiceCallback?: ((value: string) => void) | null
   choiceOptions?: ChoiceOption[]
   /**
-   * 本文の下にスクロール枠で出す補足テキスト（choice のみ。#321 の競合内容など）。
-   * テキストとして描画する（HTML にしない）ので、ノート本文などを含めてよい。
+   * 本文の下にスクロール枠で出す補足（choice のみ。#321 の競合内容など）。
+   * プレーンな文字列か、行ごとの構造化形式（#443）で渡す。
    */
-  detail?: string
+  detail?: ModalDetail
   placeholder?: string
   position: ModalPosition
 }
@@ -268,7 +286,7 @@ export function choiceAsync(
   message: string,
   options: ChoiceOption[],
   position: ModalPosition = 'center',
-  detail?: string
+  detail?: ModalDetail
 ): Promise<string | null> {
   return new Promise((resolve) => {
     modalState.value = {

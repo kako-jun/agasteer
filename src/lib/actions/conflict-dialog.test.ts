@@ -440,11 +440,13 @@ describe('#321: 3方向比較の結果の表示', () => {
     expect(body).toContain('modal.mergeConflicts{count=1}')
     expect(options.map((o: { value: string }) => o.value)).toEqual(['pull', 'push', 'cancel'])
     expect(position).toBe('center')
-    expect(detail).toContain('Work/Todo')
-    expect(detail).toContain('modal.mergeKind.content')
-    expect(detail).toContain('modal.mergeLine{line=2}')
-    expect(detail).toContain('L')
-    expect(detail).toContain('R')
+    // #443: 詳細欄は構造化形式（行配列）。テキストとしてつないで中身を見る
+    const detailText = (detail as { text: string }[]).map((l) => l.text).join('\n')
+    expect(detailText).toContain('Work/Todo')
+    expect(detailText).toContain('modal.mergeKind.content')
+    expect(detailText).toContain('modal.mergeLine{line=2}')
+    expect(detailText).toContain('L')
+    expect(detailText).toContain('R')
   })
 
   it('判定不能: 理由を本文に出し、従来の3択のまま', async () => {
@@ -506,15 +508,16 @@ describe('#321: 3方向比較の結果の表示', () => {
       ],
       t
     )
-    expect(detail).toContain('modal.mergeArchive: Old/Done')
-    expect(detail).toContain('modal.mergeKind.deletedByLocal')
-    expect(detail).toContain('modal.mergeKind.name({"local":"Job","remote":"Office"})')
-    expect(detail).toContain('modal.mergeLinesInsert({"line":4})')
-    expect(detail).toContain('modal.mergeMoreLines({"count":2})')
-    expect(detail).toContain('modal.mergeEmpty')
+    const text = detail.map((l) => l.text).join('\n')
+    expect(text).toContain('modal.mergeArchive: Old/Done')
+    expect(text).toContain('modal.mergeKind.deletedByLocal')
+    expect(text).toContain('modal.mergeKind.name({"local":"Job","remote":"Office"})')
+    expect(text).toContain('modal.mergeLinesInsert({"line":4})')
+    expect(text).toContain('modal.mergeMoreLines({"count":2})')
+    expect(text).toContain('modal.mergeEmpty')
     // 10 件まで表示し、残りは件数だけ
-    expect(detail).toContain('modal.mergeMoreConflicts({"count":5})')
-    expect(detail).not.toContain('N/L7')
+    expect(text).toContain('modal.mergeMoreConflicts({"count":5})')
+    expect(text).not.toContain('N/L7')
   })
 
   it('location 競合でルート（空文字）は「ルート」のラベルで表示する', () => {
@@ -534,9 +537,92 @@ describe('#321: 3方向比較の結果の表示', () => {
       ],
       t
     )
-    expect(detail).toContain(
+    expect(detail.map((l) => l.text).join('\n')).toContain(
       'modal.mergeKind.location({"local":"modal.mergeRoot","remote":"Work"})'
     )
+  })
+})
+
+describe('#443: プレビューの順序（リモート先行）とアクセント指定', () => {
+  const t = (key: string, opts?: { values?: Record<string, unknown> }) =>
+    opts?.values ? `${key}(${JSON.stringify(opts.values)})` : key
+
+  const detail = formatConflictDetail(
+    [
+      {
+        world: 'home',
+        kind: 'content',
+        target: 'leaf',
+        path: 'Work/Todo',
+        lines: [
+          {
+            baseStart: 0,
+            baseEnd: 1,
+            base: ['base'],
+            local: ['L1', 'L2', 'L3', 'L4'],
+            remote: ['R1'],
+          },
+          {
+            baseStart: 5,
+            baseEnd: 5,
+            base: [],
+            local: [],
+            remote: ['R2'],
+          },
+        ],
+      },
+    ],
+    t
+  )
+
+  it('行範囲ごとにリモートのブロックがローカルより先に出る', () => {
+    const texts = detail.map((l) => l.text)
+    const remoteHeads = texts.flatMap((s, i) => (s.includes('modal.mergeRemote') ? [i] : []))
+    const localHeads = texts.flatMap((s, i) => (s.includes('modal.mergeLocal') ? [i] : []))
+    expect(remoteHeads).toHaveLength(2)
+    expect(localHeads).toHaveLength(2)
+    // 各行範囲で remote 見出し → remote 抜粋 → local 見出し → local 抜粋
+    expect(remoteHeads[0]).toBeLessThan(localHeads[0])
+    expect(localHeads[0]).toBeLessThan(remoteHeads[1])
+    expect(texts.indexOf('    R1')).toBeGreaterThan(remoteHeads[0])
+    expect(texts.indexOf('    R1')).toBeLessThan(localHeads[0])
+    expect(texts.indexOf('    L1')).toBeGreaterThan(localHeads[0])
+  })
+
+  it('アクセントは見出し行と抜粋ブロックの行だけに付き、ダイアログ側の行には付かない', () => {
+    const byText = new Map(detail.map((l) => [l.text, l.accent === true]))
+    // 見出し行
+    expect(byText.get('   modal.mergeRemote')).toBe(true)
+    expect(byText.get('   modal.mergeLocal')).toBe(true)
+    // 抜粋行
+    expect(byText.get('    R1')).toBe(true)
+    expect(byText.get('    L1')).toBe(true)
+    // 抜粋の打ち切り（あと n 行）もブロックの一部としてアクセント
+    expect(detail.some((l) => l.text.includes('modal.mergeMoreLines') && l.accent === true)).toBe(
+      true
+    )
+    // 空の抜粋（なし）もアクセント
+    expect(byText.get('    modal.mergeEmpty')).toBe(true)
+    // ダイアログ側の行（パス・種類・行範囲）は通常色
+    expect(byText.get('Work/Todo')).toBe(false)
+    expect(byText.get('  modal.mergeKind.content')).toBe(false)
+    expect(detail.filter((l) => l.text.startsWith('  modal.mergeLine'))).toEqual([
+      { text: '  modal.mergeLine({"line":1})' },
+      { text: '  modal.mergeLinesInsert({"line":6})' },
+    ])
+  })
+
+  it('区切りの空行と「あと n 件」行は通常色', () => {
+    const many = Array.from({ length: 11 }, (_, i) => ({
+      world: 'home' as const,
+      kind: 'pathCollision' as const,
+      target: 'leaf' as const,
+      path: `N/L${i}`,
+    }))
+    const d = formatConflictDetail(many, t)
+    expect(d.filter((l) => l.text === '').every((l) => l.accent !== true)).toBe(true)
+    const more = d.find((l) => l.text.includes('modal.mergeMoreConflicts'))
+    expect(more?.accent).not.toBe(true)
   })
 })
 
