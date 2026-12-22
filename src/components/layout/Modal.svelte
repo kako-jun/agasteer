@@ -1,7 +1,7 @@
 <script lang="ts">
   import { _ } from '../../lib/i18n'
   import type { ModalType } from '../../lib/types'
-  import type { ModalPosition, ChoiceOption } from '../../lib/ui'
+  import type { ModalPosition, ChoiceOption, ModalDetail } from '../../lib/ui'
 
   interface Props {
     show: boolean
@@ -13,8 +13,11 @@
     onPromptSubmit?: ((value: string) => void) | null
     onChoiceSelect?: ((value: string) => void) | null
     choiceOptions?: ChoiceOption[]
-    /** 本文の下に出す補足テキスト（スクロール枠・等幅。テキストとして描画する） */
-    detail?: string
+    /**
+     * 本文の下に出す補足（スクロール枠・等幅。テキストとして描画する）。
+     * プレーンな文字列か、行ごとにアクセント指定できる構造化形式（#443）。
+     */
+    detail?: ModalDetail
     placeholder?: string
     onClose: () => void
   }
@@ -44,6 +47,10 @@
     }
     onClose()
   }
+
+  // #443: 構造化形式（行配列）のときだけ行ごとに描画する。文字列なら従来どおり一括表示
+  const detailLines = $derived(Array.isArray(detail) ? detail : null)
+  const hasDetail = $derived(detailLines !== null ? detailLines.length > 0 : detail !== '')
 
   let inputValue = $state('')
   let inputElement: HTMLInputElement | null = $state(null)
@@ -130,8 +137,11 @@
       {#each message.split('\n') as line}
         <p>{line}</p>
       {/each}
-      {#if detail}
-        <pre class="modal-detail">{detail}</pre>
+      {#if hasDetail}
+        <pre class="modal-detail">{#if detailLines}{#each detailLines as line, i (i)}<span
+                class="modal-detail-line"
+                class:modal-detail-accent={line.accent}>{line.text}</span
+              >{/each}{:else}{detail}{/if}</pre>
       {/if}
       {#if type === 'prompt'}
         <input
@@ -243,6 +253,16 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     text-align: left;
+  }
+
+  /* #443: 構造化形式の行。1行を1ブロックにして、文字列表示と同じ折り返しにする */
+  .modal-detail-line {
+    display: block;
+  }
+
+  /* #443: 引用プレビュー（本文そのものではない行）はアクセントカラーで区別する */
+  .modal-detail-accent {
+    color: var(--accent);
   }
 
   .modal-buttons {

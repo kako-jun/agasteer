@@ -1002,7 +1002,7 @@
             "cancel"
           ],
           "chose": "push",
-          "detail": "Work/a\n  modal.mergeKind.content\n  modal.mergeLine {\"line\":2}\n   modal.mergeLocal\n    FROM-A\n   modal.mergeRemote\n    FROM-B"
+          "detail": "Work/a\n  modal.mergeKind.content\n  modal.mergeLine {\"line\":2}\n   modal.mergeRemote\n    FROM-B\n   modal.mergeLocal\n    FROM-A"
         },
         {
           "kind": "toast",

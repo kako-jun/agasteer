@@ -1,7 +1,7 @@
 import { get } from 'svelte/store'
 import type { Settings, StaleCheckResult } from '../types'
 import { fetchRemotePushCount } from '../api'
-import { choiceAsync, type ChoiceOption } from '../ui'
+import { choiceAsync, type ChoiceOption, type ModalDetailLine } from '../ui'
 import { syncIcons } from '../ui/icons'
 import { syncProvider } from '../i18n/provider-name'
 import { lastKnownCommitSha } from '../stores'
@@ -154,16 +154,21 @@ const MAX_CONFLICTS_SHOWN = 10
 const MAX_EXCERPT_LINES = 3
 const MAX_EXCERPT_CHARS = 80
 
-function excerpt(lines: readonly string[], $_: Translate): string[] {
-  if (lines.length === 0) return [`    ${$_('modal.mergeEmpty')}`]
+/**
+ * 抜粋ブロックの行（#443: 抜粋は引用プレビューなので、見出し行とあわせて
+ * すべてアクセント指定にする。空の場合の mergeEmpty・「あと n 行」もブロックの一部）
+ */
+function excerpt(lines: readonly string[], $_: Translate): ModalDetailLine[] {
+  if (lines.length === 0) return [{ text: `    ${$_('modal.mergeEmpty')}`, accent: true }]
   const shown = lines.slice(0, MAX_EXCERPT_LINES).map((line) => {
     const cut = line.length > MAX_EXCERPT_CHARS ? `${line.slice(0, MAX_EXCERPT_CHARS)}...` : line
-    return `    ${cut}`
+    return { text: `    ${cut}`, accent: true }
   })
   if (lines.length > MAX_EXCERPT_LINES) {
-    shown.push(
-      `    ${$_('modal.mergeMoreLines', { values: { count: lines.length - MAX_EXCERPT_LINES } })}`
-    )
+    shown.push({
+      text: `    ${$_('modal.mergeMoreLines', { values: { count: lines.length - MAX_EXCERPT_LINES } })}`,
+      accent: true,
+    })
   }
   return shown
 }
@@ -200,16 +205,24 @@ function assertNeverKind(x: never): never {
 }
 
 /**
- * #321: 競合の一覧（対象・種類・該当行・双方の内容）を詳細欄用のテキストにする。
+ * #321: 競合の一覧（対象・種類・該当行・双方の内容）を詳細欄用の行リストにする。
  * 本文・タイトルを含むが、テキストとして描画されるだけで診断ログには残さない。
+ *
+ * #443: 行範囲ごとの抜粋はリモートを先に出す（取り込む側を先に見る）。
+ * 見出し行と抜粋行は引用プレビューとしてアクセント指定にし、パス・種類・
+ * 行範囲などのダイアログ側の行は通常色のままにする。
  */
-export function formatConflictDetail(conflicts: readonly WorldConflict[], $_: Translate): string {
-  const out: string[] = []
+export function formatConflictDetail(
+  conflicts: readonly WorldConflict[],
+  $_: Translate
+): ModalDetailLine[] {
+  const out: ModalDetailLine[] = []
+  const push = (text: string) => out.push({ text })
   for (const c of conflicts.slice(0, MAX_CONFLICTS_SHOWN)) {
-    if (out.length > 0) out.push('')
+    if (out.length > 0) push('')
     const prefix = c.world === 'archive' ? `${$_('modal.mergeArchive')}: ` : ''
-    out.push(`${prefix}${c.path}`)
-    out.push(`  ${conflictKindLabel(c, $_)}`)
+    push(`${prefix}${c.path}`)
+    push(`  ${conflictKindLabel(c, $_)}`)
     for (const line of c.lines ?? []) {
       const count = line.baseEnd - line.baseStart
       const range =
@@ -218,27 +231,27 @@ export function formatConflictDetail(conflicts: readonly WorldConflict[], $_: Tr
           : count === 1
             ? $_('modal.mergeLine', { values: { line: line.baseStart + 1 } })
             : $_('modal.mergeLines', { values: { start: line.baseStart + 1, end: line.baseEnd } })
-      out.push(`  ${range}`)
-      out.push(`   ${$_('modal.mergeLocal')}`)
-      out.push(...excerpt(line.local, $_))
-      out.push(`   ${$_('modal.mergeRemote')}`)
+      push(`  ${range}`)
+      out.push({ text: `   ${$_('modal.mergeRemote')}`, accent: true })
       out.push(...excerpt(line.remote, $_))
+      out.push({ text: `   ${$_('modal.mergeLocal')}`, accent: true })
+      out.push(...excerpt(line.local, $_))
     }
   }
   if (conflicts.length > MAX_CONFLICTS_SHOWN) {
-    out.push('')
-    out.push(
+    push('')
+    push(
       $_('modal.mergeMoreConflicts', { values: { count: conflicts.length - MAX_CONFLICTS_SHOWN } })
     )
   }
-  return out.join('\n')
+  return out
 }
 
 /** #321: 比較結果を本文（1〜2行）と詳細欄に変換する */
 export function describeMergeAnalysis(
   analysis: UnmergedAnalysis,
   $_: Translate
-): { summary: string; detail?: string } {
+): { summary: string; detail?: ModalDetailLine[] } {
   switch (analysis.status) {
     case 'conflicts':
       return {

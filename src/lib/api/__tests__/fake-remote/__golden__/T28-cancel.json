@@ -544,7 +544,7 @@
             "cancel"
           ],
           "chose": "cancel",
-          "detail": "Work/a\n  modal.mergeKind.content\n  modal.mergeLine {\"line\":2}\n   modal.mergeLocal\n    FROM-B\n   modal.mergeRemote\n    FROM-A"
+          "detail": "Work/a\n  modal.mergeKind.content\n  modal.mergeLine {\"line\":2}\n   modal.mergeRemote\n    FROM-A\n   modal.mergeLocal\n    FROM-B"
         }
       ]
     }
