@@ -76,7 +76,7 @@ const IOS_FALLBACK_STALE_MS = 2000
  * intent を渡した空ウィンドウを片付けるまでの時間。
  * ブラウザが自分で読み込む場合、応答が届くまで about:blank のままなので短くしすぎない。
  */
-export const ANDROID_BLANK_CLOSE_DELAY_MS = 3000
+export const ANDROID_BLANK_CLOSE_DELAY_MS = 15000
 /** アプリ外へ渡す遷移で beforeunload の警告を出さない時間 */
 const LEAVING_WINDOW_MS = 1000
 

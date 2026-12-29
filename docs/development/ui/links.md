@@ -49,13 +49,13 @@
 | iOS の PWA（https） | `x-safari-https://`。800ms 以内にアプリが裏へ回らなければ `window.open`           |
 | iOS の PWA（http）  | `window.open`                                                                     |
 
-Android では今の画面を遷移させない（ブラウザが intent を自分宛てと判断すると、アプリの画面がリンク先に置き換わるため）。`window.open('about:blank', '_blank')` で参照を取り、直後に `opener = null` にしてから intent URL へ遷移させる。3秒後も `about:blank` のままなら閉じる。開けなければ通常の別タブにする。
+Android では今の画面を遷移させない（ブラウザが intent を自分宛てと判断すると、アプリの画面がリンク先に置き換わるため）。`window.open('about:blank', '_blank')` で参照を取り、直後に `opener = null` にしてから intent URL へ遷移させる。15秒後も `about:blank` のままなら閉じる。開けなければ通常の別タブにする。
 
 iOS の `x-safari-https://` への遷移は今の画面で行うので `beforeunload` が発火しうる。遷移から1秒間は未保存警告を出さない。
 
 ### 実機で未確認
 
-- Android の空ウィンドウが実機でどう見えるか。ブラウザ側の読み込みが3秒で始まらないと、ウィンドウを閉じてしまう可能性がある
+- Android の空ウィンドウが実機でどう見えるか。ブラウザ側の読み込みが15秒で確定しないと、ウィンドウを閉じてしまう可能性がある
 - `intent://` と `x-safari-https://` が実際にどのアプリで開くか（どちらも動作の公式な保証はない）
 - 保存用の `download` リンク（`blob:`）は対象外。iOS の PWA ではアプリ内で表示画面が開くだけになる可能性がある
 
