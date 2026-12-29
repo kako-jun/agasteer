@@ -69,6 +69,8 @@
     pagerBaseOffset,
     pagerAnimationMs,
     innerElementCanScrollHorizontally,
+    judgeDragSpeed,
+    canScrollTowards,
     type HorizontalScrollCandidate,
   } from './lib/pane-pager'
   import type { Pane } from './lib/navigation'
@@ -161,6 +163,10 @@
     samples: { x: number; time: number }[]
     locked: boolean
     abandoned: boolean
+    // #446: 速さがまだ測れず、次の pointermove を待っている
+    awaitingSpeed: boolean
+    // #446: ゆっくりドラッグでエディタを横スクロール中ならその対象
+    scroll: { el: HTMLElement; startLeft: number } | null
   }
 
   // 解放時点の速度は直近100msのサンプルから求める（途中で止めてから離した
@@ -207,7 +213,8 @@
   // 横スクロール可能な内側要素（プレビューのコードブロック・表など）が
   // ドラッグ方向にまだスクロールできるなら、そちらを優先する。
   // 判定本体は pane-pager.ts（対象はタッチで実際に横スクロールできる
-  // 要素だけ。エディタ配下と pan-y のコンテナは常に対象外。#440）
+  // 要素だけ。エディタ配下と pan-y のコンテナは常に対象外。#440。
+  // エディタの長行は下の scrollableEditor で別に扱う。#446）
   function innerCanScrollHorizontally(target: EventTarget | null, deltaX: number): boolean {
     const chain: HorizontalScrollCandidate[] = []
     let el = target as HTMLElement | null
@@ -227,6 +234,12 @@
       el = el.parentElement
     }
     return innerElementCanScrollHorizontally(chain, deltaX)
+  }
+
+  // #446: ドラッグ開始点を含むエディタが、ドラッグ方向にまだ横スクロールできるなら返す
+  function scrollableEditor(target: EventTarget | null, deltaX: number): HTMLElement | null {
+    const el = (target as Element | null)?.closest<HTMLElement>('.cm-scroller')
+    return el && canScrollTowards(el, deltaX) ? el : null
   }
 
   function applyTrackTransform(offsetPx: number, animate: boolean) {
@@ -273,6 +286,8 @@
       samples: [{ x: e.clientX, time: e.timeStamp }],
       locked: false,
       abandoned: false,
+      awaitingSpeed: false,
+      scroll: null,
     }
   }
 
@@ -280,6 +295,9 @@
     if (!drag || e.pointerId !== drag.pointerId || drag.abandoned) return
     const dx = e.clientX - drag.startX
     const dy = e.clientY - drag.startY
+
+    drag.samples.push({ x: e.clientX, time: e.timeStamp })
+    if (drag.samples.length > 20) drag.samples.shift()
 
     if (!drag.locked) {
       if (shouldAbandonForVertical(dx, dy)) {
@@ -292,19 +310,30 @@
         drag.abandoned = true
         return
       }
+      // #446: はみ出す行があるエディタ上では、ロック時の速さで
+      // 横スクロールかペイン移動かを決め、指を離すまで変えない
+      const editor = scrollableEditor(e.target, dx)
+      if (editor) {
+        const speed = judgeDragSpeed(drag.samples)
+        drag.awaitingSpeed = speed === null
+        if (speed === null) return
+        if (speed === 'slow') drag.scroll = { el: editor, startLeft: editor.scrollLeft }
+      }
       drag.locked = true
-      pagerDragging = true
+      pagerDragging = !drag.scroll
       pagerViewportEl?.setPointerCapture(e.pointerId)
     } else if (hasTextSelection()) {
       // ドラッグ中にテキスト選択が始まったら切り替えをやめて戻す
       drag.abandoned = true
-      settlePager(appState.visiblePane)
+      if (!drag.scroll) settlePager(appState.visiblePane)
       pagerDragging = false
       return
     }
 
-    drag.samples.push({ x: e.clientX, time: e.timeStamp })
-    if (drag.samples.length > 20) drag.samples.shift()
+    if (drag.scroll) {
+      drag.scroll.el.scrollLeft = drag.scroll.startLeft - dx
+      return
+    }
 
     const width = pagerViewportEl?.clientWidth ?? 0
     const offset = pagerBaseOffset(appState.visiblePane, width) + dx
@@ -315,7 +344,9 @@
     if (!drag || e.pointerId !== drag.pointerId) return
     const session = drag
     drag = null
-    if (!session.locked) return
+    // #446: 止まってから1回の pointermove だけで離れた場合は、払ったとみなす
+    const flicked = session.awaitingSpeed && !session.abandoned && !cancelled
+    if (!session.locked && !flicked) return
     pagerDragging = false
     // click抑制は通常解放時のみ。pointercancel後はclickが来ないため
     // フラグを立てない（立てると次の正規タップを食う）。保険として失効も付ける
@@ -323,6 +354,7 @@
       suppressNextClick = true
       setTimeout(() => (suppressNextClick = false), 400)
     }
+    if (session.scroll) return
     const width = pagerViewportEl?.clientWidth ?? 0
     const dx = e.clientX - session.startX
     const offset = pagerBaseOffset(appState.visiblePane, width) + dx
