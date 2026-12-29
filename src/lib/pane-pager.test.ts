@@ -175,6 +175,10 @@ describe('innerElementCanScrollHorizontally', () => {
       touchAllowsHorizontalPan: true,
     })
   // ページャーが横を握る pan-y のコンテナ（main-pane / preview-section 等）
+  it('pre は残り 1px 未満でも右へ戻れる', () => {
+    expect(innerElementCanScrollHorizontally([pre(1)], 20)).toBe(true)
+  })
+
   const panYContainer = (scrollLeft = 0) =>
     cand({
       scrollWidth: 4800,

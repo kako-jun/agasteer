@@ -18,11 +18,10 @@ export const PAGER = {
   /** フリックと判定する最小速度（px/ms） */
   flickVelocityPxPerMs: 0.35,
   /**
-   * #446: はみ出す行があるエディタ上で、横ロック時の速さがこれ以上なら
-   * ペイン移動、未満ならエディタの横スクロール（px/ms）。
-   * 読むためのドラッグはおよそ 0.3 px/ms 以下、払うスワイプは 1 px/ms 前後
-   * 以上。払い始めの加速中に判定するので、下寄りの値にしてペイン移動を
-   * 取りこぼさないようにする。
+   * #446: はみ出す行があるエディタ上で、動き出しの速さがこれ以上になれば
+   * ペイン移動、slowConfirmMs の間ずっと未満ならエディタの横スクロール
+   * （px/ms）。読むためのドラッグは平均 0.3 px/ms 以下、払うスワイプは
+   * 平均 0.5 px/ms 以上。
    */
   editorSwipeVelocityPxPerMs: 0.4,
   /**
@@ -30,6 +29,18 @@ export const PAGER = {
    * これより前のサンプル（指を置いて止まっていた間）は速さに含めない。
    */
   speedWindowMs: 50,
+  /**
+   * #446: 動き始めから横スクロールと確定するまでの時間（ms）。払いは加速中に
+   * ロック距離へ届くので、すぐには遅いと決めない。
+   */
+  slowConfirmMs: 80,
+  /** #446: 開始点からこの距離（px）以内は、指を置いているだけの揺れとみなす */
+  restRadiusPx: 3,
+  /**
+   * #446: 揺れの範囲にいる間、動き始めをさかのぼれる最大の時間（ms）。
+   * 指を置いて待ってから払っても、置いていた時間は待ち時間に数えない。
+   */
+  restLeadMs: 40,
   /** 縦の動きが横のこの倍数を超えたら縦スクロールとみなして放棄する */
   verticalDominanceRatio: 2,
   /** 画面端からこの距離（px）以内で始まったドラッグは OS ジェスチャーに譲る */
@@ -118,13 +129,13 @@ export function decidePagerRelease(input: {
 }
 
 /**
- * #446: 横ロック時点のドラッグの速さ。samples は古い順で、末尾が現在位置。
+ * #446: 現在のドラッグの速さ。samples は古い順で、末尾が現在位置。
  * pointerdown からの平均ではなく直近 speedWindowMs 内だけで測るので、
  * 指を置いて止まってから払っても「速い」になる。
  * 直近の時間幅に比較できるサンプルがない（止まった直後の最初の1回で、
  * いつ動き始めたか分からない）ときは null。次の pointermove を待つ。
- * waited（一度 null を返した後）なら、pointermove の間隔が時間幅より長くても
- * 1つ前のサンプルと比べて判定する。
+ * waited（直前の pointermove も間隔が空いていた）なら、間隔が時間幅より
+ * 長くても1つ前のサンプルと比べて判定する。
  */
 export function judgeDragSpeed(
   samples: { x: number; time: number }[],
@@ -142,7 +153,7 @@ export function judgeDragSpeed(
 /**
  * #446: 指の動き（deltaX）の向きに、まだ横スクロールできるか。
  * 指を左へ（deltaX<0）動かすと右側の続きが見える。
- * 端数の丸めを吸収するため、左右とも残り1px以下は端とみなす。
+ * エディタ用。端数の丸めを吸収するため、左右とも残り1px以下は端とみなす。
  */
 export function canScrollTowards(
   metrics: { scrollWidth: number; clientWidth: number; scrollLeft: number },
@@ -198,7 +209,7 @@ export interface HorizontalScrollCandidate {
  * 起きない」無反応ジェスチャーになる（#440）:
  * - エディタ（CodeMirror）配下: ブラウザには横スクロールさせない
  *   （させると pointercancel になりスワイプが効かなくなる）。長行は
- *   ページャー側がドラッグの速さで振り分けて scrollLeft を動かす
+ *   ページャー側が動き出しの速さで振り分けて scrollLeft を動かす
  *   （judgeDragSpeed / canScrollTowards、状態遷移は pane-drag.ts。#446）。
  * - ページャーが横を握る pan-y のコンテナ（.main-pane / .view-container /
  *   .preview-section / .cm-scroller）: ブラウザは横スクロールしない。
@@ -216,7 +227,9 @@ export function innerElementCanScrollHorizontally(
   for (const c of chain) {
     if (!c.isHorizontalScrollContainer || !c.touchAllowsHorizontalPan) continue
     if (c.scrollWidth <= c.clientWidth + 1) continue
-    return canScrollTowards(c, deltaX)
+    if (deltaX < 0) return c.scrollLeft < c.scrollWidth - c.clientWidth - 1
+    if (deltaX > 0) return c.scrollLeft > 0
+    return false
   }
   return false
 }

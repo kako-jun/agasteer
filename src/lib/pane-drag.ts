@@ -8,6 +8,7 @@
 
 import type { Pane } from './navigation'
 import {
+  PAGER,
   shouldAbandonForVertical,
   isHorizontalLock,
   judgeDragSpeed,
@@ -33,14 +34,21 @@ export interface DragSession<E extends ScrollTarget> {
   startY: number
   /** 解放時の速度用。開始点と、横ロックの条件を満たして以降の点 */
   samples: Sample[]
-  /** #446: ロック時の速さ判定用。開始点とすべての pointermove */
+  /** #446: 速さ判定用。開始点とすべての pointermove */
   speedSamples: Sample[]
   locked: boolean
   abandoned: boolean
-  /** #446: 速さがまだ測れず、次の pointermove を待っている */
-  awaitingSpeed: boolean
-  /** #446: ゆっくりドラッグでエディタを横スクロール中ならその対象 */
-  scroll: { el: E; startLeft: number } | null
+  /** #446: 横ロック条件は満たしたが、横スクロールかペイン移動かが未確定 */
+  pending: boolean
+  /** #446: 動き始めとみなす時刻。止まっていた時間は含めない */
+  movedAt: number
+  /** #446: 直前の pointermove の間隔が speedWindowMs より長かったか */
+  sparse: boolean
+  /**
+   * #446: ゆっくりドラッグでエディタを横スクロール中ならその対象。
+   * position は丸め前の scrollLeft、lastX は反映済みの指の位置
+   */
+  scroll: { el: E; position: number; lastX: number } | null
 }
 
 export interface DragPoint {
@@ -78,7 +86,9 @@ export function startDrag<E extends ScrollTarget>(
     speedSamples: [sample],
     locked: false,
     abandoned: false,
-    awaitingSpeed: false,
+    pending: false,
+    movedAt: point.time,
+    sparse: false,
     scroll: null,
   }
 }
@@ -96,6 +106,14 @@ export function moveDrag<E extends ScrollTarget>(
   if (session.abandoned) return { type: 'none' }
   const dx = point.x - session.startX
   const dy = point.y - session.startY
+  const previous = session.speedSamples[session.speedSamples.length - 1]
+  const waited = session.sparse
+  session.sparse = point.time - previous.time > PAGER.speedWindowMs
+  // 間が空いた直後は動き直し。間隔の長い移動が続く間は動き始めを保つ
+  if (session.sparse && !waited) session.movedAt = point.time
+  else if (Math.abs(dx) <= PAGER.restRadiusPx) {
+    session.movedAt = Math.max(session.movedAt, point.time - PAGER.restLeadMs)
+  }
   pushSample(session.speedSamples, point)
 
   let justLocked = false
@@ -104,21 +122,30 @@ export function moveDrag<E extends ScrollTarget>(
       session.abandoned = true
       return { type: 'none' }
     }
-    if (!isHorizontalLock(dx, dy)) return { type: 'none' }
+    if (!isHorizontalLock(dx, dy)) {
+      session.pending = false
+      return { type: 'none' }
+    }
     // ロック確定時の衝突チェック: テキスト選択中・内側横スクロール優先
     if (env.hasTextSelection() || env.innerCanScroll(dx) || env.isBlocked()) {
       session.abandoned = true
       return { type: 'none' }
     }
     pushSample(session.samples, point)
-    // #446: はみ出す行があるエディタ上では、ロック時の速さで
-    // 横スクロールかペイン移動かを決め、指を離すまで変えない
+    // #446: はみ出す行があるエディタ上では、動き出しの速さで横スクロールか
+    // ペイン移動かを決め、指を離すまで変えない。速ければ即ペイン移動。
+    // 遅ければ動き始めから slowConfirmMs までは何も動かさず、なお遅ければ
+    // 横スクロール。速さが測れない（止まった直後）うちも待つ
     const editor = env.editor()
     if (editor && canScrollTowards(editor, dx)) {
-      const speed = judgeDragSpeed(session.speedSamples, session.awaitingSpeed)
-      session.awaitingSpeed = speed === null
-      if (speed === null) return { type: 'none' }
-      if (speed === 'slow') session.scroll = { el: editor, startLeft: editor.scrollLeft }
+      const speed = judgeDragSpeed(session.speedSamples, waited)
+      if (speed !== 'fast') {
+        if (speed === null || point.time - session.movedAt < PAGER.slowConfirmMs) {
+          session.pending = true
+          return { type: 'none' }
+        }
+        session.scroll = { el: editor, position: editor.scrollLeft, lastX: session.startX }
+      }
     }
     session.locked = true
     justLocked = true
@@ -131,8 +158,13 @@ export function moveDrag<E extends ScrollTarget>(
   }
 
   if (session.scroll) {
-    const { el, startLeft } = session.scroll
-    return { type: 'scroll', justLocked, el, scrollLeft: startLeft - dx }
+    // 指の差分で動かして端で止める。端を越えた指を戻したら、すぐに動き出す。
+    // 確定時は開始点からの差分をまとめて反映し、指の位置へ追いつく
+    const scroll = session.scroll
+    const max = scroll.el.scrollWidth - scroll.el.clientWidth
+    scroll.position = Math.max(0, Math.min(max, scroll.position - (point.x - scroll.lastX)))
+    scroll.lastX = point.x
+    return { type: 'scroll', justLocked, el: scroll.el, scrollLeft: scroll.position }
   }
   return { type: 'pan', justLocked, deltaX: dx }
 }
@@ -163,17 +195,20 @@ export interface DragRelease {
 /** 指を離した／打ち切られたとき。null は何もしない */
 export function releaseDrag<E extends ScrollTarget>(
   session: DragSession<E>,
-  point: { x: number; time: number },
+  point: DragPoint,
   cancelled: boolean,
   env: DragReleaseEnv
 ): DragRelease | null {
-  // #446: 止まってから1回の pointermove だけで離れた場合は、払ったとみなす。
+  // #446: 横スクロールと確定する前に離した場合は、通常のスワイプと同じく
+  // 距離と速度で判定する。ただし離した位置が横ロック条件を満たさない
+  // （開始点の近くへ戻した・斜めに流れた）なら何もしない。
   // ロックしていないので、選択やオーバーレイはここで確かめる
   const flicked =
-    session.awaitingSpeed &&
+    session.pending &&
     !session.locked &&
     !session.abandoned &&
     !cancelled &&
+    isHorizontalLock(point.x - session.startX, point.y - session.startY) &&
     !env.hasTextSelection() &&
     !env.isBlocked()
   if (!session.locked && !flicked) return null

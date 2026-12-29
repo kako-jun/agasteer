@@ -286,12 +286,17 @@
     if (!drag || e.pointerId !== drag.pointerId) return
     const session = drag
     drag = null
-    const release = releaseDrag(session, { x: e.clientX, time: e.timeStamp }, cancelled, {
-      width: pagerViewportEl?.clientWidth ?? 0,
-      current: appState.visiblePane,
-      hasTextSelection,
-      isBlocked: pagerBlocked,
-    })
+    const release = releaseDrag(
+      session,
+      { x: e.clientX, y: e.clientY, time: e.timeStamp },
+      cancelled,
+      {
+        width: pagerViewportEl?.clientWidth ?? 0,
+        current: appState.visiblePane,
+        hasTextSelection,
+        isBlocked: pagerBlocked,
+      }
+    )
     if (!release) return
     pagerDragging = false
     // 保険として失効も付ける
