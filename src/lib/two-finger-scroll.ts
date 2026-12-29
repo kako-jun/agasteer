@@ -6,6 +6,9 @@
  * 指の中心の移動量で scrollLeft を動かす。
  */
 
+/** 画面端から先に触れた指を、2本指の1本目とみなして待つ時間（ms） */
+export const EDGE_PARTNER_WAIT_MS = 300
+
 export interface ScrollTarget {
   scrollWidth: number
   clientWidth: number
@@ -35,6 +38,9 @@ export function createTwoFingerScroll<E extends ScrollTarget>() {
   // position は丸め前の scrollLeft
   let scroll: { el: E; ids: number[]; center: number; position: number } | null = null
 
+  // 画面端から先に触れた指。次の指がすぐ来るまでは数えない
+  let edge: (Finger<E> & { id: number; time: number }) | null = null
+
   const centerOf = (ids: number[]) =>
     ids.reduce((sum, id) => sum + fingers.get(id)!.x, 0) / ids.length
 
@@ -42,21 +48,32 @@ export function createTwoFingerScroll<E extends ScrollTarget>() {
     /**
      * 指が触れた。戻り値は数えている指の本数。isPrimary は最初の指なので、
      * 離れたイベントを取りこぼしていてもそこで数え直す。
-     * 画面端（atEdge）から始まった指は OS のジェスチャーに譲り、数えずに
-     * null を返す（次の指が1本指としてペインを動かせるように）
+     * 画面端（atEdge）から始まった指は、端でない指が1本触れていれば2本目に
+     * 数える。先に触れた場合は OS のジェスチャーに譲って null を返し、
+     * EDGE_PARTNER_WAIT_MS 以内に次の指が来たら2本指にする。それを過ぎたら
+     * 無視する（次の指が1本指としてペインを動かせるように）
      */
     down(
       id: number,
       isPrimary: boolean,
       x: number,
       editor: E | null,
-      atEdge: boolean
+      atEdge: boolean,
+      time: number
     ): number | null {
       if (isPrimary) {
         fingers.clear()
         scroll = null
+        edge = null
       }
-      if (atEdge) return null
+      // 端の指を数えるのは相手がいるときだけ
+      const partner = edge && time - edge.time <= EDGE_PARTNER_WAIT_MS ? edge : null
+      if (atEdge && !partner && fingers.size !== 1) {
+        if (fingers.size === 0) edge = { id, x, editor, time }
+        return null
+      }
+      if (partner) fingers.set(partner.id, partner)
+      edge = null
       scroll = null
       fingers.set(id, { x, editor })
       if (fingers.size === 2) {
@@ -72,6 +89,7 @@ export function createTwoFingerScroll<E extends ScrollTarget>() {
     },
 
     move(id: number, x: number) {
+      if (edge?.id === id) edge.x = x
       const finger = fingers.get(id)
       if (!finger) return
       finger.x = x
@@ -86,6 +104,7 @@ export function createTwoFingerScroll<E extends ScrollTarget>() {
     /** 指が離れた／打ち切られた。2本の片方でも離れたら終わり */
     up(id: number) {
       if (scroll?.ids.includes(id)) scroll = null
+      if (edge?.id === id) edge = null
       fingers.delete(id)
     },
   }

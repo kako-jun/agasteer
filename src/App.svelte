@@ -267,7 +267,14 @@
     const editor = (e.target as Element).closest<HTMLElement>('.cm-scroller')
     const rect = pagerViewportEl?.getBoundingClientRect()
     const atEdge = isEdgeStart(e.clientX - (rect?.left ?? 0), rect?.width ?? 0)
-    const fingerCount = twoFingers.down(e.pointerId, e.isPrimary, e.clientX, editor, atEdge)
+    const fingerCount = twoFingers.down(
+      e.pointerId,
+      e.isPrimary,
+      e.clientX,
+      editor,
+      atEdge,
+      e.timeStamp
+    )
     if (fingerCount === null) return // 画面端はOSの戻るジェスチャーに譲る
     if (fingerCount > 1) {
       drag = cancelDragForMultiTouch(drag, () => {
