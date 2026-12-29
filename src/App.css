@@ -388,12 +388,11 @@ body {
   touch-action: pan-y;
 }
 
-/* #440: エディタ（CodeMirror）も pan-y とするが、内側横スクロール優先の
-   例外にはしない（pre とは扱いが違う）。縦向きエディタでは横スワイプは
-   常にペイン切替とし、長行の横スクロールはタッチでは行わない。
-   innerCanScrollHorizontally でも cm-scroller は優先対象から外している。
-   pan-x pan-y に戻すとブラウザがジェスチャーを取り上げ、リーフ画面で
-   スワイプが効かなくなるため */
+/* #440: エディタ（CodeMirror）も pan-y とする（pre とは扱いが違う）。
+   長行の横スクロールはブラウザに任せず、ページャーがドラッグの速さで
+   振り分けて scrollLeft を動かす（ゆっくり=横スクロール、素早い=ペイン
+   移動。#446）。pan-x pan-y に戻すとブラウザがジェスチャーを取り上げ、
+   リーフ画面でスワイプが効かなくなるため */
 .content-wrapper.single-pane .cm-scroller {
   touch-action: pan-y;
 }

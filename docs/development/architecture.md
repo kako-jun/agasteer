@@ -563,7 +563,7 @@ CodeMirrorの拡張ロジックをDOM非依存の形に分離し、node環境の
 
 **Svelteアクション（actions/）:**
 
-- 縦向きページャー（#437）: `lib/pane-pager.ts`（判定ロジック）+ `App.svelte` のポインター処理で横スワイプによるペイン切り替えを実装（旧 `actions/swipe.ts` は廃止）
+- 縦向きページャー（#437）: `lib/pane-pager.ts`（判定ロジック）+ `lib/pane-drag.ts`（ポインターの状態遷移）+ `App.svelte`（DOM の読み取りと反映）で横スワイプによるペイン切り替えを実装（旧 `actions/swipe.ts` は廃止）。エディタの長行は、動き出しの速さで横スクロール（`scrollLeft` をアプリが動かす）かペイン移動かを振り分ける（#446）
 - `actions/portal.ts`: ポータル（use:portalディレクティブ、要素をbody直下に移動）
 
 **ユーティリティ（utils/）:**
