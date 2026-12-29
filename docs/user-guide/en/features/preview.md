@@ -14,10 +14,25 @@ Render and display leaf Markdown as HTML.
 
 ## Preview Features
 
-- External links open in new tabs
+- External links open outside the app (see below)
 - Code block syntax highlighting supported
 - XSS protection (DOMPurify)
 - Attachments are displayed (images inline, video/audio in a player, ZIP as a download link — see [File Attachments](./attachments.md))
+
+---
+
+## How Links Open
+
+Links in preview, settings, help and the user guide all open the same way.
+
+| How you use Agasteer                 | Where links open                                                             |
+| ------------------------------------ | ---------------------------------------------------------------------------- |
+| Browser                              | A new tab                                                                    |
+| Installed app (PWA) on desktop       | Your browser                                                                 |
+| Installed app (PWA) on Android       | Your default browser (if an app handles the link, that app may open instead) |
+| Installed app (PWA) on iPhone / iPad | Safari (`https` links; if that fails, iOS opens them its standard way)       |
+
+`mailto:` and `tel:` links open your mail or phone app.
 
 ---
 

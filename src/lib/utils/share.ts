@@ -5,13 +5,6 @@ import type { Leaf } from '../types'
 import type { Pane } from '../navigation'
 import { showPushToast } from '../ui'
 
-/**
- * 外部URLを新しいタブで開く
- */
-export function openExternalUrl(url: string): void {
-  window.open(url, '_blank', 'noopener,noreferrer')
-}
-
 export interface ShareHandlers {
   translate: (key: string) => string
   getLeaf: (pane: Pane) => Leaf | null

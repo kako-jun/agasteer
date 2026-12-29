@@ -3,7 +3,6 @@
   import { get } from 'svelte/store'
   import { _ } from '../../lib/i18n'
   import type { Leaf } from '../../lib/types'
-  import { openExternalUrl } from '../../lib/utils'
   import { settings } from '../../lib/stores'
   import { createPreviewMediaResolver } from '../../lib/preview/media-resolve'
   import { resolvePreviewImageClick } from '../../lib/preview/click-resolve'
@@ -270,12 +269,7 @@
       onPriorityLinkClick(leafId, line)
       return
     }
-
-    // 外部リンクの処理
-    if (href.startsWith('http://') || href.startsWith('https://')) {
-      event.preventDefault()
-      openExternalUrl(href)
-    }
+    // 外部リンクは installExternalLinkHandler（lib/utils/external-link.ts）が受ける
   }
 
   // プレビュー画像のキーボード操作（ライブラリ側の Enter/Space と対称）。
