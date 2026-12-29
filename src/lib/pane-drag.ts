@@ -12,6 +12,7 @@ import {
   shouldAbandonForVertical,
   isHorizontalLock,
   judgeDragSpeed,
+  recentSample,
   canScrollTowards,
   decidePagerRelease,
   pagerBaseOffset,
@@ -40,7 +41,7 @@ export interface DragSession<E extends ScrollTarget> {
   abandoned: boolean
   /** #446: 横ロック条件は満たしたが、横スクロールかペイン移動かが未確定 */
   pending: boolean
-  /** #446: 動き始めとみなす時刻。止まっていた時間は含めない */
+  /** #446: 指が最後に止まっていた時刻。確定待ちに入った後は進めない */
   movedAt: number
   /** #446: 直前の pointermove の間隔が speedWindowMs より長かったか */
   sparse: boolean
@@ -109,12 +110,11 @@ export function moveDrag<E extends ScrollTarget>(
   const previous = session.speedSamples[session.speedSamples.length - 1]
   const waited = session.sparse
   session.sparse = point.time - previous.time > PAGER.speedWindowMs
-  // 間が空いた直後は動き直し。間隔の長い移動が続く間は動き始めを保つ
-  if (session.sparse && !waited) session.movedAt = point.time
-  else if (Math.abs(dx) <= PAGER.restRadiusPx) {
-    session.movedAt = Math.max(session.movedAt, point.time - PAGER.restLeadMs)
-  }
   pushSample(session.speedSamples, point)
+  const recent = recentSample(session.speedSamples, waited)!
+  if (!session.pending && Math.abs(point.x - recent.x) <= PAGER.restRadiusPx) {
+    session.movedAt = point.time
+  }
 
   let justLocked = false
   if (!session.locked) {

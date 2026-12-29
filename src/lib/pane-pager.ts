@@ -33,14 +33,9 @@ export const PAGER = {
    * #446: 動き始めから横スクロールと確定するまでの時間（ms）。払いは加速中に
    * ロック距離へ届くので、すぐには遅いと決めない。
    */
-  slowConfirmMs: 80,
-  /** #446: 開始点からこの距離（px）以内は、指を置いているだけの揺れとみなす */
+  slowConfirmMs: 65,
+  /** #446: 直近 speedWindowMs 内の変位がこの距離（px）以内なら、指は止まっているとみなす */
   restRadiusPx: 3,
-  /**
-   * #446: 揺れの範囲にいる間、動き始めをさかのぼれる最大の時間（ms）。
-   * 指を置いて待ってから払っても、置いていた時間は待ち時間に数えない。
-   */
-  restLeadMs: 40,
   /** 縦の動きが横のこの倍数を超えたら縦スクロールとみなして放棄する */
   verticalDominanceRatio: 2,
   /** 画面端からこの距離（px）以内で始まったドラッグは OS ジェスチャーに譲る */
@@ -129,6 +124,21 @@ export function decidePagerRelease(input: {
 }
 
 /**
+ * #446: 直近の動きの比較元。samples は古い順で、末尾が現在位置。
+ * 直近 speedWindowMs 内の最も古いサンプル。末尾しかなければ末尾自身だが、
+ * waited（直前の pointermove も間隔が空いていた）なら1つ前を返す。
+ */
+export function recentSample(
+  samples: { x: number; time: number }[],
+  waited: boolean
+): { x: number; time: number } | undefined {
+  const last = samples[samples.length - 1]
+  if (!last) return undefined
+  const ref = samples.find((sm) => sm.time >= last.time - PAGER.speedWindowMs)
+  return waited && ref === last ? samples[samples.length - 2] : ref
+}
+
+/**
  * #446: 現在のドラッグの速さ。samples は古い順で、末尾が現在位置。
  * pointerdown からの平均ではなく直近 speedWindowMs 内だけで測るので、
  * 指を置いて止まってから払っても「速い」になる。
@@ -143,8 +153,7 @@ export function judgeDragSpeed(
 ): 'fast' | 'slow' | null {
   const last = samples[samples.length - 1]
   if (!last) return null
-  let ref = samples.find((sm) => sm.time >= last.time - PAGER.speedWindowMs)
-  if (waited && ref === last) ref = samples[samples.length - 2]
+  const ref = recentSample(samples, waited)
   if (!ref || last.time <= ref.time) return null
   const velocity = Math.abs(last.x - ref.x) / (last.time - ref.time)
   return velocity >= PAGER.editorSwipeVelocityPxPerMs ? 'fast' : 'slow'

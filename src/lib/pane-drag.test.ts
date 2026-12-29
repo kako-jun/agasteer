@@ -202,6 +202,43 @@ describe('動き出しの加速を含めた振り分け（#446）', () => {
     expect([...types]).toEqual(['pan'])
   })
 
+  it.each([4, 6, 9])('指を置いて%ipxずれてから払ってもペイン移動になる', (drift) => {
+    const d = setup()
+    const rest = 200 - drift
+    for (let t = 200; t <= 400; t += 16) d.move(rest, t)
+    const types = new Set<string>()
+    for (let i = 1; i <= 9; i++) {
+      const x = rest - 100 * minimumJerk(i / 9)
+      types.add(d.move(x, 392 + i * 16.7).type)
+    }
+    types.delete('none')
+    expect([...types]).toEqual(['pan'])
+  })
+
+  it('静止後の緩い加速の払いはペイン移動になる', () => {
+    const d = setup()
+    for (let t = 16; t <= 200; t += 16) d.move(t % 32 ? 199 : 201, t)
+    const types = new Set<string>()
+    ;[1, 4, 10, 19, 31, 46, 64, 85, 110, 140].forEach((distance, i) => {
+      types.add(d.move(200 - distance, 216 + i * 16).type)
+    })
+    types.delete('none')
+    expect([...types]).toEqual(['pan'])
+  })
+
+  it('60ms空いて16ms間隔で2回を繰り返す遅いドラッグは横スクロールに確定する', () => {
+    const d = setup()
+    let type = 'none'
+    let time = 0
+    let x = 200
+    for (let i = 0; i < 12 && type === 'none'; i++) {
+      time += i % 3 === 0 ? 60 : 16
+      x -= i % 3 === 0 ? 8 : 3
+      type = d.move(x, time).type
+    }
+    expect(type).toBe('scroll')
+  })
+
   it('確定待ちから10px以内へ戻して離すと、何もせず click も抑止しない', () => {
     const d = setup()
     d.move(185, 500)
