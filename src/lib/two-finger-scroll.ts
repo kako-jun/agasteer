@@ -17,6 +17,19 @@ interface Finger<E> {
   editor: E | null
 }
 
+/**
+ * 2本目の指が触れたときに、1本指で始めたペインのドラッグを捨てる。
+ * ロック済み（トラックが指に追従中）なら restore で元の位置へ戻す。
+ * 戻り値は新しいドラッグ状態（常に null）
+ */
+export function cancelDragForMultiTouch(
+  drag: { locked: boolean } | null,
+  restore: () => void
+): null {
+  if (drag?.locked) restore()
+  return null
+}
+
 export function createTwoFingerScroll<E extends ScrollTarget>() {
   const fingers = new Map<number, Finger<E>>()
   // position は丸め前の scrollLeft
@@ -27,11 +40,23 @@ export function createTwoFingerScroll<E extends ScrollTarget>() {
 
   return {
     /**
-     * 指が触れた。戻り値は画面に触れている指の本数。isPrimary は最初の指なので、
-     * 離れたイベントを取りこぼしていてもそこで数え直す
+     * 指が触れた。戻り値は数えている指の本数。isPrimary は最初の指なので、
+     * 離れたイベントを取りこぼしていてもそこで数え直す。
+     * 画面端（atEdge）から始まった指は OS のジェスチャーに譲り、数えずに
+     * null を返す（次の指が1本指としてペインを動かせるように）
      */
-    down(id: number, isPrimary: boolean, x: number, editor: E | null): number {
-      if (isPrimary) fingers.clear()
+    down(
+      id: number,
+      isPrimary: boolean,
+      x: number,
+      editor: E | null,
+      atEdge: boolean
+    ): number | null {
+      if (isPrimary) {
+        fingers.clear()
+        scroll = null
+      }
+      if (atEdge) return null
       scroll = null
       fingers.set(id, { x, editor })
       if (fingers.size === 2) {

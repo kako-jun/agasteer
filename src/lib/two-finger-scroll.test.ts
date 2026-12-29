@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest'
-import { createTwoFingerScroll, type ScrollTarget } from './two-finger-scroll'
+import { describe, it, expect, vi } from 'vitest'
+import {
+  createTwoFingerScroll,
+  cancelDragForMultiTouch,
+  type ScrollTarget,
+} from './two-finger-scroll'
 
 function setup(scrollLeft = 0) {
   const el: ScrollTarget = { clientWidth: 300, scrollWidth: 800, scrollLeft }
@@ -9,8 +13,8 @@ function setup(scrollLeft = 0) {
 describe('2本指の横スクロール（#446）', () => {
   it('指の中心の移動量だけ scrollLeft を動かし、端で止まる', () => {
     const { el, fingers } = setup()
-    expect(fingers.down(1, true, 200, el)).toBe(1)
-    expect(fingers.down(2, false, 300, el)).toBe(2)
+    expect(fingers.down(1, true, 200, el, false)).toBe(1)
+    expect(fingers.down(2, false, 300, el, false)).toBe(2)
     fingers.move(1, 140)
     expect(el.scrollLeft).toBe(30)
     fingers.move(2, 240)
@@ -24,29 +28,29 @@ describe('2本指の横スクロール（#446）', () => {
 
   it('1本指では動かさない', () => {
     const { el, fingers } = setup()
-    fingers.down(1, true, 200, el)
+    fingers.down(1, true, 200, el, false)
     fingers.move(1, 100)
     expect(el.scrollLeft).toBe(0)
   })
 
   it('片方が離れたら、残った指では動かない', () => {
     const { el, fingers } = setup()
-    fingers.down(1, true, 200, el)
-    fingers.down(2, false, 300, el)
+    fingers.down(1, true, 200, el, false)
+    fingers.down(2, false, 300, el, false)
     fingers.up(2)
     fingers.move(1, 100)
     expect(el.scrollLeft).toBe(0)
     // 指を置き直せば再び2本
-    expect(fingers.down(3, false, 300, el)).toBe(2)
+    expect(fingers.down(3, false, 300, el, false)).toBe(2)
     fingers.move(3, 260)
     expect(el.scrollLeft).toBe(20)
   })
 
   it('3本目が触れたら止める', () => {
     const { el, fingers } = setup()
-    fingers.down(1, true, 200, el)
-    fingers.down(2, false, 300, el)
-    expect(fingers.down(3, false, 250, el)).toBe(3)
+    fingers.down(1, true, 200, el, false)
+    fingers.down(2, false, 300, el, false)
+    expect(fingers.down(3, false, 250, el, false)).toBe(3)
     fingers.move(1, 100)
     expect(el.scrollLeft).toBe(0)
   })
@@ -54,23 +58,64 @@ describe('2本指の横スクロール（#446）', () => {
   it.each([0, 1])('%i番目の指がエディタの外でも、もう片方のエディタを動かす', (outside) => {
     const { el, fingers } = setup()
     const targets = [el, el].map((e, i) => (i === outside ? null : e))
-    fingers.down(1, true, 200, targets[0])
-    fingers.down(2, false, 300, targets[1])
+    fingers.down(1, true, 200, targets[0], false)
+    fingers.down(2, false, 300, targets[1], false)
     fingers.move(2, 260)
     expect(el.scrollLeft).toBe(20)
   })
 
   it('どちらの指もエディタの外なら動かさない', () => {
     const { el, fingers } = setup()
-    fingers.down(1, true, 200, null)
-    fingers.down(2, false, 300, null)
+    fingers.down(1, true, 200, null, false)
+    fingers.down(2, false, 300, null, false)
     fingers.move(2, 100)
     expect(el.scrollLeft).toBe(0)
   })
 
   it('離れたイベントを取りこぼしても、次の最初の指で数え直す', () => {
     const { el, fingers } = setup()
-    fingers.down(1, true, 200, el)
-    expect(fingers.down(2, true, 200, el)).toBe(1)
+    fingers.down(1, true, 200, el, false)
+    expect(fingers.down(2, true, 200, el, false)).toBe(1)
+  })
+})
+
+describe('画面端から始まった指（#446）', () => {
+  it.each([true, false])('端の指（isPrimary=%s）は数えず、次の指は1本目', (primary) => {
+    const { el, fingers } = setup()
+    expect(fingers.down(1, primary, 5, el, true)).toBeNull()
+    expect(fingers.down(2, false, 200, el, false)).toBe(1)
+    fingers.move(2, 100)
+    fingers.move(1, 100)
+    expect(el.scrollLeft).toBe(0)
+    fingers.up(1)
+    expect(fingers.down(3, false, 300, el, false)).toBe(2)
+  })
+
+  it('2本指の最中に端に指が触れても、横スクロールは続く', () => {
+    const { el, fingers } = setup()
+    fingers.down(1, true, 200, el, false)
+    fingers.down(2, false, 300, el, false)
+    expect(fingers.down(3, false, 5, el, true)).toBeNull()
+    fingers.move(2, 260)
+    expect(el.scrollLeft).toBe(20)
+  })
+
+  it('端の指が isPrimary なら、取りこぼした指を数え直す', () => {
+    const { el, fingers } = setup()
+    fingers.down(1, true, 200, el, false)
+    fingers.down(2, true, 5, el, true)
+    expect(fingers.down(3, false, 200, el, false)).toBe(1)
+  })
+})
+
+describe('2本目の指でペインのドラッグを取り消す（#446）', () => {
+  it.each([
+    [{ locked: true }, 1],
+    [{ locked: false }, 0],
+    [null, 0],
+  ])('%o は %i 回戻して捨てる', (drag, times) => {
+    const restore = vi.fn()
+    expect(cancelDragForMultiTouch(drag, restore)).toBeNull()
+    expect(restore).toHaveBeenCalledTimes(times)
   })
 })

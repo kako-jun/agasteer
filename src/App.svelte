@@ -71,7 +71,7 @@
     innerElementCanScrollHorizontally,
     type HorizontalScrollCandidate,
   } from './lib/pane-pager'
-  import { createTwoFingerScroll } from './lib/two-finger-scroll'
+  import { createTwoFingerScroll, cancelDragForMultiTouch } from './lib/two-finger-scroll'
   import type { Pane } from './lib/navigation'
 
   import {
@@ -265,19 +265,19 @@
     if (e.pointerType !== 'touch') return
     // #446: 2本指はエディタの横スクロール。ペインのドラッグは取りやめて戻す
     const editor = (e.target as Element).closest<HTMLElement>('.cm-scroller')
-    if (twoFingers.down(e.pointerId, e.isPrimary, e.clientX, editor) > 1) {
-      if (drag?.locked) {
+    const rect = pagerViewportEl?.getBoundingClientRect()
+    const atEdge = isEdgeStart(e.clientX - (rect?.left ?? 0), rect?.width ?? 0)
+    const fingerCount = twoFingers.down(e.pointerId, e.isPrimary, e.clientX, editor, atEdge)
+    if (fingerCount === null) return // 画面端はOSの戻るジェスチャーに譲る
+    if (fingerCount > 1) {
+      drag = cancelDragForMultiTouch(drag, () => {
         pagerDragging = false
         settlePager(appState.visiblePane)
-      }
-      drag = null
+      })
       return
     }
     if (drag) return
     if (pagerBlocked() || isComposing || hasTextSelection()) return
-    const rect = pagerViewportEl?.getBoundingClientRect()
-    const width = rect?.width ?? 0
-    if (isEdgeStart(e.clientX - (rect?.left ?? 0), width)) return // OSの戻るジェスチャーに譲る
     drag = {
       pointerId: e.pointerId,
       startX: e.clientX,
