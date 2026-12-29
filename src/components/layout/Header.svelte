@@ -109,6 +109,7 @@
     <a
       class="title-button"
       href="/"
+      data-internal-link
       onclick={(e) => {
         if (!e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0) {
           e.preventDefault()

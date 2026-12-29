@@ -199,3 +199,15 @@ describe('プレビューの破棄・再レンダリング (#358 S3/N4)', () => 
     expect(lightboxState.value.show).toBe(false)
   })
 })
+
+describe('プレビュー内 HTML の form (#448)', () => {
+  it('form は取り除き、中の文章は残す', async () => {
+    render(
+      '<form action="https://example.com/post" method="post"><p>body text</p><button type="submit">send</button></form>'
+    )
+    await settle()
+    const content = target.querySelector('.preview-content')!
+    expect(content.querySelector('form')).toBeNull()
+    expect(content.textContent).toContain('body text')
+  })
+})

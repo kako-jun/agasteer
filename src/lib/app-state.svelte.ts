@@ -101,6 +101,7 @@ import { getSyncTarget, isSyncConfigured, type RepoKey } from './sync/sync-targe
 import { setI18nProvider } from './i18n/provider-name'
 import type { ApplyStaleResultOutcome } from './stores/stale-checker.svelte'
 import { initI18n, _ } from './i18n'
+import { isLeavingForExternalLink } from './utils/external-link'
 import { waitForSwCheck } from '../main'
 import { pullArchive, translateGitHubMessage } from './api'
 import { initMediaOnlineRetry } from './api/media'
@@ -1053,7 +1054,8 @@ export function initApp(deps: InitAppDeps): () => void {
   // ページ離脱時の確認（未保存の変更がある場合）
   // ブラウザ標準のダイアログを使用
   const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-    if (isDirty.value) {
+    // 外部リンクを OS に渡す遷移（intent:// 等）はページを離れないので警告しない（#448）
+    if (isDirty.value && !isLeavingForExternalLink()) {
       e.preventDefault()
       e.returnValue = '' // Chrome requires returnValue to be set
     }

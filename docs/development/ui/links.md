@@ -31,31 +31,33 @@
 
 ### 概要
 
-アプリ内から外部URL（GitHub、ドキュメント等）を開く際の実装パターン。
+外部 URL はアプリの中（アプリ内タブ・アプリ内ブラウザ）で開かない（#448）。開き方は `src/lib/utils/external-link.ts` の1か所にある。
 
-### 推奨パターン
+### 経路
 
-PWAでも外部ブラウザで開くよう、シンプルな `<a>` タグを使用：
+- `<a href>`: `main.ts` が登録する委譲ハンドラ `installExternalLinkHandler` が受ける（document の capture）。コンポーネント側は普通の `<a href target="_blank" rel="noopener noreferrer">` を書けばよい
+- コードから開く: `openExternalUrl(url)` を、ユーザー操作のイベント内で同期的に呼ぶ。`window.open` を直接呼ばない
 
-```svelte
-<a href="https://example.com" target="_blank" rel="noopener noreferrer" on:click|stopPropagation>
-  リンクテキスト
-</a>
-```
+ハンドラが扱わないもの（ブラウザ標準の動きのまま）: 修飾キー付き・左以外のクリック、`download` 属性、`data-internal-link` 属性（ヘッダーのタイトル）、`#` で始まる href、http(s) 以外（`mailto:` `tel:` `blob:` など）。http(s) かどうかは URL を解析して判定する。同じオリジンの URL も外部リンクとして扱う。プレビューの相対パスのリンクは、サニタイズで href が外れるので何も起きない。
 
-### 仕様
+### 環境ごとの開き方
 
-| 属性                        | 説明                                           |
-| --------------------------- | ---------------------------------------------- |
-| `target="_blank"`           | 新しいタブ/ウィンドウで開く                    |
-| `rel="noopener noreferrer"` | セキュリティ対策（`window.opener` を無効化）   |
-| `on:click\|stopPropagation` | 親要素のクリックイベントが発火しないようにする |
+| 環境                | 方法                                                                              |
+| ------------------- | --------------------------------------------------------------------------------- |
+| ブラウザ、PC の PWA | `window.open`（別タブ、`noopener,noreferrer`）                                    |
+| Android の PWA      | 空の別ウィンドウに `intent://`（パッケージ指定なし、`browser_fallback_url` つき） |
+| iOS の PWA（https） | `x-safari-https://`。800ms 以内にアプリが裏へ回らなければ `window.open`           |
+| iOS の PWA（http）  | `window.open`                                                                     |
 
-### 使用箇所
+Android では今の画面を遷移させない（ブラウザが intent を自分宛てと判断すると、アプリの画面がリンク先に置き換わるため）。`window.open('about:blank', '_blank')` で参照を取り、直後に `opener = null` にしてから intent URL へ遷移させる。15秒後も `about:blank` のままなら閉じる。開けなければ通常の別タブにする。
 
-- GitHub設定のヘルプアイコン
-- Offline/Priorityカードのヘルプアイコン
-- プレビュー内のリンク
+iOS の `x-safari-https://` への遷移は今の画面で行うので `beforeunload` が発火しうる。遷移から1秒間は未保存警告を出さない。
+
+### 実機で未確認
+
+- Android の空ウィンドウが実機でどう見えるか。ブラウザ側の読み込みが15秒で確定しないと、ウィンドウを閉じてしまう可能性がある
+- `intent://` と `x-safari-https://` が実際にどのアプリで開くか（どちらも動作の公式な保証はない）
+- 保存用の `download` リンク（`blob:`）は対象外。iOS の PWA ではアプリ内で表示画面が開くだけになる可能性がある
 
 ---
 

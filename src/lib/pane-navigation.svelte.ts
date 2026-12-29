@@ -60,6 +60,7 @@ import {
   isPriorityLeaf,
   createOfflineLeaf,
   isOfflineLeaf,
+  openExternalUrl,
 } from './utils'
 import {
   showPushToast,
@@ -849,5 +850,5 @@ const USER_GUIDE_BASE = 'https://github.com/kako-jun/agasteer/blob/main/docs/use
 export function openUserGuide() {
   const lang = get(locale)?.startsWith('ja') ? 'ja' : 'en'
   const url = `${USER_GUIDE_BASE}/${lang}/index.md`
-  window.open(url, '_blank', 'noopener,noreferrer')
+  openExternalUrl(url)
 }

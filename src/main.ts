@@ -2,6 +2,9 @@ import './App.css'
 import App from './App.svelte'
 import { mount } from 'svelte'
 import { registerSW } from 'virtual:pwa-register'
+import { installExternalLinkHandler } from './lib/utils/external-link'
+
+installExternalLinkHandler()
 
 // PWA更新チェック完了を待つためのPromise
 // App.svelteのonMountで初回Pullより先にこのPromiseをawaitする
