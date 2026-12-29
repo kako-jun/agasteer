@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  ANDROID_BLANK_CLOSE_DELAY_MS,
   IOS_FALLBACK_DELAY_MS,
   installExternalLinkHandler,
   isLeavingForExternalLink,
@@ -87,15 +88,52 @@ describe('委譲ハンドラ', () => {
 })
 
 describe('PWA', () => {
-  it('Android は intent を同期で渡し、直後は離脱中扱い', () => {
+  function fakeWindow() {
+    return { opener: window as unknown, location: { href: 'about:blank' }, close: vi.fn() }
+  }
+
+  it('Android は別ウィンドウに intent を渡し、今の画面は遷移させない', () => {
     setEnv(true, ANDROID)
+    const win = fakeWindow()
+    openSpy.mockReturnValue(win)
     click('<a href="https://example.com/">x</a>')
-    expect(assignSpy).toHaveBeenCalledTimes(1)
-    expect(assignSpy.mock.calls[0][0]).toMatch(/^intent:\/\/example\.com\/#Intent;/)
-    expect(openSpy).not.toHaveBeenCalled()
-    expect(isLeavingForExternalLink()).toBe(true)
-    vi.advanceTimersByTime(1001)
+    expect(openSpy).toHaveBeenCalledWith('about:blank', '_blank')
+    expect(win.opener).toBeNull()
+    expect(win.location.href).toMatch(/^intent:\/\/example\.com\/#Intent;/)
+    expect(assignSpy).not.toHaveBeenCalled()
     expect(isLeavingForExternalLink()).toBe(false)
+  })
+
+  it('Android は about:blank のままの別ウィンドウを閉じる', () => {
+    setEnv(true, ANDROID)
+    const win = fakeWindow()
+    openSpy.mockReturnValue(win)
+    openExternalUrl('https://example.com/')
+    win.location.href = 'about:blank' // 外に渡ると遷移は起きない
+    vi.advanceTimersByTime(ANDROID_BLANK_CLOSE_DELAY_MS)
+    expect(win.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('Android は別ウィンドウがリンク先に移動していたら閉じない', () => {
+    setEnv(true, ANDROID)
+    const win = fakeWindow()
+    openSpy.mockReturnValue(win)
+    openExternalUrl('https://example.com/')
+    win.location.href = 'https://example.com/'
+    vi.advanceTimersByTime(ANDROID_BLANK_CLOSE_DELAY_MS)
+    expect(win.close).not.toHaveBeenCalled()
+  })
+
+  it('Android で別ウィンドウが開けなければ通常の別タブに戻す', () => {
+    setEnv(true, ANDROID)
+    openSpy.mockReturnValue(null)
+    openExternalUrl('https://example.com/')
+    expect(openSpy).toHaveBeenLastCalledWith(
+      'https://example.com/',
+      '_blank',
+      'noopener,noreferrer'
+    )
+    expect(assignSpy).not.toHaveBeenCalled()
   })
 
   it('iOS はアプリが裏に回らなければ 1 回だけ window.open に戻す', () => {
@@ -104,8 +142,11 @@ describe('PWA', () => {
     openExternalUrl('https://example.com/')
     expect(assignSpy).toHaveBeenLastCalledWith('x-safari-https://example.com/')
     expect(openSpy).not.toHaveBeenCalled()
+    expect(isLeavingForExternalLink()).toBe(true)
     vi.advanceTimersByTime(IOS_FALLBACK_DELAY_MS)
     expect(openSpy).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1001)
+    expect(isLeavingForExternalLink()).toBe(false)
   })
 
   it.each(['pagehide', 'blur', 'visibilitychange'])('iOS は %s で離れたら開き直さない', (type) => {

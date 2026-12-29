@@ -33,6 +33,8 @@
       ? ''
       : DOMPurify.sanitize(marked(leaf.content) as string, {
           ALLOWED_URI_REGEXP: /^(?:https?|mailto|tel|#):/i,
+          // ノート内 HTML の form 送信でアプリの画面が置き換わらないようにする（#448）
+          FORBID_TAGS: ['form'],
         })
   )
 

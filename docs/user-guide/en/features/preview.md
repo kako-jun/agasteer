@@ -25,12 +25,10 @@ Render and display leaf Markdown as HTML.
 
 Links in preview, settings, help and the user guide all open the same way.
 
-| How you use Agasteer                 | Where links open                                                             |
-| ------------------------------------ | ---------------------------------------------------------------------------- |
-| Browser                              | A new tab                                                                    |
-| Installed app (PWA) on desktop       | Your browser                                                                 |
-| Installed app (PWA) on Android       | Your default browser (if an app handles the link, that app may open instead) |
-| Installed app (PWA) on iPhone / iPad | Safari (`https` links; if that fails, iOS opens them its standard way)       |
+| How you use Agasteer | How links open                                                          |
+| -------------------- | ----------------------------------------------------------------------- |
+| Browser              | In a new tab                                                            |
+| Installed app (PWA)  | Handed to your device's browser. Some devices may open them differently |
 
 `mailto:` and `tel:` links open your mail or phone app.
 

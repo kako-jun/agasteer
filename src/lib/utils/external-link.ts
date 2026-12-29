@@ -2,7 +2,7 @@
  * 外部リンクを開く唯一の経路（#448）
  *
  * - ブラウザ / PC の PWA: window.open の別タブ
- * - Android の PWA: intent://（端末の既定のブラウザ）
+ * - Android の PWA: 空の別ウィンドウに intent://（端末の既定のブラウザ）。今の画面は遷移させない
  * - iOS の PWA: x-safari-https://（非公式。開けなければ window.open）
  *
  * `<a href>` のクリックは installExternalLinkHandler の委譲ハンドラがまとめて受ける。
@@ -53,14 +53,14 @@ export function buildAndroidIntentUrl(url: URL): string {
 
 export type OpenPlan =
   | { kind: 'window'; url: string }
-  | { kind: 'android-intent'; intentUrl: string }
+  | { kind: 'android-intent'; intentUrl: string; fallbackUrl: string }
   | { kind: 'ios-safari'; safariUrl: string; fallbackUrl: string }
 
 export function planExternalOpen(href: string, platform: LinkPlatform, base: string): OpenPlan {
   const url = parseWebUrl(href, base)
   if (!url) return { kind: 'window', url: href }
   if (platform === 'android-pwa') {
-    return { kind: 'android-intent', intentUrl: buildAndroidIntentUrl(url) }
+    return { kind: 'android-intent', intentUrl: buildAndroidIntentUrl(url), fallbackUrl: url.href }
   }
   if (platform === 'ios-pwa' && url.protocol === 'https:') {
     return { kind: 'ios-safari', safariUrl: `x-safari-${url.href}`, fallbackUrl: url.href }
@@ -72,6 +72,11 @@ export function planExternalOpen(href: string, platform: LinkPlatform, base: str
 export const IOS_FALLBACK_DELAY_MS = 800
 /** これより遅れて発火したタイマーは、アプリが裏で凍結されていた（＝離れた）とみなす */
 const IOS_FALLBACK_STALE_MS = 2000
+/**
+ * intent を渡した空ウィンドウを片付けるまでの時間。
+ * ブラウザが自分で読み込む場合、応答が届くまで about:blank のままなので短くしすぎない。
+ */
+export const ANDROID_BLANK_CLOSE_DELAY_MS = 3000
 /** アプリ外へ渡す遷移で beforeunload の警告を出さない時間 */
 const LEAVING_WINDOW_MS = 1000
 
@@ -91,6 +96,33 @@ function handOff(url: string): void {
 
 function openWindow(url: string): void {
   window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+/** まだ about:blank のままか（リンク先に移動していれば false。別オリジンは参照が例外になる） */
+export function isStillBlank(win: { location: { href: string } }): boolean {
+  try {
+    return win.location.href === 'about:blank'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 空の別ウィンドウを開いて、そこで intent URL へ遷移する。
+ * 今の画面で遷移すると、ブラウザが自分宛てと判断したときにアプリの画面がリンク先に置き換わる。
+ */
+function openAndroidIntent(intentUrl: string, fallbackUrl: string): void {
+  // noopener を指定すると参照が null になるので、開いた直後に opener を切る
+  const win = window.open('about:blank', '_blank')
+  if (!win) {
+    openWindow(fallbackUrl)
+    return
+  }
+  win.opener = null
+  win.location.href = intentUrl
+  setTimeout(() => {
+    if (isStillBlank(win)) win.close()
+  }, ANDROID_BLANK_CLOSE_DELAY_MS)
 }
 
 /** 期限内にアプリが裏へ回らなければ window.open で開き直す */
@@ -139,7 +171,7 @@ export function openExternalUrl(href: string): void {
       openWindow(plan.url)
       return
     case 'android-intent':
-      handOff(plan.intentUrl)
+      openAndroidIntent(plan.intentUrl, plan.fallbackUrl)
       return
     case 'ios-safari':
       armIosFallback(plan.fallbackUrl)

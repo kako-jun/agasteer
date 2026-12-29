@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildAndroidIntentUrl,
   detectLinkPlatform,
+  isStillBlank,
   parseWebUrl,
   planExternalOpen,
   type LinkEnvSource,
@@ -113,5 +114,21 @@ describe('planExternalOpen', () => {
       kind: 'window',
       url: 'mailto:a@example.com',
     })
+  })
+})
+
+describe('isStillBlank', () => {
+  it('about:blank のままなら true、移動していれば false', () => {
+    expect(isStillBlank({ location: { href: 'about:blank' } })).toBe(true)
+    expect(isStillBlank({ location: { href: 'https://example.com/' } })).toBe(false)
+  })
+
+  it('参照が例外（別オリジン・閉じた後）なら false', () => {
+    const win = {
+      get location(): { href: string } {
+        throw new Error('cross-origin')
+      },
+    }
+    expect(isStillBlank(win)).toBe(false)
   })
 })
