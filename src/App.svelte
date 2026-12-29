@@ -62,13 +62,16 @@
   import { lightboxState } from './lib/ui/lightbox.svelte'
   import {
     isEdgeStart,
+    shouldAbandonForVertical,
+    isHorizontalLock,
     rubberBandOffset,
+    decidePagerRelease,
     pagerBaseOffset,
     pagerAnimationMs,
     innerElementCanScrollHorizontally,
     type HorizontalScrollCandidate,
   } from './lib/pane-pager'
-  import { startDrag, moveDrag, releaseDrag, type DragSession } from './lib/pane-drag'
+  import { createTwoFingerScroll } from './lib/two-finger-scroll'
   import type { Pane } from './lib/navigation'
 
   import {
@@ -152,7 +155,25 @@
   let isComposing = false
   let suppressNextClick = false
 
-  let drag: DragSession<HTMLElement> | null = null
+  interface DragSession {
+    pointerId: number
+    startX: number
+    startY: number
+    samples: { x: number; time: number }[]
+    locked: boolean
+    abandoned: boolean
+  }
+
+  // 解放時点の速度は直近100msのサンプルから求める（途中で止めてから離した
+  // ケースで古い速度がフリック判定に残らないように）
+  function releaseVelocity(session: DragSession, endX: number, endTime: number): number {
+    const windowStart = endTime - 100
+    const first = session.samples.find((sm) => sm.time >= windowStart)
+    if (!first || endTime <= first.time) return 0
+    return (endX - first.x) / (endTime - first.time)
+  }
+  let drag: DragSession | null = null
+  const twoFingers = createTwoFingerScroll<HTMLElement>()
 
   onMount(() => {
     const onCompStart = () => (isComposing = true)
@@ -188,8 +209,7 @@
   // 横スクロール可能な内側要素（プレビューのコードブロック・表など）が
   // ドラッグ方向にまだスクロールできるなら、そちらを優先する。
   // 判定本体は pane-pager.ts（対象はタッチで実際に横スクロールできる
-  // 要素だけ。エディタ配下と pan-y のコンテナは常に対象外。#440。
-  // エディタの長行は pane-drag.ts で別に扱う。#446）
+  // 要素だけ。エディタ配下と pan-y のコンテナは常に対象外。#440）
   function innerCanScrollHorizontally(target: EventTarget | null, deltaX: number): boolean {
     const chain: HorizontalScrollCandidate[] = []
     let el = target as HTMLElement | null
@@ -243,42 +263,64 @@
   function handlePagerPointerDown(e: PointerEvent) {
     if (appState.isDualPane) return
     if (e.pointerType !== 'touch') return
+    // #446: 2本指はエディタの横スクロール。ペインのドラッグは取りやめて戻す
+    const editor = (e.target as Element).closest<HTMLElement>('.cm-scroller')
+    if (twoFingers.down(e.pointerId, e.isPrimary, e.clientX, editor) > 1) {
+      if (drag?.locked) {
+        pagerDragging = false
+        settlePager(appState.visiblePane)
+      }
+      drag = null
+      return
+    }
     if (drag) return
     if (pagerBlocked() || isComposing || hasTextSelection()) return
     const rect = pagerViewportEl?.getBoundingClientRect()
     const width = rect?.width ?? 0
     if (isEdgeStart(e.clientX - (rect?.left ?? 0), width)) return // OSの戻るジェスチャーに譲る
-    drag = startDrag(e.pointerId, { x: e.clientX, y: e.clientY, time: e.timeStamp })
+    drag = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      samples: [{ x: e.clientX, time: e.timeStamp }],
+      locked: false,
+      abandoned: false,
+    }
   }
 
   function handlePagerPointerMove(e: PointerEvent) {
-    if (!drag || e.pointerId !== drag.pointerId) return
-    const move = moveDrag(
-      drag,
-      { x: e.clientX, y: e.clientY, time: e.timeStamp },
-      {
-        hasTextSelection,
-        isBlocked: pagerBlocked,
-        innerCanScroll: (dx) => innerCanScrollHorizontally(e.target, dx),
-        editor: () => (e.target as Element | null)?.closest<HTMLElement>('.cm-scroller') ?? null,
+    twoFingers.move(e.pointerId, e.clientX)
+    if (!drag || e.pointerId !== drag.pointerId || drag.abandoned) return
+    const dx = e.clientX - drag.startX
+    const dy = e.clientY - drag.startY
+
+    if (!drag.locked) {
+      if (shouldAbandonForVertical(dx, dy)) {
+        drag.abandoned = true
+        return
       }
-    )
-    if (move.type === 'none') return
-    if (move.type === 'revert') {
-      if (move.settle) settlePager(appState.visiblePane)
+      if (!isHorizontalLock(dx, dy)) return
+      // ロック確定時の衝突チェック: テキスト選択中・内側横スクロール優先
+      if (hasTextSelection() || innerCanScrollHorizontally(e.target, dx) || pagerBlocked()) {
+        drag.abandoned = true
+        return
+      }
+      drag.locked = true
+      pagerDragging = true
+      pagerViewportEl?.setPointerCapture(e.pointerId)
+    } else if (hasTextSelection()) {
+      // ドラッグ中にテキスト選択が始まったら切り替えをやめて戻す
+      drag.abandoned = true
+      settlePager(appState.visiblePane)
       pagerDragging = false
       return
     }
-    if (move.justLocked) {
-      pagerDragging = move.type === 'pan'
-      pagerViewportEl?.setPointerCapture(e.pointerId)
-    }
-    if (move.type === 'scroll') {
-      move.el.scrollLeft = move.scrollLeft
-      return
-    }
+
+    drag.samples.push({ x: e.clientX, time: e.timeStamp })
+    if (drag.samples.length > 20) drag.samples.shift()
+
     const width = pagerViewportEl?.clientWidth ?? 0
-    const offset = pagerBaseOffset(appState.visiblePane, width) + move.deltaX
+    const offset = pagerBaseOffset(appState.visiblePane, width) + dx
     applyTrackTransform(rubberBandOffset(offset, appState.visiblePane, width), false)
   }
 
@@ -286,25 +328,32 @@
     if (!drag || e.pointerId !== drag.pointerId) return
     const session = drag
     drag = null
-    const release = releaseDrag(
-      session,
-      { x: e.clientX, y: e.clientY, time: e.timeStamp },
-      cancelled,
-      {
-        width: pagerViewportEl?.clientWidth ?? 0,
-        current: appState.visiblePane,
-        hasTextSelection,
-        isBlocked: pagerBlocked,
-      }
-    )
-    if (!release) return
+    if (!session.locked) return
     pagerDragging = false
-    // 保険として失効も付ける
-    if (release.suppressClick) {
+    // click抑制は通常解放時のみ。pointercancel後はclickが来ないため
+    // フラグを立てない（立てると次の正規タップを食う）。保険として失効も付ける
+    if (!cancelled && !session.abandoned) {
       suppressNextClick = true
       setTimeout(() => (suppressNextClick = false), 400)
     }
-    if (release.target) settlePager(release.target)
+    const width = pagerViewportEl?.clientWidth ?? 0
+    const dx = e.clientX - session.startX
+    const offset = pagerBaseOffset(appState.visiblePane, width) + dx
+    const target =
+      cancelled || session.abandoned
+        ? appState.visiblePane
+        : decidePagerRelease({
+            offsetPx: offset,
+            velocityPxPerMs: releaseVelocity(session, e.clientX, e.timeStamp),
+            width,
+            current: appState.visiblePane,
+          })
+    settlePager(target)
+  }
+
+  function handlePagerPointerEnd(e: PointerEvent, cancelled: boolean) {
+    twoFingers.up(e.pointerId)
+    endPagerDrag(e, cancelled)
   }
 
   // #440: ロック時に setPointerCapture でキャプチャを wrapper へ移すと、
@@ -476,8 +525,8 @@
       bind:this={pagerViewportEl}
       onpointerdown={handlePagerPointerDown}
       onpointermove={handlePagerPointerMove}
-      onpointerup={(e) => endPagerDrag(e, false)}
-      onpointercancel={(e) => endPagerDrag(e, true)}
+      onpointerup={(e) => handlePagerPointerEnd(e, false)}
+      onpointercancel={(e) => handlePagerPointerEnd(e, true)}
       onlostpointercapture={handlePagerLostPointerCapture}
       onclickcapture={handlePagerClickCapture}
     >

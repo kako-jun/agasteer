@@ -10,8 +10,6 @@ import {
   resolveUnspecifiedPaneTarget,
   pagerAnimationMs,
   innerElementCanScrollHorizontally,
-  judgeDragSpeed,
-  canScrollTowards,
   type HorizontalScrollCandidate,
 } from './pane-pager'
 
@@ -108,48 +106,6 @@ describe('decidePagerRelease', () => {
     expect(
       decidePagerRelease({ offsetPx: -W - 30, velocityPxPerMs: -0.8, width: W, current: 'right' })
     ).toBe('right')
-  })
-})
-
-describe('judgeDragSpeed', () => {
-  const at = (dx: number, dt: number) =>
-    judgeDragSpeed([
-      { x: 0, time: 0 },
-      { x: -dx, time: dt },
-    ])
-  it('境目は 0.4px/ms（50ms で 20px）', () => {
-    expect(at(19, 50)).toBe('slow')
-    expect(at(20, 50)).toBe('fast')
-    expect(at(21, 50)).toBe('fast')
-  })
-  it('時間幅は 50ms。超えると最初の1回は null、待った後は1つ前と比べる', () => {
-    expect(at(30, 49)).toBe('fast')
-    expect(at(30, 50)).toBe('fast')
-    const late = [
-      { x: 0, time: 0 },
-      { x: -30, time: 51 },
-    ]
-    expect(judgeDragSpeed(late)).toBeNull()
-    expect(judgeDragSpeed(late, true)).toBe('fast')
-  })
-})
-
-describe('canScrollTowards', () => {
-  const m = (overflow: number, scrollLeft: number) => ({
-    clientWidth: 300,
-    scrollWidth: 300 + overflow,
-    scrollLeft,
-  })
-  it('はみ出し 1px 以下は対象外、2px から', () => {
-    expect(canScrollTowards(m(0, 0), -20)).toBe(false)
-    expect(canScrollTowards(m(1, 0), -20)).toBe(false)
-    expect(canScrollTowards(m(2, 0), -20)).toBe(true)
-  })
-  it('左右の端はどちらも残り 1px 以下を端とする', () => {
-    expect(canScrollTowards(m(100, 99), -20)).toBe(false)
-    expect(canScrollTowards(m(100, 98), -20)).toBe(true)
-    expect(canScrollTowards(m(100, 1), 20)).toBe(false)
-    expect(canScrollTowards(m(100, 2), 20)).toBe(true)
   })
 })
 
