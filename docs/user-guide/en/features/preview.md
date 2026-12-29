@@ -30,6 +30,8 @@ Links in preview, settings, help and the user guide all open the same way.
 | Browser              | In a new tab                                                            |
 | Installed app (PWA)  | Handed to your device's browser. Some devices may open them differently |
 
+In the installed app on Android, if your default browser is Chrome, links open in a screen inside the app. You can move the page to Chrome with "Open in Chrome" in the menu (⋮).
+
 `mailto:` and `tel:` links open your mail or phone app.
 
 ---

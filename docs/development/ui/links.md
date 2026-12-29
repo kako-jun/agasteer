@@ -53,10 +53,22 @@ Android では今の画面を遷移させない（ブラウザが intent を自�
 
 iOS の `x-safari-https://` への遷移は今の画面で行うので `beforeunload` が発火しうる。遷移から1秒間は未保存警告を出さない。
 
+### Android の PWA の限界
+
+Android の PWA で、既定のブラウザが Chrome の場合、リンクは Chrome 本体ではなくアプリ内の画面で開く。実機で確認したのは、アプリ内で開いたことだけ。
+
+以下は Chromium の `ExternalNavigationHandler` を読んだ結果で、実機では確認していない。
+
+- `intent:` の解決先が自分（Chrome）だと、`isNavigationToSelf` によりアプリ内に読み込む
+- PWA からブラウザ本体へタブを移す `willReparentTab` は desktop windowing のときだけ
+- 普通のスマホでは、ページ側から Chrome 本体で開く方法は見つかっていない。利用者はアプリ内の画面のメニュー（⋮）の「Chrome で開く」で移せる
+
+既定のブラウザが Chrome 以外の場合の動きは未確認。
+
 ### 実機で未確認
 
 - Android の空ウィンドウが実機でどう見えるか。ブラウザ側の読み込みが15秒で確定しないと、ウィンドウを閉じてしまう可能性がある
-- `intent://` と `x-safari-https://` が実際にどのアプリで開くか（どちらも動作の公式な保証はない）
+- 既定のブラウザが Chrome 以外の Android での `intent://` と、`x-safari-https://` が実際にどのアプリで開くか（どちらも動作の公式な保証はない）
 - 保存用の `download` リンク（`blob:`）は対象外。iOS の PWA ではアプリ内で表示画面が開くだけになる可能性がある
 
 ---
