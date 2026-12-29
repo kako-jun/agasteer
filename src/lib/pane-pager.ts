@@ -123,11 +123,17 @@ export function decidePagerRelease(input: {
  * 指を置いて止まってから払っても「速い」になる。
  * 直近の時間幅に比較できるサンプルがない（止まった直後の最初の1回で、
  * いつ動き始めたか分からない）ときは null。次の pointermove を待つ。
+ * waited（一度 null を返した後）なら、pointermove の間隔が時間幅より長くても
+ * 1つ前のサンプルと比べて判定する。
  */
-export function judgeDragSpeed(samples: { x: number; time: number }[]): 'fast' | 'slow' | null {
+export function judgeDragSpeed(
+  samples: { x: number; time: number }[],
+  waited = false
+): 'fast' | 'slow' | null {
   const last = samples[samples.length - 1]
   if (!last) return null
-  const ref = samples.find((sm) => sm.time >= last.time - PAGER.speedWindowMs)
+  let ref = samples.find((sm) => sm.time >= last.time - PAGER.speedWindowMs)
+  if (waited && ref === last) ref = samples[samples.length - 2]
   if (!ref || last.time <= ref.time) return null
   const velocity = Math.abs(last.x - ref.x) / (last.time - ref.time)
   return velocity >= PAGER.editorSwipeVelocityPxPerMs ? 'fast' : 'slow'
@@ -136,6 +142,7 @@ export function judgeDragSpeed(samples: { x: number; time: number }[]): 'fast' |
 /**
  * #446: 指の動き（deltaX）の向きに、まだ横スクロールできるか。
  * 指を左へ（deltaX<0）動かすと右側の続きが見える。
+ * 端数の丸めを吸収するため、左右とも残り1px以下は端とみなす。
  */
 export function canScrollTowards(
   metrics: { scrollWidth: number; clientWidth: number; scrollLeft: number },
@@ -144,7 +151,7 @@ export function canScrollTowards(
   const { scrollWidth, clientWidth, scrollLeft } = metrics
   if (scrollWidth <= clientWidth + 1) return false
   if (deltaX < 0) return scrollLeft < scrollWidth - clientWidth - 1
-  if (deltaX > 0) return scrollLeft > 0
+  if (deltaX > 0) return scrollLeft > 1
   return false
 }
 
@@ -192,7 +199,7 @@ export interface HorizontalScrollCandidate {
  * - エディタ（CodeMirror）配下: ブラウザには横スクロールさせない
  *   （させると pointercancel になりスワイプが効かなくなる）。長行は
  *   ページャー側がドラッグの速さで振り分けて scrollLeft を動かす
- *   （judgeDragSpeed / canScrollTowards。#446）。
+ *   （judgeDragSpeed / canScrollTowards、状態遷移は pane-drag.ts。#446）。
  * - ページャーが横を握る pan-y のコンテナ（.main-pane / .view-container /
  *   .preview-section / .cm-scroller）: ブラウザは横スクロールしない。
  *   長い段落などで scrollWidth が膨らんでいても優先させない。
