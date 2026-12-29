@@ -6,6 +6,7 @@
  * HMR/PWAハンドラを集約するモジュール。
  */
 
+import { clearSavedLocation } from './saved-location'
 import { get } from 'svelte/store'
 import type { Note, Leaf, Breadcrumb, StaleCheckResult } from './types'
 import type { Pane } from './navigation'
@@ -408,6 +409,8 @@ export function handleSettingsChange(payload: Partial<typeof settings.value>) {
     // history.state は保持したまま URL の query/hash だけ落とす（{} で潰すと
     // PWA exit guard 等が積んだ history.state を壊す）。
     window.history.replaceState(window.history.state, '', window.location.pathname)
+    // #452: 保存した場所も持ち込まない
+    clearSavedLocation()
   }
 
   updateSettings(next)

@@ -83,6 +83,7 @@ import { resolveUnspecifiedPaneTarget } from './pane-pager'
 // #314 N3: restoreStateFromUrl の待ち合わせロジック（世代管理・同期アイドル待ち・
 // アーカイブ待機・pane スナップショット比較）を分離したモジュール。
 import * as urlRestore from './pane-navigation-url-restore.svelte'
+import { saveLocation, holdLocation, isLocationHeld } from './saved-location'
 
 // ========================================
 // Navigation State helpers
@@ -698,11 +699,29 @@ export function cancelEditBreadcrumb() {
 // URL state management
 // ========================================
 
+let hasRestored = false
+
 export function updateUrlFromState() {
-  if (appState.isRestoringFromUrl || isPulling.value || !appState.isFirstPriorityFetched) {
+  // #452: 一度も復元していない間の画面（起動直後のトップ）で、URL と保存値を上書きしない
+  if (
+    !hasRestored ||
+    appState.isRestoringFromUrl ||
+    isPulling.value ||
+    !appState.isFirstPriorityFetched
+  ) {
     return
   }
 
+  const newUrl = buildLocationQuery()
+  // #452: 復元できなかった画面のままなら、URL と保存値を残す（後の復元で開き直せる）
+  if (isLocationHeld(newUrl)) return
+  window.history.pushState({}, '', newUrl)
+  appState.atGuardEntry = false
+  saveLocation(newUrl)
+}
+
+/** いまの左右の場所を表すクエリ文字列 */
+function buildLocationQuery(): string {
   const params = new URLSearchParams()
 
   const leftNotes = _getNotesForWorld(leftWorld.value, notes.value, archiveNotes.value)
@@ -727,45 +746,7 @@ export function updateUrlFromState() {
   )
   params.set('right', rightPath)
 
-  const newUrl = `?${params.toString()}`
-  window.history.pushState({}, '', newUrl)
-  appState.atGuardEntry = false
-}
-
-/**
- * 旧形式（?note=uuid&leaf=uuid、または無指定）の URL を解決する（互換性維持）。
- * #314 N3: restoreStateFromUrl を80行以内に保つため、現行の left/right 形式とは
- * 独立したこの分岐を別関数に切り出した。アーカイブ待機は関与しない。
- */
-function resolveLegacyUrlParams(params: URLSearchParams) {
-  const noteId = params.get('note')
-  const leafId = params.get('leaf')
-
-  if (leafId) {
-    const leaf = leaves.value.find((n) => n.id === leafId)
-    const note = leaf ? notes.value.find((f) => f.id === leaf.noteId) : undefined
-    if (leaf && note) {
-      leftNote.value = note
-      leftLeaf.value = leaf
-      leftView.value = 'edit'
-      leftWorld.value = 'home'
-    }
-    return
-  }
-  if (noteId) {
-    const note = notes.value.find((f) => f.id === noteId)
-    if (note) {
-      leftNote.value = note
-      leftLeaf.value = null
-      leftView.value = 'note'
-      leftWorld.value = 'home'
-    }
-    return
-  }
-  leftNote.value = null
-  leftLeaf.value = null
-  leftView.value = 'home'
-  leftWorld.value = 'home'
+  return `?${params.toString()}`
 }
 
 /**
@@ -778,7 +759,7 @@ function resolveLegacyUrlParams(params: URLSearchParams) {
  * 待たずに即解決し、archive 待ちが要る pane だけ待機後に解決する（M4a: home pane が
  * Pull 全体を待つ退行を防ぐ）。
  *
- * #314 M-1: 本体は try/finally で包む。旧形式 URL の早期 return も、
+ * #314 M-1: 本体は try/finally で包む。途中の早期 return も、
  * waitUntilArchiveReady が IndexedDB reject 等で例外を投げる経路も、必ず finally を
  * 通る。finally では「今も最新の世代である呼び出し」だけが
  * appState.isRestoringFromUrl を false に戻す（古い世代の呼び出しが finally に
@@ -787,22 +768,18 @@ function resolveLegacyUrlParams(params: URLSearchParams) {
 export async function restoreStateFromUrl() {
   const gen = urlRestore.beginRestoreGeneration()
   appState.isRestoringFromUrl = true
+  hasRestored = true
+  // 例外で抜けたときも「復元できなかった」とする（#452）
+  let failed = true
   try {
     const params = new URLSearchParams(window.location.search)
-    let leftPath = params.get('left')
+    // 指定なしはトップ。right だけ無ければ左と同じにする
+    const leftPath = params.get('left') || '/'
     const rightPath = params.get('right')
-
-    // 互換性: 旧形式（?note=uuid&leaf=uuid）もサポート
-    if (!leftPath && !rightPath) {
-      resolveLegacyUrlParams(params)
-      return
-    }
-
-    if (!leftPath) leftPath = '/'
 
     const leftWorldInfo = extractWorldPrefix(leftPath)
     // #437: 縦向きでも右ペインは常時マウントされるため、right パスも常に復元する。
-    const rp: string | null = rightPath ?? null
+    const rp: string | null = rightPath
     const rightWorldInfo = rp ? extractWorldPrefix(rp) : { world: 'home' as const }
 
     const hasArchiveConfig = isSyncConfigured(settings.value)
@@ -811,20 +788,46 @@ export async function restoreStateFromUrl() {
     const rightNeedsWait =
       !!rp && rightWorldInfo.world === 'archive' && !isArchiveLoaded.value && hasArchiveConfig
 
-    const leftSnapshot = urlRestore.snapshotPane('left')
-    const rightSnapshot = urlRestore.snapshotPane('right')
-    if (!leftNeedsWait) urlRestore.resolvePaneFromPath('left', leftPath, leftWorldInfo.world)
-    if (rp && !rightNeedsWait) urlRestore.resolvePaneFromPath('right', rp, rightWorldInfo.world)
+    // #452: オフラインリーフは読み込みが終わるまで開けない
+    const needsOffline = [leftPath, rightPath].some((p) =>
+      /^(archive:|home:)?>offline/.test(p ?? '')
+    )
+    if (needsOffline && !isOfflineLeafAvailable()) {
+      await loadOfflineLeafStore()
+      if (!urlRestore.isCurrentRestoreGeneration(gen)) return
+    }
+
+    let leftSnapshot = urlRestore.snapshotPane('left')
+    let rightSnapshot = urlRestore.snapshotPane('right')
+    let leftOpened = true
+    let rightOpened = true
+    // 待っている間にユーザーがペインを動かしたら、その場所は普通に保存する
+    let userMoved = false
+    if (!leftNeedsWait) {
+      leftOpened = urlRestore.resolvePaneFromPath('left', leftPath, leftWorldInfo.world)
+      leftSnapshot = urlRestore.snapshotPane('left')
+    }
+    if (rp && !rightNeedsWait) {
+      rightOpened = urlRestore.resolvePaneFromPath('right', rp, rightWorldInfo.world)
+      rightSnapshot = urlRestore.snapshotPane('right')
+    }
 
     if (leftNeedsWait || rightNeedsWait) {
       await urlRestore.waitUntilArchiveReady(gen, 'during URL restore')
       if (!urlRestore.isCurrentRestoreGeneration(gen)) return
 
-      if (leftNeedsWait && urlRestore.shouldApplyResolvedPane(gen, 'left', leftSnapshot)) {
-        urlRestore.resolvePaneFromPath('left', leftPath, leftWorldInfo.world)
+      // 待たない側の移動も含めて調べる
+      if (!urlRestore.shouldApplyResolvedPane(gen, 'left', leftSnapshot)) {
+        userMoved = true
+      } else if (leftNeedsWait) {
+        leftOpened = urlRestore.resolvePaneFromPath('left', leftPath, leftWorldInfo.world)
       }
-      if (rp && rightNeedsWait && urlRestore.shouldApplyResolvedPane(gen, 'right', rightSnapshot)) {
-        urlRestore.resolvePaneFromPath('right', rp, rightWorldInfo.world)
+      if (rp) {
+        if (!urlRestore.shouldApplyResolvedPane(gen, 'right', rightSnapshot)) {
+          userMoved = true
+        } else if (rightNeedsWait) {
+          rightOpened = urlRestore.resolvePaneFromPath('right', rp, rightWorldInfo.world)
+        }
       }
     }
 
@@ -834,8 +837,10 @@ export async function restoreStateFromUrl() {
       rightView.value = leftView.value
       rightWorld.value = leftWorld.value
     }
+    failed = !userMoved && !(leftOpened && rightOpened)
   } finally {
     if (urlRestore.isCurrentRestoreGeneration(gen)) {
+      holdLocation(failed ? buildLocationQuery() : null)
       appState.isRestoringFromUrl = false
     }
   }

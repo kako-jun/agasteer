@@ -6,6 +6,7 @@
  * Phase 4: onMount ロジックを initApp() に抽出。
  */
 
+import { applySavedLocation } from './saved-location'
 import type { Note, Leaf, Breadcrumb, WorldType, StaleCheckResult } from './types'
 import type { Pane } from './navigation'
 import type { LeafSkeleton } from './api'
@@ -1014,6 +1015,10 @@ export function initApp(deps: InitAppDeps): () => void {
   updateDualPane()
 
   window.addEventListener('resize', updateDualPane)
+
+  // #452: 場所の指定なしで起動したら、前回の場所を URL に入れる。
+  // 終了ガードは現在の URL を複製するので、それより先に行う
+  applySavedLocation()
 
   // PWAスタンドアロンモードの場合、初期終了ガードを追加
   pushExitGuard()

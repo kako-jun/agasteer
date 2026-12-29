@@ -144,14 +144,6 @@
   let pagerViewportEl = $state<HTMLDivElement | null>(null)
   let pagerTrackEl = $state<HTMLDivElement | null>(null)
   let pagerDragging = $state(false)
-  // 見ていたペインの復元は $effect より前に行う（effect 側の初回書き込みが
-  // 保存値を上書きしてしまうため、コンポーネント初期化時に同期で読む）
-  try {
-    const saved = localStorage.getItem('agasteer.visiblePane')
-    if (saved === 'left' || saved === 'right') appState.visiblePane = saved
-  } catch {
-    // 保持されていなければ左ペインのまま
-  }
   let isComposing = false
   let suppressNextClick = false
 
@@ -393,12 +385,6 @@
       return
     }
     prevIsDualPane = dual
-    // 見ていたペインを次回起動時にも保つ（URLにはペインのパスだけが入るため）
-    try {
-      localStorage.setItem('agasteer.visiblePane', pane)
-    } catch {
-      // プライベートモード等では保持しない
-    }
     if (!pagerDragging && pagerTrackEl && pagerViewportEl) {
       applyTrackTransform(pagerBaseOffset(pane, pagerViewportEl.clientWidth), false)
     }
