@@ -83,7 +83,7 @@ import { resolveUnspecifiedPaneTarget } from './pane-pager'
 // #314 N3: restoreStateFromUrl の待ち合わせロジック（世代管理・同期アイドル待ち・
 // アーカイブ待機・pane スナップショット比較）を分離したモジュール。
 import * as urlRestore from './pane-navigation-url-restore.svelte'
-import { saveLocation } from './saved-location'
+import { saveLocation, holdLocation, isLocationHeld } from './saved-location'
 
 // ========================================
 // Navigation State helpers
@@ -712,6 +712,16 @@ export function updateUrlFromState() {
     return
   }
 
+  const newUrl = buildLocationQuery()
+  // #452: 復元できなかった画面のままなら、URL と保存値を残す（後の復元で開き直せる）
+  if (isLocationHeld(newUrl)) return
+  window.history.pushState({}, '', newUrl)
+  appState.atGuardEntry = false
+  saveLocation(newUrl)
+}
+
+/** いまの左右の場所を表すクエリ文字列 */
+function buildLocationQuery(): string {
   const params = new URLSearchParams()
 
   const leftNotes = _getNotesForWorld(leftWorld.value, notes.value, archiveNotes.value)
@@ -736,10 +746,7 @@ export function updateUrlFromState() {
   )
   params.set('right', rightPath)
 
-  const newUrl = `?${params.toString()}`
-  window.history.pushState({}, '', newUrl)
-  appState.atGuardEntry = false
-  saveLocation(newUrl)
+  return `?${params.toString()}`
 }
 
 /**
@@ -762,6 +769,8 @@ export async function restoreStateFromUrl() {
   const gen = urlRestore.beginRestoreGeneration()
   appState.isRestoringFromUrl = true
   hasRestored = true
+  // 例外で抜けたときも「復元できなかった」とする（#452）
+  let failed = true
   try {
     const params = new URLSearchParams(window.location.search)
     // 指定なしはトップ。right だけ無ければ左と同じにする
@@ -780,7 +789,9 @@ export async function restoreStateFromUrl() {
       !!rp && rightWorldInfo.world === 'archive' && !isArchiveLoaded.value && hasArchiveConfig
 
     // #452: オフラインリーフは読み込みが終わるまで開けない
-    const needsOffline = [leftPath, rightPath].some((p) => p?.includes(':offline'))
+    const needsOffline = [leftPath, rightPath].some((p) =>
+      /^(archive:|home:)?>offline/.test(p ?? '')
+    )
     if (needsOffline && !isOfflineLeafAvailable()) {
       await loadOfflineLeafStore()
       if (!urlRestore.isCurrentRestoreGeneration(gen)) return
@@ -788,18 +799,34 @@ export async function restoreStateFromUrl() {
 
     const leftSnapshot = urlRestore.snapshotPane('left')
     const rightSnapshot = urlRestore.snapshotPane('right')
-    if (!leftNeedsWait) urlRestore.resolvePaneFromPath('left', leftPath, leftWorldInfo.world)
-    if (rp && !rightNeedsWait) urlRestore.resolvePaneFromPath('right', rp, rightWorldInfo.world)
+    let leftOpened = true
+    let rightOpened = true
+    // 待っている間にユーザーがペインを動かしたら、その場所は普通に保存する
+    let userMoved = false
+    if (!leftNeedsWait) {
+      leftOpened = urlRestore.resolvePaneFromPath('left', leftPath, leftWorldInfo.world)
+    }
+    if (rp && !rightNeedsWait) {
+      rightOpened = urlRestore.resolvePaneFromPath('right', rp, rightWorldInfo.world)
+    }
 
     if (leftNeedsWait || rightNeedsWait) {
       await urlRestore.waitUntilArchiveReady(gen, 'during URL restore')
       if (!urlRestore.isCurrentRestoreGeneration(gen)) return
 
-      if (leftNeedsWait && urlRestore.shouldApplyResolvedPane(gen, 'left', leftSnapshot)) {
-        urlRestore.resolvePaneFromPath('left', leftPath, leftWorldInfo.world)
+      if (leftNeedsWait) {
+        if (urlRestore.shouldApplyResolvedPane(gen, 'left', leftSnapshot)) {
+          leftOpened = urlRestore.resolvePaneFromPath('left', leftPath, leftWorldInfo.world)
+        } else {
+          userMoved = true
+        }
       }
-      if (rp && rightNeedsWait && urlRestore.shouldApplyResolvedPane(gen, 'right', rightSnapshot)) {
-        urlRestore.resolvePaneFromPath('right', rp, rightWorldInfo.world)
+      if (rp && rightNeedsWait) {
+        if (urlRestore.shouldApplyResolvedPane(gen, 'right', rightSnapshot)) {
+          rightOpened = urlRestore.resolvePaneFromPath('right', rp, rightWorldInfo.world)
+        } else {
+          userMoved = true
+        }
       }
     }
 
@@ -809,8 +836,10 @@ export async function restoreStateFromUrl() {
       rightView.value = leftView.value
       rightWorld.value = leftWorld.value
     }
+    failed = !userMoved && !(leftOpened && rightOpened)
   } finally {
     if (urlRestore.isCurrentRestoreGeneration(gen)) {
+      holdLocation(failed ? buildLocationQuery() : null)
       appState.isRestoringFromUrl = false
     }
   }

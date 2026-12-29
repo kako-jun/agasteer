@@ -6,9 +6,20 @@
 const STORAGE_KEY = 'agasteer.location'
 
 let applied = false
+/** 復元できなかった直後の画面。この間は URL も保存値も更新しない */
+let unresolved: string | null = null
+
+export function holdLocation(query: string | null): void {
+  unresolved = query
+}
+
+export function isLocationHeld(query: string): boolean {
+  return query === unresolved
+}
 
 export function saveLocation(query: string): void {
   applied = false
+  unresolved = null
   try {
     localStorage.setItem(STORAGE_KEY, query)
   } catch {
@@ -19,6 +30,7 @@ export function saveLocation(query: string): void {
 /** 同期先リポを切り替えたときは、古い場所を持ち込まない（#147） */
 export function clearSavedLocation(): void {
   applied = false
+  unresolved = null
   try {
     localStorage.removeItem(STORAGE_KEY)
   } catch {
@@ -32,6 +44,7 @@ export function clearSavedLocation(): void {
  */
 export function applySavedLocation(): void {
   applied = false
+  unresolved = null
   const params = new URLSearchParams(window.location.search)
   if (params.has('left') || params.has('right')) return
   let saved: string | null = null

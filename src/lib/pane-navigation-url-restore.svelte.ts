@@ -192,8 +192,9 @@ function getPaneStores(pane: Pane) {
 /**
  * 指定 pane のパスを解決してストアへ反映する。world に応じたデータセット
  * （home/archive）は呼び出し時点の notes/leaves/archiveNotes/archiveLeaves を使う。
+ * 戻り値は、パスの指す場所をそのまま開けたか（#452）。
  */
-export function resolvePaneFromPath(pane: Pane, path: string, world: WorldType): void {
+export function resolvePaneFromPath(pane: Pane, path: string, world: WorldType): boolean {
   const notesData = _getNotesForWorld(world, notes.value, archiveNotes.value)
   const leavesData = _getLeavesForWorld(world, leaves.value, archiveLeaves.value)
   let resolution: PathResolution = resolvePath(path, notesData, leavesData)
@@ -234,6 +235,10 @@ export function resolvePaneFromPath(pane: Pane, path: string, world: WorldType):
     leaf.value = null
     view.value = 'media'
   }
+
+  const opened = buildPath(note.value, leaf.value, notesData, view.value, worldStore.value)
+  // ホームは "/" とも書ける
+  return opened === path.replace(/^home:/, '').replace(/(^|:)\/$/, '$1')
 }
 
 /**

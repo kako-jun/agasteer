@@ -3,19 +3,13 @@ import type { PullPriority } from '../api/github'
 import { isOfflineLeaf } from '../utils/offline'
 import { isPriorityLeaf } from '../utils/priority'
 
-/** ノートに属さない場所のパス（#452） */
-const OFFLINE_PATH = ':offline'
-const PRIORITY_PATH = ':priority'
-const MEDIA_PATH = ':media'
-
-/** `%` を含む名前（例: "50%オフ"）はそのまま使う */
-function decodeSegment(segment: string): string {
-  try {
-    return decodeURIComponent(segment)
-  } catch {
-    return segment
-  }
-}
+/**
+ * ノートに属さない場所のパス（#452）。
+ * `>` は階層の区切りで名前に使えないため、ノート名と衝突しない。
+ */
+const OFFLINE_PATH = '>offline'
+const PRIORITY_PATH = '>priority'
+const MEDIA_PATH = '>media'
 
 /**
  * パス解決の結果
@@ -45,6 +39,7 @@ export function extractWorldPrefix(path: string): { world: WorldType; cleanPath:
 
 /**
  * パス文字列からノート・リーフを解決する
+ * （パスは URLSearchParams でデコード済みのものを渡す。ここではデコードしない）
  *
  * @param path - パス文字列（例: "仕事>会議>議事録" または "archive:仕事>会議>議事録"）
  * @param notes - 全ノート配列
@@ -86,33 +81,30 @@ export function resolvePath(path: string, notes: Note[], leaves: Leaf[]): PathRe
     return { type: 'home', note: null, leaf: null, isPreview: false, world }
   }
 
-  // デコード（念のため）
-  const decodedSegments = segments.map(decodeSegment)
-
   // 1番目: ルートノートを探す
-  const rootNote = notes.find((n) => !n.parentId && n.name === decodedSegments[0])
+  const rootNote = notes.find((n) => !n.parentId && n.name === segments[0])
   if (!rootNote) {
     // ノートが見つからない場合はホームに戻す（ワールドは維持）
     return { type: 'home', note: null, leaf: null, isPreview: false, world }
   }
 
   // 1セグメントのみ: ルートノートを返す
-  if (decodedSegments.length === 1) {
+  if (segments.length === 1) {
     return { type: 'note', note: rootNote, leaf: null, isPreview: false, world }
   }
 
   // 2番目: サブノートまたはリーフを探す
-  const secondName = decodedSegments[1]
+  const secondName = segments[1]
 
   // サブノートを探す
   const subNote = notes.find((n) => n.parentId === rootNote.id && n.name === secondName)
 
-  if (subNote && decodedSegments.length === 2) {
+  if (subNote && segments.length === 2) {
     // 2セグメント: サブノートを返す
     return { type: 'note', note: subNote, leaf: null, isPreview: false, world }
   }
 
-  if (!subNote && decodedSegments.length === 2) {
+  if (!subNote && segments.length === 2) {
     // サブノートが見つからない場合、リーフを探す
     const leaf = leaves.find((l) => l.noteId === rootNote.id && l.title === secondName)
     if (leaf) {
@@ -123,8 +115,8 @@ export function resolvePath(path: string, notes: Note[], leaves: Leaf[]): PathRe
   }
 
   // 3番目: リーフを探す（サブノート配下）
-  if (subNote && decodedSegments.length === 3) {
-    const leafTitle = decodedSegments[2]
+  if (subNote && segments.length === 3) {
+    const leafTitle = segments[2]
     const leaf = leaves.find((l) => l.noteId === subNote.id && l.title === leafTitle)
     if (leaf) {
       return { type: 'leaf', note: subNote, leaf, isPreview, world }
@@ -156,6 +148,9 @@ export function buildPath(
 ): string {
   // ワールドプレフィックス（archiveの場合のみ追加、homeは省略）
   const worldPrefix = world === 'archive' ? 'archive:' : ''
+
+  // 一覧に戻った後（Vim の :q など）はリーフを保持していても、パスはノートまで（#452）
+  if (view === 'note') leaf = null
 
   if (view === 'media') return worldPrefix + MEDIA_PATH
   if (leaf && isOfflineLeaf(leaf.id)) {
@@ -227,7 +222,7 @@ export function getPriorityFromUrl(allNotes: Note[]): PullPriority {
     if (!cleanPath || cleanPath === '/') return
 
     // パスを分割（">" で区切る）
-    const segments = cleanPath.split('>').map(decodeSegment)
+    const segments = cleanPath.split('>')
     if (segments.length === 0) return
 
     // ルートノートを探す

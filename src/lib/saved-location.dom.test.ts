@@ -22,7 +22,11 @@ vi.mock('./app-state.svelte', () => ({
   getLeavesForPane: vi.fn(() => []),
   getWorldForPane: vi.fn(() => 'home'),
 }))
-vi.mock('./ui', () => ({ showPullToast: vi.fn(), showPushToast: vi.fn() }))
+vi.mock('./ui', () => ({
+  showPullToast: vi.fn(),
+  showPushToast: vi.fn(),
+  getBreadcrumbs: vi.fn(() => []),
+}))
 vi.mock('./ui/ui.svelte', () => ({ showPullToast: vi.fn() }))
 vi.mock('./actions/move', () => ({}))
 vi.mock('./actions/git-pull', () => ({}))
@@ -130,5 +134,41 @@ describe('左右の場所の保存と復元 (#452)', () => {
     const next = await boot('/')
     await next.nav.restoreStateFromUrl()
     expect(panes(next)).toEqual({ left: ['home', null], right: ['home', null] })
+  })
+
+  it(':q で一覧に戻した後は、起動し直しても一覧を開く', async () => {
+    const first = await boot('/')
+    await first.nav.restoreStateFromUrl()
+    first.stores.leftNote.value = note
+    first.stores.leftLeaf.value = leaf
+    first.stores.leftView.value = 'note'
+    first.nav.updateUrlFromState()
+    const next = await boot('/')
+    await next.nav.restoreStateFromUrl()
+    expect(panes(next).left).toEqual(['note', null])
+  })
+
+  it('読み込めずに開けなかった場所は、保存値を上書きせず、後の復元で開き直せる', async () => {
+    await leave()
+    const saved = localStorage.getItem('agasteer.location')
+    const next = await boot('/', [])
+    await next.nav.restoreStateFromUrl()
+    next.nav.updateUrlFromState()
+    expect(localStorage.getItem('agasteer.location')).toBe(saved)
+    expect(window.location.search).toBe(saved)
+
+    next.stores.leaves.value = [leaf]
+    await next.nav.restoreStateFromUrl()
+    expect(panes(next).right).toEqual(['preview', 'l1'])
+  })
+
+  it('開けなかった後でも、ユーザーが移動したら保存する', async () => {
+    await leave()
+    const saved = localStorage.getItem('agasteer.location')
+    const next = await boot('/', [])
+    await next.nav.restoreStateFromUrl()
+    next.nav.navigateToMediaLibrary('right')
+    next.nav.updateUrlFromState()
+    expect(localStorage.getItem('agasteer.location')).not.toBe(saved)
   })
 })
