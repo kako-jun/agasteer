@@ -36,16 +36,7 @@ On a phone in portrait orientation, the left and right panes are shown as two pa
 - Drag only a little and let go, and you snap back to the current pane
 - The dots at the bottom of the screen show which pane you are viewing (you can also tap a dot to switch)
 
-While you are selecting text, or over content that can scroll sideways (such as code blocks in the preview), that interaction takes priority.
-When the editor has long lines that run off the screen, how fast your finger starts moving decides what happens. This is settled at the beginning of the drag and stays the same until you lift your finger (changing speed partway does not switch it):
-
-- **Drag slowly sideways**: the editor scrolls horizontally (the panes do not move)
-- **Swipe quickly**: the panes switch
-- If, when you start dragging, the editor cannot scroll any further in that direction (you are at the start or end of the lines), even a slow drag moves the panes. If you reach the end partway through a drag, moving your finger further does not move the panes
-
-With no overflowing lines, a horizontal swipe switches panes at any speed.
-
-A swipe that starts at the very edge of the screen is left to the OS "back" gesture.
+While you are selecting text, or over content that can scroll sideways (such as code blocks in the preview), that interaction takes priority. On the editor, however, a one-finger horizontal swipe switches panes at any speed. To read long lines that run off the screen, **drag sideways with two fingers**: the editor scrolls horizontally and the panes do not move. A finger left on the screen after that does not move the panes until you lift it. A one-finger swipe that starts at the very edge of the screen is left to the OS "back" gesture.
 
 In landscape orientation both panes are shown side by side as before. In portrait, the right pane's location is kept in the URL, so reloads and browser back/forward keep your place.
 
