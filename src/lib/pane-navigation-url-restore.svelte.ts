@@ -31,7 +31,9 @@
 import type { WorldType, View } from './types'
 import { isSyncConfigured } from './sync/sync-target'
 import type { Pane } from './navigation'
-import { resolvePath, type PathResolution } from './navigation'
+import { buildPath, resolvePath, type PathResolution } from './navigation'
+import { createOfflineLeaf, createPriorityLeaf, priorityItems } from './utils'
+import { isSavedLocationApplied } from './saved-location'
 import {
   notes,
   leaves,
@@ -57,6 +59,8 @@ import {
   // パスになりテストの vi.mock('./stores', ...) を素通りしてしまう。
   waitForRehydrate,
   isRehydrating,
+  offlineLeafStore,
+  isOfflineLeafAvailable,
 } from './stores'
 import { waitForSyncActivityChange } from './stores/sync-signal'
 import { appState } from './app-state.svelte'
@@ -192,7 +196,15 @@ function getPaneStores(pane: Pane) {
 export function resolvePaneFromPath(pane: Pane, path: string, world: WorldType): void {
   const notesData = _getNotesForWorld(world, notes.value, archiveNotes.value)
   const leavesData = _getLeavesForWorld(world, leaves.value, archiveLeaves.value)
-  const resolution: PathResolution = resolvePath(path, notesData, leavesData)
+  let resolution: PathResolution = resolvePath(path, notesData, leavesData)
+  // #452: 保存した場所が削除されていた側は、親ではなくトップにする
+  if (isSavedLocationApplied() && (resolution.type === 'note' || resolution.type === 'leaf')) {
+    const view = resolution.isPreview ? 'preview' : undefined
+    const found = buildPath(resolution.note, resolution.leaf, notesData, view, resolution.world)
+    if (found !== path.replace(/^home:/, '')) {
+      resolution = { ...resolution, type: 'home' }
+    }
+  }
   const { note, leaf, view, world: worldStore } = getPaneStores(pane)
 
   worldStore.value = resolution.world
@@ -208,6 +220,19 @@ export function resolvePaneFromPath(pane: Pane, path: string, world: WorldType):
     note.value = resolution.note
     leaf.value = resolution.leaf
     view.value = resolution.isPreview ? 'preview' : 'edit'
+  } else if (resolution.type === 'offline' && isOfflineLeafAvailable()) {
+    const { content, badgeIcon, badgeColor } = offlineLeafStore.value
+    note.value = null
+    leaf.value = createOfflineLeaf(content, badgeIcon, badgeColor)
+    view.value = resolution.isPreview ? 'preview' : 'edit'
+  } else if (resolution.type === 'priority') {
+    note.value = null
+    leaf.value = createPriorityLeaf(priorityItems.value)
+    view.value = 'preview'
+  } else if (resolution.type === 'media') {
+    note.value = null
+    leaf.value = null
+    view.value = 'media'
   }
 }
 

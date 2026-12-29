@@ -1,11 +1,27 @@
 import type { Note, Leaf, WorldType } from '../types'
 import type { PullPriority } from '../api/github'
+import { isOfflineLeaf } from '../utils/offline'
+import { isPriorityLeaf } from '../utils/priority'
+
+/** ノートに属さない場所のパス（#452） */
+const OFFLINE_PATH = ':offline'
+const PRIORITY_PATH = ':priority'
+const MEDIA_PATH = ':media'
+
+/** `%` を含む名前（例: "50%オフ"）はそのまま使う */
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
 
 /**
  * パス解決の結果
  */
 export interface PathResolution {
-  type: 'home' | 'note' | 'leaf'
+  type: 'home' | 'note' | 'leaf' | 'offline' | 'priority' | 'media'
   note: Note | null
   leaf: Leaf | null
   isPreview: boolean
@@ -49,6 +65,13 @@ export function resolvePath(path: string, notes: Note[], leaves: Leaf[]): PathRe
     return { type: 'home', note: null, leaf: null, isPreview: false, world }
   }
 
+  const special = { type: 'home' as const, note: null, leaf: null, isPreview: false, world }
+  if (pathWithoutWorld === OFFLINE_PATH) return { ...special, type: 'offline' }
+  if (pathWithoutWorld === `${OFFLINE_PATH}:preview`)
+    return { ...special, type: 'offline', isPreview: true }
+  if (pathWithoutWorld === PRIORITY_PATH) return { ...special, type: 'priority' }
+  if (pathWithoutWorld === MEDIA_PATH) return { ...special, type: 'media' }
+
   // `:preview` サフィックスを検出
   let isPreview = false
   let cleanPath = pathWithoutWorld
@@ -64,7 +87,7 @@ export function resolvePath(path: string, notes: Note[], leaves: Leaf[]): PathRe
   }
 
   // デコード（念のため）
-  const decodedSegments = segments.map((s) => decodeURIComponent(s))
+  const decodedSegments = segments.map(decodeSegment)
 
   // 1番目: ルートノートを探す
   const rootNote = notes.find((n) => !n.parentId && n.name === decodedSegments[0])
@@ -134,6 +157,12 @@ export function buildPath(
   // ワールドプレフィックス（archiveの場合のみ追加、homeは省略）
   const worldPrefix = world === 'archive' ? 'archive:' : ''
 
+  if (view === 'media') return worldPrefix + MEDIA_PATH
+  if (leaf && isOfflineLeaf(leaf.id)) {
+    return worldPrefix + OFFLINE_PATH + (view === 'preview' ? ':preview' : '')
+  }
+  if (leaf && isPriorityLeaf(leaf.id)) return worldPrefix + PRIORITY_PATH
+
   if (!note) {
     // ホーム画面の場合もワールドプレフィックスを付ける（archiveの場合）
     return world === 'archive' ? 'archive:' : ''
@@ -198,7 +227,7 @@ export function getPriorityFromUrl(allNotes: Note[]): PullPriority {
     if (!cleanPath || cleanPath === '/') return
 
     // パスを分割（">" で区切る）
-    const segments = cleanPath.split('>').map((s) => decodeURIComponent(s))
+    const segments = cleanPath.split('>').map(decodeSegment)
     if (segments.length === 0) return
 
     // ルートノートを探す
