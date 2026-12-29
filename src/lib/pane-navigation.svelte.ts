@@ -797,35 +797,36 @@ export async function restoreStateFromUrl() {
       if (!urlRestore.isCurrentRestoreGeneration(gen)) return
     }
 
-    const leftSnapshot = urlRestore.snapshotPane('left')
-    const rightSnapshot = urlRestore.snapshotPane('right')
+    let leftSnapshot = urlRestore.snapshotPane('left')
+    let rightSnapshot = urlRestore.snapshotPane('right')
     let leftOpened = true
     let rightOpened = true
     // 待っている間にユーザーがペインを動かしたら、その場所は普通に保存する
     let userMoved = false
     if (!leftNeedsWait) {
       leftOpened = urlRestore.resolvePaneFromPath('left', leftPath, leftWorldInfo.world)
+      leftSnapshot = urlRestore.snapshotPane('left')
     }
     if (rp && !rightNeedsWait) {
       rightOpened = urlRestore.resolvePaneFromPath('right', rp, rightWorldInfo.world)
+      rightSnapshot = urlRestore.snapshotPane('right')
     }
 
     if (leftNeedsWait || rightNeedsWait) {
       await urlRestore.waitUntilArchiveReady(gen, 'during URL restore')
       if (!urlRestore.isCurrentRestoreGeneration(gen)) return
 
-      if (leftNeedsWait) {
-        if (urlRestore.shouldApplyResolvedPane(gen, 'left', leftSnapshot)) {
-          leftOpened = urlRestore.resolvePaneFromPath('left', leftPath, leftWorldInfo.world)
-        } else {
-          userMoved = true
-        }
+      // 待たない側の移動も含めて調べる
+      if (!urlRestore.shouldApplyResolvedPane(gen, 'left', leftSnapshot)) {
+        userMoved = true
+      } else if (leftNeedsWait) {
+        leftOpened = urlRestore.resolvePaneFromPath('left', leftPath, leftWorldInfo.world)
       }
-      if (rp && rightNeedsWait) {
-        if (urlRestore.shouldApplyResolvedPane(gen, 'right', rightSnapshot)) {
-          rightOpened = urlRestore.resolvePaneFromPath('right', rp, rightWorldInfo.world)
-        } else {
+      if (rp) {
+        if (!urlRestore.shouldApplyResolvedPane(gen, 'right', rightSnapshot)) {
           userMoved = true
+        } else if (rightNeedsWait) {
+          rightOpened = urlRestore.resolvePaneFromPath('right', rp, rightWorldInfo.world)
         }
       }
     }

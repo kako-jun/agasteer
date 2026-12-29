@@ -5,7 +5,8 @@ import { isPriorityLeaf } from '../utils/priority'
 
 /**
  * ノートに属さない場所のパス（#452）。
- * `>` は階層の区切りで名前に使えないため、ノート名と衝突しない。
+ * 衝突するのは、この特殊名（`>offline:preview` を含む）そのものと同名のルートノートだけ。
+ * `>` は階層の区切りだが UI は名前への入力を拒否しないので、`>` を含む名前は URL から復元できない。
  */
 const OFFLINE_PATH = '>offline'
 const PRIORITY_PATH = '>priority'

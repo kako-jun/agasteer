@@ -30,7 +30,8 @@ vi.mock('./ui', () => ({
 vi.mock('./ui/ui.svelte', () => ({ showPullToast: vi.fn() }))
 vi.mock('./actions/move', () => ({}))
 vi.mock('./actions/git-pull', () => ({}))
-vi.mock('./archive-load.svelte', () => ({ performArchiveLoad: vi.fn() }))
+const archiveLoad = vi.hoisted(() => ({ performArchiveLoad: vi.fn() }))
+vi.mock('./archive-load.svelte', () => archiveLoad)
 vi.mock('./i18n', async () => {
   const { readable } = await import('svelte/store')
   return { _: readable((key: string) => key) }
@@ -170,5 +171,32 @@ describe('左右の場所の保存と復元 (#452)', () => {
     next.nav.navigateToMediaLibrary('right')
     next.nav.updateUrlFromState()
     expect(localStorage.getItem('agasteer.location')).not.toBe(saved)
+  })
+
+  it('右が開けなかった後、左だけ移動しても保存を再開する', async () => {
+    await leave()
+    const saved = localStorage.getItem('agasteer.location')
+    const next = await boot('/', [])
+    await next.nav.restoreStateFromUrl()
+    next.nav.navigateToMediaLibrary('left')
+    next.nav.updateUrlFromState()
+    expect(localStorage.getItem('agasteer.location')).not.toBe(saved)
+  })
+
+  it('アーカイブ待ち中に、開けなかった側を動かした場合も保存を再開する', async () => {
+    const url = `/?${new URLSearchParams({ left: '仕事>ない', right: 'archive:' })}`
+    const next = await boot(url)
+    next.stores.settings.value = {
+      ...next.stores.settings.value,
+      token: 'token',
+      repoName: 'owner/repo',
+    }
+    archiveLoad.performArchiveLoad.mockImplementationOnce(async () => {
+      next.nav.navigateToMediaLibrary('left')
+    })
+    await next.nav.restoreStateFromUrl()
+    expect(archiveLoad.performArchiveLoad).toHaveBeenCalled()
+    next.nav.updateUrlFromState()
+    expect(localStorage.getItem('agasteer.location')).toContain('media')
   })
 })
