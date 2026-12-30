@@ -137,16 +137,20 @@ describe('設定の保存でキーのキャッシュが追従する', () => {
 
 describe('gitlabToken の保存（#378 §3.2）: token と同じ扱い', () => {
   async function waitEncrypted(fields: string[]): Promise<void> {
-    for (let i = 0; i < 200; i++) {
-      const st = JSON.parse(localStorage.getItem('agasteer') ?? '{}').settings ?? {}
-      if (fields.every((f) => typeof st[f] === 'string' && st[f] !== '')) {
-        // 暗号化が終わるまで待つ（先に書かれる値は空文字）
-        await new Promise((r) => setTimeout(r, 20))
-        return
-      }
-      await new Promise((r) => setTimeout(r, 20))
-    }
-    throw new Error('encryption did not finish')
+    // 暗号化（PBKDF2 100,000 iterations）が終わるまで「状態」で待つ（#451）。
+    // 固定時間で待つと高負荷時に暗号化が間に合わず、後段のアサーションが
+    // 古い暗号文を復号した値で失敗する。対象フィールド全部に暗号文が
+    // 入るまで待つ（先に書かれる値は空文字・既存の暗号文）。
+    await vi.waitFor(
+      () => {
+        const st = JSON.parse(localStorage.getItem('agasteer') ?? '{}').settings ?? {}
+        for (const f of fields) {
+          expect(typeof st[f]).toBe('string')
+          expect(st[f]).not.toBe('')
+        }
+      },
+      { timeout: 10000, interval: 20 }
+    )
   }
 
   it('平文を localStorage に置かず、読み込みで復号して戻る（両方のトークン）', async () => {
@@ -163,7 +167,7 @@ describe('gitlabToken の保存（#378 §3.2）: token と同じ扱い', () => {
     const loaded = await s.loadSettings()
     expect(loaded.token).toBe('ghp_PLAIN')
     expect(loaded.gitlabToken).toBe('glpat-PLAIN')
-  })
+  }, 20000)
 
   it('暗号化が終わるまで、既存の暗号文を空文字で上書きしない（#208 のレース対策）', async () => {
     const s = await fresh()
@@ -177,11 +181,18 @@ describe('gitlabToken の保存（#378 §3.2）: token と同じ扱い', () => {
     const mid = JSON.parse(localStorage.getItem('agasteer')!).settings
     expect(mid.token).toBe(before.token)
     expect(mid.gitlabToken).toBe(before.gitlabToken) // 暗号化が終わるまでは、前の暗号文のまま
-    await new Promise((r) => setTimeout(r, 300))
-    const after = await s.loadSettings()
-    expect(after.token).toBe('ghp_ONE')
-    expect(after.gitlabToken).toBe('glpat-TWO')
-  })
+    // 固定の 300ms 待ちは高負荷時に暗号化（PBKDF2 100,000 iterations ×2件並行）が
+    // 間に合わず flaky になるため、復号した平文が両フィールドとも期待値に
+    // 揃うまで「状態」で待つ（#451）
+    await vi.waitFor(
+      async () => {
+        const after = await s.loadSettings()
+        expect(after.token).toBe('ghp_ONE')
+        expect(after.gitlabToken).toBe('glpat-TWO')
+      },
+      { timeout: 10000, interval: 50 }
+    )
+  }, 30000)
 
   it('GitHub だけの設定は、gitlabToken のキーを保存に増やさない', async () => {
     const s = await fresh()
@@ -190,5 +201,5 @@ describe('gitlabToken の保存（#378 §3.2）: token と同じ扱い', () => {
     await waitEncrypted(['token'])
     const st = JSON.parse(localStorage.getItem('agasteer')!).settings
     expect('gitlabToken' in st).toBe(false)
-  })
+  }, 20000)
 })
