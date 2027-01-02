@@ -2,14 +2,7 @@
 
 [English](README.md)
 
-<p>
-  <img src="https://img.shields.io/badge/Made%20with-Svelte-FF3E00?logo=svelte" alt="Made with Svelte" align="middle">
-  <img src="https://img.shields.io/badge/Build-Vite-646CFF?logo=vite" alt="Build with Vite" align="middle">
-  <img src="https://img.shields.io/badge/Editor-CodeMirror-D30707" alt="CodeMirror" align="middle">
-</p>
-
-[![CI](https://github.com/kako-jun/agasteer/actions/workflows/ci.yml/badge.svg)](https://github.com/kako-jun/agasteer/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/kako-jun/agasteer/actions/workflows/ci.yml/badge.svg)](https://github.com/kako-jun/agasteer/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) ![Made with Svelte](https://img.shields.io/badge/Made%20with-Svelte-FF3E00?logo=svelte) ![Build with Vite](https://img.shields.io/badge/Build-Vite-646CFF?logo=vite) ![CodeMirror](https://img.shields.io/badge/Editor-CodeMirror-D30707)
 
 <p>
   <a href="https://nostalgic.llll-ll.com"><img src="https://api.nostalgic.llll-ll.com/visit?action=increment&id=github-9c301a68&format=image&theme=github" alt="Visitors" align="middle"></a>
